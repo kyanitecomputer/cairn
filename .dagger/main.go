@@ -44,6 +44,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"dagger/cairn/internal/dagger"
 )
@@ -151,6 +153,88 @@ func orRepo(dir *dagger.Directory, repo, ref string) *dagger.Directory {
 	return dag.Git(orgGit + repo).Branch(ref).Tree()
 }
 
+// pinned resolves a branch to its current commit and returns that commit's
+// tree, so the tree and the recorded revision always match.
+func pinned(ctx context.Context, url, ref string) (*dagger.Directory, string, error) {
+	commit, err := dag.Git(url).Branch(ref).Commit(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve %s %s: %w", url, ref, err)
+	}
+	return dag.Git(url).Commit(commit).Tree(), commit, nil
+}
+
+const buildinfoPkg = "src.kyanite.computer/cairn/pkg/buildinfo"
+
+// srcRevision records the commit of one source; symbol names its variable in
+// pkg/buildinfo.
+type srcRevision struct {
+	name, symbol, commit string
+}
+
+// sources are the trees a cairn build compiles, with their revisions. A
+// source passed on the command line reads "local".
+type sources struct {
+	src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory
+	revisions                                                     []srcRevision
+}
+
+// resolveSources fills every source not supplied by the caller from public
+// GitHub, pinned to a commit. revision is cairn's own, when known.
+func resolveSources(ctx context.Context, revision string, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory) (*sources, error) {
+	if revision == "" {
+		revision = "local"
+	}
+	s := &sources{src: src, revisions: []srcRevision{{"cairn", "cairnRev", revision}}}
+	for _, d := range []struct {
+		name, symbol, url, ref string
+		dir                    *dagger.Directory
+		out                    **dagger.Directory
+	}{
+		{"core", "coreRev", orgGit + "core", branchMain, core, &s.core},
+		{"tamago", "tamagoRev", orgGit + "tamago", tamagoRef, tamago, &s.tamago},
+		{"aspeed-go", "aspeedGoRev", orgGit + "aspeed-go", branchMain, aspeedGo, &s.aspeedGo},
+		{"lneto", "lnetoRev", "", "", lneto, &s.lneto},
+		{"scree", "screeRev", orgGit + "scree", branchMain, scree, &s.scree},
+		{"schema", "schemaRev", orgGit + "schema", branchMain, schema, &s.schema},
+		{"nats-server", "natsServerRev", orgGit + "nats-server", natsServerRef, natsServer, &s.natsServer},
+	} {
+		rev := "local"
+		switch {
+		case d.dir != nil:
+			*d.out = d.dir
+		case d.name == "lneto":
+			*d.out = dag.Git(lnetoRepo).Commit(lnetoRef).Tree()
+			rev = lnetoRef
+		default:
+			tree, commit, err := pinned(ctx, d.url, d.ref)
+			if err != nil {
+				return nil, err
+			}
+			*d.out, rev = tree, commit
+		}
+		s.revisions = append(s.revisions, srcRevision{d.name, d.symbol, rev})
+	}
+	return s, nil
+}
+
+// xflags returns the linker flags that record the revisions in pkg/buildinfo.
+func (s *sources) xflags() string {
+	var b strings.Builder
+	for _, r := range s.revisions {
+		fmt.Fprintf(&b, " -X %s.%s=%s", buildinfoPkg, r.symbol, r.commit)
+	}
+	return b.String()
+}
+
+// revisionsFile lists the revisions, one "name commit" pair per line.
+func (s *sources) revisionsFile(extra ...srcRevision) string {
+	var b strings.Builder
+	for _, r := range append(slices.Clone(s.revisions), extra...) {
+		fmt.Fprintf(&b, "%s %s\n", r.name, r.commit)
+	}
+	return b.String()
+}
+
 // Cairn is the Dagger module root.
 type Cairn struct{}
 
@@ -158,27 +242,7 @@ type Cairn struct{}
 // ASPEED tamago fork, and the shared core module wired up through an
 // in-container go.work. The tamago-go binary is placed first on PATH so `go`
 // resolves to the TamaGo compiler.
-func (m *Cairn) base(
-	src *dagger.Directory,
-	tamago *dagger.Directory,
-	core *dagger.Directory,
-	scree *dagger.Directory,
-	natsServer *dagger.Directory,
-	aspeedGo *dagger.Directory,
-	lneto *dagger.Directory,
-	schema *dagger.Directory,
-) *dagger.Container {
-	// Resolve any source not supplied by the caller from public GitHub.
-	tamago = orRepo(tamago, "tamago", tamagoRef)
-	core = orRepo(core, "core", branchMain)
-	scree = orRepo(scree, "scree", branchMain)
-	natsServer = orRepo(natsServer, "nats-server", natsServerRef)
-	aspeedGo = orRepo(aspeedGo, "aspeed-go", branchMain)
-	schema = orRepo(schema, "schema", branchMain)
-	if lneto == nil {
-		lneto = dag.Git(lnetoRepo).Commit(lnetoRef).Tree()
-	}
-
+func (m *Cairn) base(s *sources) *dagger.Container {
 	goCache := dag.CacheVolume("cairn-go-mod")
 	goBuild := dag.CacheVolume("cairn-go-build")
 
@@ -196,14 +260,14 @@ func (m *Cairn) base(
 		// (unpacks to /usr/local/tamago-go).
 		WithMountedFile("/tmp/tamago-go.tar.gz", dag.HTTP(tamagoGoURL)).
 		WithExec([]string{"tar", "-xzf", "/tmp/tamago-go.tar.gz", "-C", "/"}).
-		WithDirectory("/build/cairn", src).
-		WithDirectory("/build/core", core).
-		WithDirectory("/build/tamago", tamago).
-		WithDirectory("/build/scree", scree).
-		WithDirectory("/build/nats-server", natsServer).
-		WithDirectory("/build/aspeed-go", aspeedGo).
-		WithDirectory("/build/lneto", lneto).
-		WithDirectory("/build/schema", schema).
+		WithDirectory("/build/cairn", s.src).
+		WithDirectory("/build/core", s.core).
+		WithDirectory("/build/tamago", s.tamago).
+		WithDirectory("/build/scree", s.scree).
+		WithDirectory("/build/nats-server", s.natsServer).
+		WithDirectory("/build/aspeed-go", s.aspeedGo).
+		WithDirectory("/build/lneto", s.lneto).
+		WithDirectory("/build/schema", s.schema).
 		WithNewFile("/build/go.work", goWork).
 		WithEnvVariable("GOWORK", "/build/go.work").
 		WithEnvVariable("GOTOOLCHAIN", "local").
@@ -217,9 +281,9 @@ func (m *Cairn) base(
 		WithWorkdir("/build/cairn")
 }
 
-// withELF cross-compiles target t into out. tags overrides the target's build
-// tags when set.
-func withELF(ctr *dagger.Container, t buildTarget, tags, out string) *dagger.Container {
+// withELF cross-compiles target t into out, recording the revisions of s.
+// tags overrides the target's build tags when set.
+func withELF(ctr *dagger.Container, s *sources, t buildTarget, tags, out string) *dagger.Container {
 	if tags == "" {
 		tags = t.tags
 	}
@@ -230,23 +294,27 @@ func withELF(ctr *dagger.Container, t buildTarget, tags, out string) *dagger.Con
 		WithExec([]string{
 			"go", "build", "-trimpath",
 			"-tags", tags,
-			"-ldflags", "-T " + t.text + " -R " + roAlign,
+			"-ldflags", "-T " + t.text + " -R " + roAlign + s.xflags(),
 			"-o", out,
 			t.pkg,
 		})
 }
 
 // elf cross-compiles target t into /out/cairn.elf.
-func (m *Cairn) elf(t buildTarget, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory) *dagger.Container {
-	return withELF(m.base(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema), t, "", "/out/cairn.elf")
+func (m *Cairn) elf(t buildTarget, s *sources) *dagger.Container {
+	return withELF(m.base(s), s, t, "", "/out/cairn.elf")
 }
 
 // Build cross-compiles the ELF of one target and returns it.
 func (m *Cairn) Build(
+	ctx context.Context,
 	// +defaultPath="."
 	src *dagger.Directory,
 	// +default="ast2700-dcscm-evb"
 	target string,
+	// cairn's revision, recorded in the image ("local" when unset).
+	// +optional
+	revision string,
 	// +optional
 	tamago *dagger.Directory,
 	// +optional
@@ -266,7 +334,11 @@ func (m *Cairn) Build(
 	if err != nil {
 		return nil, err
 	}
-	return m.elf(t, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).File("/out/cairn.elf"), nil
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	if err != nil {
+		return nil, err
+	}
+	return m.elf(t, s).File("/out/cairn.elf"), nil
 }
 
 // Test runs the host unit tests (Linux userspace, user_linux build tag).
@@ -289,7 +361,11 @@ func (m *Cairn) Test(
 	// +optional
 	schema *dagger.Directory,
 ) (string, error) {
-	return m.base(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	if err != nil {
+		return "", err
+	}
+	return m.base(s).
 		WithEnvVariable("GOOS", "linux").
 		WithEnvVariable("GOARCH", "amd64").
 		WithoutEnvVariable("GOARM").
@@ -301,10 +377,8 @@ func (m *Cairn) Test(
 // stitcher (host Go) and the bmc-pb prebuilts — everything needed to stitch an
 // AST2700 SPI flash image except the BootMCU firmware, which is either provided
 // as a prebuilt (see Image's bootMcuFmc) or built from Rust by bootMCU below.
-func (m *Cairn) imageContainer(
-	src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, bmcPb *dagger.Directory,
-) *dagger.Container {
-	return m.base(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).
+func (m *Cairn) imageContainer(s *sources, bmcPb *dagger.Directory) *dagger.Container {
+	return m.base(s).
 		WithDirectory("/build/bmc-pb", bmcPb).
 		WithExec([]string{"mkdir", "-p", "/out"}).
 		// Build the imgtools stitcher as a host (linux/amd64) binary — it runs
@@ -421,6 +495,9 @@ func (m *Cairn) Image(
 	src *dagger.Directory,
 	// +default="ast2700-dcscm-evb"
 	target string,
+	// cairn's revision, recorded in the image ("local" when unset).
+	// +optional
+	revision string,
 	// bmcPb holds the non-redistributable vendor prebuilts (Caliptra FW, DDR
 	// training, DP FW); the AST2700 image needs it — there is no public default.
 	// +optional
@@ -464,14 +541,22 @@ func (m *Cairn) Image(
 	if err != nil {
 		return nil, err
 	}
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	if err != nil {
+		return nil, err
+	}
 	if t.fstartBoard != "" {
+		fstartRev := "local"
 		if fstart == nil {
-			fstart = dag.Git(fstartGit).Branch(fstartRef).Tree()
+			if fstart, fstartRev, err = pinned(ctx, fstartGit, fstartRef); err != nil {
+				return nil, err
+			}
 		}
-		payload := withELF(m.base(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema), t, buildTags, "/out/cairn.elf").
+		payload := withELF(m.base(s), s, t, buildTags, "/out/cairn.elf").
 			File("/out/cairn.elf")
 		return m.fstartImage(fstart, t.fstartBoard, payload).
 			WithFile("/out/cairn.elf", payload).
+			WithNewFile("/out/REVISIONS", s.revisionsFile(srcRevision{name: "fstart", commit: fstartRev})).
 			WithWorkdir("/out").
 			WithExec([]string{"sh", "-c", "sha256sum * > SHA256SUMS"}).
 			Directory("/out").Sync(ctx)
@@ -499,7 +584,7 @@ func (m *Cairn) Image(
 	}
 	pb := "/build/bmc-pb/ast2700" + silicon
 
-	ctr := m.imageContainer(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, bmcPb)
+	ctr := m.imageContainer(s, bmcPb)
 
 	// BootMCU firmware: use the prebuilt FMC when provided, else build from the
 	// Rust sources (resolved from public GitHub when not supplied).
@@ -514,7 +599,7 @@ func (m *Cairn) Image(
 	}
 
 	// cairn CA35 payload (TamaGo) → raw binary.
-	ctr = withELF(ctr.WithWorkdir("/build/cairn"), t, buildTags, "/out/cairn.elf").
+	ctr = withELF(ctr.WithWorkdir("/build/cairn"), s, t, buildTags, "/out/cairn.elf").
 		WithExec([]string{"llvm-objcopy", "-O", "binary", "/out/cairn.elf", "/out/cairn.raw.bin"}).
 		// Stitch the SPI flash image.
 		WithExec([]string{
@@ -542,6 +627,9 @@ func (m *Cairn) Ci(
 	ctx context.Context,
 	// +defaultPath="."
 	src *dagger.Directory,
+	// cairn's revision, recorded in the images ("local" when unset).
+	// +optional
+	revision string,
 	// +optional
 	tamago *dagger.Directory,
 	// +optional
@@ -557,9 +645,13 @@ func (m *Cairn) Ci(
 	// +optional
 	schema *dagger.Directory,
 ) (string, error) {
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	if err != nil {
+		return "", err
+	}
 	var out string
 	for _, name := range targetNames {
-		if _, err := m.elf(targets[name], src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).Sync(ctx); err != nil {
+		if _, err := m.elf(targets[name], s).Sync(ctx); err != nil {
 			return "", fmt.Errorf("build %s: %w", name, err)
 		}
 		out += "build " + name + ": ok\n"

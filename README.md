@@ -80,6 +80,11 @@ dagger call ci                          # build all targets + test (what CI runs
 Pass `--<dir>` (e.g. `--core ../core`, `--tamago ../tamago`) to build against a
 local checkout instead of the public default.
 
+Public sources are pinned to their current commit, and the image records those
+commits (`pkg/buildinfo`) and prints them at boot; a local override reads
+`local`. Pass `--revision $(git rev-parse HEAD)` to record cairn's own commit.
+The MJ11 image directory also holds a `REVISIONS` file that includes fstart.
+
 | Target | SoC | GOARCH | Boot firmware |
 |--------|-----|--------|---------------|
 | `ast2700-dcscm-evb` | AST2700 (Cortex-A35) | `arm64` | BootMCU (mcu-runtime) |
