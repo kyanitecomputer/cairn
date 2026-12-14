@@ -45,6 +45,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 
 	// Configuration management (Scree-backed KV store).
+	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/core/cfgstore"
 
@@ -426,6 +427,10 @@ func printSystemInfo() {
 	fmt.Printf("Board:   %s\n", board.Model())
 	fmt.Printf("SoC:     %s\n", board.SOC())
 	fmt.Printf("Runtime: %s/%s %s\n", runtime.GOOS, runtime.GOARCH, runtime.Version())
+	fmt.Println("Sources:")
+	for _, c := range buildinfo.Components() {
+		fmt.Printf("  %-12s %s\n", c.Name, c.Revision)
+	}
 	fmt.Println()
 }
 
