@@ -66,46 +66,45 @@ Cairn follows the same embedded-friendly conventions as vein:
 ## Build
 
 Everything is built with [Dagger](https://dagger.io), which fetches the TamaGo
-fork (AST2700 support), the shared Kyanite modules and the tamago-go compiler
-release from public GitHub — so the whole flow builds from public sources with
-no local checkouts and no toolchain setup beyond Dagger:
+fork (ASPEED support, `aspeed-next`), the shared Kyanite modules and the
+tamago-go compiler release from public GitHub — so the whole flow builds from
+public sources with no local checkouts and no toolchain setup beyond Dagger:
 
 ```bash
 dagger call build export --path ./bin   # AST2700 DC-SCM EVB ELF → bin/cairn.elf
+dagger call build --target gigabyte-mj11-ec1-bmc export --path ./bin
 dagger call test                        # host unit tests (user_linux tag)
-dagger call ci                          # build + test (what CI runs)
+dagger call ci                          # build all targets + test (what CI runs)
 ```
 
 Pass `--<dir>` (e.g. `--core ../core`, `--tamago ../tamago`) to build against a
 local checkout instead of the public default.
 
+| Target | SoC | GOARCH | Boot firmware |
+|--------|-----|--------|---------------|
+| `ast2700-dcscm-evb` | AST2700 (Cortex-A35) | `arm64` | BootMCU (mcu-runtime) |
+| `gigabyte-mj11-ec1-bmc` | AST2500 (ARM1176JZ-S) | `arm`, `GOARM=5` | fstart |
+
+The AST2500 builds with `GOARM=5`: with the MMU off it has no exclusive
+monitor for LDREX/STREX.
+
 ### Full SPI flash image
 
 ```bash
-# A1: fully reproducible, in-container. --bmc-pb supplies the vendor prebuilts
-# (Caliptra FW, DDR training, DP FW), which are not redistributable.
+# AST2700-A1: fully reproducible, in-container. --bmc-pb supplies the vendor
+# prebuilts (Caliptra FW, DDR training, DP FW), which are not redistributable.
 dagger call image --bmc-pb ../bmc-pb --silicon a1 export --path ./out
 
-# A2: FLSH container + vendor-signed ATMN SoC manifest. The manifest signing
-# uses the vendor cptra_imgtool and is not reproducible in-container, so it runs
-# on the host — see tools/a2/gen-a2-image.sh.
+# AST2700-A2: FLSH container + vendor-signed ATMN SoC manifest. The manifest
+# signing uses the vendor cptra_imgtool and is not reproducible in-container,
+# so it runs on the host — see tools/a2/gen-a2-image.sh.
 CPTRA_IMGTOOL=../cptra_imgtool PREBUILT=/path/to/a2-prebuilts \
     tools/a2/gen-a2-image.sh
+
+# MJ11-EC1 BMC: fstart (fstart-io/fstart) with cairn as its ELF payload, as the
+# whole 64 MiB CE0 flash. Signed with an ephemeral key: development only.
+dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 ```
-
-The Gigabyte MJ11-EC1 BMC target needs the fork's `aspeed-next` branch (its
-AST2500 and MJ11-EC1 board support) and tamago-go 1.27.2 or later. It builds
-with `GOARM=5`: with the MMU off the AST2500 has no exclusive monitor for
-LDREX/STREX.
-
-```bash
-GOOS=tamago GOARCH=arm GOARM=5 GOOSPKG=github.com/usbarmory/tamago \
-  $TAMAGO build -trimpath -ldflags "-T 0x80010000 -R 0x1000" \
-  -o bin/cairn-mj11.elf ./target/gigabyte-mj11-ec1-bmc
-```
-
-fstart packs it as the payload of the MJ11-EC1 BMC image:
-`cargo fbuild assemble --board gigabyte-mj11-ec1-bmc --release --payload elf --kernel bin/cairn-mj11.elf`.
 
 ## Module
 
