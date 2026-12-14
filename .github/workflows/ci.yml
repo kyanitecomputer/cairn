@@ -2,14 +2,13 @@ name: CI
 
 # Builds and tests Cairn entirely from public sources. The Dagger `ci` function
 # fetches the TamaGo fork, the shared Kyanite modules and the tamago-go compiler
-# release from public GitHub, cross-compiles the AST2700 payload and runs the
+# release from public GitHub, cross-compiles every target and runs the
 # host unit tests — so this workflow needs no secrets and no extra inputs.
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read

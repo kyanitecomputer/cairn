@@ -10,7 +10,7 @@
 // The go directive here matches the tamago-go compiler; the workspace go
 // version must be >= every member module. The cairn module itself (go.mod)
 // targets 1.27.
-go 1.27
+go 1.27.2
 
 use (
 	.

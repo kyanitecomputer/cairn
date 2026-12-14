@@ -1,12 +1,15 @@
 // Dagger CI module for Cairn — the Kyanite baseboard-management software stack.
 //
 // Builds use a single StageX image (reproducible, minimal). The Go runtime is
-// cross-compiled with the TamaGo compiler (GOOS=tamago GOARCH=arm64), installed
-// in-container from the upstream tamago-go release. The ASPEED AST2700 SoC/board
-// support and the other Kyanite modules are fetched from public GitHub and wired
-// up with an in-container go.work; every source directory defaults to its
-// kyanitecomputer repository, so the whole flow builds from public sources with
-// no local checkouts. Pass --<dir> to override any source for local development.
+// cross-compiled with the TamaGo compiler (GOOS=tamago), installed in-container
+// from the upstream tamago-go release. The ASPEED SoC/board support and the
+// other Kyanite modules are fetched from public GitHub and wired up with an
+// in-container go.work; every source directory defaults to its kyanitecomputer
+// repository, so the whole flow builds from public sources with no local
+// checkouts. Pass --<dir> to override any source for local development.
+//
+// Each firmware target (see targets) sets its own GOARCH/GOARM, build tags and
+// link address; --target selects one, `ci` builds all of them.
 //
 // The AST2700 boots via its BootMCU (RISC-V RV32), which prepares DRAM and loads
 // the CA35 payload. The `image` function builds that BootMCU firmware from the
@@ -14,18 +17,25 @@
 // complete SPI flash image with imgtools (in tools/imgtools) using the bmc-pb
 // prebuilts (Caliptra, DDR training, DP FW) for the selected silicon revision.
 //
+// The Gigabyte MJ11-EC1 BMC (AST2500) boots fstart from the reset vector, which
+// trains DRAM and enters cairn as its ELF payload. Its `image` builds fstart
+// from fstart-io/fstart and assembles the whole CE0 flash with cairn inside.
+//
 // NOTE: the generated Dagger SDK glue (dagger.gen.go, internal/dagger) is not
 // committed; run `dagger develop` once to regenerate it before invoking these
 // functions.
 //
 // Usage (from the cairn repo root) — no arguments needed:
 //
-//	dagger call build export --path ./bin              # CA35 payload ELF
+//	dagger call build export --path ./bin              # AST2700 CA35 payload ELF
+//	dagger call build --target gigabyte-mj11-ec1-bmc export --path ./bin
 //	dagger call test                                   # host unit tests
-//	dagger call ci                                     # build + test
+//	dagger call ci                                     # build all targets + test
 //	dagger call image --bmc-pb ../bmc-pb --silicon a1 export --path ./out
+//	dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 //
-// Only the A1 image needs --bmc-pb (the non-redistributable vendor prebuilts).
+// Only the AST2700-A1 image needs --bmc-pb (the non-redistributable vendor
+// prebuilts).
 // The AST2700-A2 image (FLSH container + signed ATMN SoC manifest) is built by
 // tools/a2/gen-a2-image.sh, not by this dagger function — the manifest signing
 // uses the vendor cptra_imgtool and is not reproducible in-container.
@@ -44,15 +54,9 @@ const (
 	stagexPallet = "stagex/pallet-cgo:sx2026.06.0"
 	stagexRust   = "stagex/pallet-rust:sx2026.06.0"
 
-	// CA35-view DRAM text base. The payload links 64 MB into DRAM
-	// (RamStart 0x400000000 + 0x4000000), leaving ~960 MB of heap between the
-	// binary end and the stack — the layout proven by the cmd/nats validation.
-	runtimeText = "0x404000000"
-	roAlign     = "0x1000"
+	roAlign = "0x1000"
 
-	// defaultBuildTags select the AST2700 DC-SCM board (linkcpuinit brings up
-	// the CA35 secondary-init path). Override for other silicon/board variants.
-	defaultBuildTags = "linkcpuinit,ast2700dcscm"
+	defaultTarget = "ast2700-dcscm-evb"
 
 	// BootMCU (RISC-V RV32) firmware, built from the mcu-runtime Rust
 	// sources. These match mcu-runtime's own build parameters.
@@ -69,17 +73,74 @@ const (
 	// local development.
 	orgGit        = "https://github.com/kyanitecomputer/"
 	branchMain    = "main"
-	tamagoRef     = "aspeed"        // tamago fork branch carrying AST2700 support
-	natsServerRef = "fs-interface"  // nats-server fork branch (custom storage provider)
+	tamagoRef     = "aspeed-next"  // tamago fork branch carrying the ASPEED SoCs and boards
+	natsServerRef = "fs-interface" // nats-server fork branch (custom storage provider)
 	lnetoRepo     = "https://github.com/soypat/lneto"
 	lnetoRef      = "8407e075f12a4beaf0d64eda3dede1f8023644b8" // commit cairn builds against (provides x/netdev)
 
 	// The TamaGo compiler is installed from the upstream release (no fork). The
 	// linux-amd64 tarball unpacks to /usr/local/tamago-go with the go binary at
 	// /usr/local/tamago-go/bin/go.
-	tamagoGoURL = "https://github.com/usbarmory/tamago-go/releases/download/tamago-go1.27.1/tamago-go1.27.1.linux-amd64.tar.gz"
+	tamagoGoURL = "https://github.com/usbarmory/tamago-go/releases/download/tamago-go1.27.5/tamago-go1.27.5.linux-amd64.tar.gz"
 	tamagoGoBin = "/usr/local/tamago-go/bin"
+
+	// fstart, the boot firmware of the AST2500 targets. rustup installs the
+	// nightly its rust-toolchain.toml pins. SOURCE_DATE_EPOCH matches fstart's
+	// own CI so images are comparable.
+	fstartGit       = "https://github.com/fstart-io/fstart"
+	fstartRef       = "master"
+	fstartImage     = "docker.io/library/rust:slim-trixie"
+	sourceDateEpoch = "1735689600"
 )
+
+// buildTarget is one cairn firmware target: the main package and how the
+// TamaGo compiler builds it.
+type buildTarget struct {
+	pkg    string
+	goarch string
+	goarm  string
+	tags   string
+	// text is the link address of the text segment (-T).
+	text string
+	// fstartBoard names the fstart board that boots this target, if any.
+	fstartBoard string
+}
+
+// targets lists every firmware target; targetNames fixes their order.
+var targets = map[string]buildTarget{
+	// CA35-view DRAM text base. The payload links 64 MB into DRAM
+	// (RamStart 0x400000000 + 0x4000000), leaving ~960 MB of heap between the
+	// binary end and the stack — the layout proven by the cmd/nats validation.
+	// linkcpuinit brings up the CA35 secondary-init path.
+	"ast2700-dcscm-evb": {
+		pkg:    "./target/ast2700-dcscm-evb",
+		goarch: "arm64",
+		tags:   "linkcpuinit,ast2700dcscm",
+		text:   "0x404000000",
+	},
+	// With the MMU off the ARM1176 has no exclusive monitor for LDREX/STREX,
+	// so the AST2500 builds with GOARM=5.
+	"gigabyte-mj11-ec1-bmc": {
+		pkg:         "./target/gigabyte-mj11-ec1-bmc",
+		goarch:      "arm",
+		goarm:       "5",
+		text:        "0x80010000",
+		fstartBoard: "gigabyte-mj11-ec1-bmc",
+	},
+}
+
+var targetNames = []string{"ast2700-dcscm-evb", "gigabyte-mj11-ec1-bmc"}
+
+func lookupTarget(name string) (buildTarget, error) {
+	if name == "" {
+		name = defaultTarget
+	}
+	t, ok := targets[name]
+	if !ok {
+		return buildTarget{}, fmt.Errorf("unknown target %q (want one of %v)", name, targetNames)
+	}
+	return t, nil
+}
 
 // orRepo returns dir when supplied, otherwise the tree of a kyanitecomputer
 // repository branch — the default that lets builds run from public sources.
@@ -125,7 +186,7 @@ func (m *Cairn) base(
 	// (AST2700 support) + scree + nats-server + aspeed-go (FTGMAC/SPI HAL) +
 	// lneto (userspace TCP/IP) + schema/gen/go (generated protobuf module,
 	// vanity import src.kyanite.computer/schema/gen/go).
-	goWork := "go 1.27\n\nuse (\n\t./cairn\n\t./core\n\t./tamago\n\t./scree\n\t./nats-server\n\t./aspeed-go\n\t./lneto\n\t./schema/gen/go\n)\n"
+	goWork := "go 1.27.2\n\nuse (\n\t./cairn\n\t./core\n\t./tamago\n\t./scree\n\t./nats-server\n\t./aspeed-go\n\t./lneto\n\t./schema/gen/go\n)\n"
 
 	return dag.Container().
 		From(stagexPallet).
@@ -156,23 +217,36 @@ func (m *Cairn) base(
 		WithWorkdir("/build/cairn")
 }
 
-// elf cross-compiles the AST2700 DC-SCM EVB ELF into /out/cairn.elf.
-func (m *Cairn) elf(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory) *dagger.Container {
-	return m.base(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).
+// withELF cross-compiles target t into out. tags overrides the target's build
+// tags when set.
+func withELF(ctr *dagger.Container, t buildTarget, tags, out string) *dagger.Container {
+	if tags == "" {
+		tags = t.tags
+	}
+	return ctr.
+		WithEnvVariable("GOARCH", t.goarch).
+		WithEnvVariable("GOARM", t.goarm).
 		WithExec([]string{"mkdir", "-p", "/out"}).
 		WithExec([]string{
 			"go", "build", "-trimpath",
-			"-tags", defaultBuildTags,
-			"-ldflags", "-T " + runtimeText + " -R " + roAlign,
-			"-o", "/out/cairn.elf",
-			"./target/ast2700-dcscm-evb",
+			"-tags", tags,
+			"-ldflags", "-T " + t.text + " -R " + roAlign,
+			"-o", out,
+			t.pkg,
 		})
 }
 
-// Build cross-compiles the AST2700 DC-SCM EVB ELF and returns it.
+// elf cross-compiles target t into /out/cairn.elf.
+func (m *Cairn) elf(t buildTarget, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory) *dagger.Container {
+	return withELF(m.base(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema), t, "", "/out/cairn.elf")
+}
+
+// Build cross-compiles the ELF of one target and returns it.
 func (m *Cairn) Build(
 	// +defaultPath="."
 	src *dagger.Directory,
+	// +default="ast2700-dcscm-evb"
+	target string,
 	// +optional
 	tamago *dagger.Directory,
 	// +optional
@@ -187,8 +261,12 @@ func (m *Cairn) Build(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
-) *dagger.File {
-	return m.elf(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).File("/out/cairn.elf")
+) (*dagger.File, error) {
+	t, err := lookupTarget(target)
+	if err != nil {
+		return nil, err
+	}
+	return m.elf(t, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).File("/out/cairn.elf"), nil
 }
 
 // Test runs the host unit tests (Linux userspace, user_linux build tag).
@@ -214,6 +292,7 @@ func (m *Cairn) Test(
 	return m.base(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).
 		WithEnvVariable("GOOS", "linux").
 		WithEnvVariable("GOARCH", "amd64").
+		WithoutEnvVariable("GOARM").
 		WithExec([]string{"go", "test", "-tags", "user_linux", "./..."}).
 		Stdout(ctx)
 }
@@ -236,8 +315,7 @@ func (m *Cairn) imageContainer(
 		WithEnvVariable("GOARCH", "amd64").
 		WithExec([]string{"go", "build", "-C", "/build/cairn/tools/imgtools", "-o", "/usr/local/bin/imgtools", "."}).
 		WithEnvVariable("GOWORK", "/build/go.work").
-		WithEnvVariable("GOOS", "tamago").
-		WithEnvVariable("GOARCH", "arm64")
+		WithEnvVariable("GOOS", "tamago")
 }
 
 // bootMCUFirmwareELF builds the BootMCU firmware ELF from the mcu-runtime
@@ -285,9 +363,41 @@ func (m *Cairn) bootMCU(ctr *dagger.Container, firmware *dagger.File) *dagger.Co
 		WithWorkdir("/build/cairn")
 }
 
-// Image builds the cairn CA35 payload (TamaGo) and stitches it, the BootMCU
-// firmware, and the bmc-pb prebuilts (Caliptra, DDR training, DP FW) into a
-// complete AST2700-A1 SPI flash image (ASTH secure-boot header) using imgtools.
+// fstartImage builds fstart for board and assembles its whole CE0 flash image
+// with payload as the ELF payload, into /out. The image is signed with an
+// ephemeral key, which suits development images only.
+func (m *Cairn) fstartImage(fstart *dagger.Directory, board string, payload *dagger.File) *dagger.Container {
+	return dag.Container().
+		From(fstartImage).
+		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("cairn-fstart-cargo-registry")).
+		// Install the pinned toolchain before the sources go in, so the layer
+		// survives fstart changes.
+		WithFile("/build/fstart/rust-toolchain.toml", fstart.File("rust-toolchain.toml")).
+		WithWorkdir("/build/fstart").
+		WithExec([]string{"rustup", "toolchain", "install"}).
+		WithDirectory("/build/fstart", fstart).
+		WithMountedCache("/build/fstart/target", dag.CacheVolume("cairn-fstart-target")).
+		WithFile("/build/payload.elf", payload).
+		WithEnvVariable("SOURCE_DATE_EPOCH", sourceDateEpoch).
+		WithExec([]string{"cargo", "fbuild", "assemble",
+			"--board", board, "--release",
+			"--payload", "elf", "--kernel", "/build/payload.elf"}).
+		// The image lands under a hashed directory in the (cached) target dir.
+		WithExec([]string{"sh", "-c",
+			"mkdir -p /out && cp $(ls -t target/fstart-build/" + board + "/release/*/image/*/*.pflash | head -n1) /out/"})
+}
+
+// Image builds a complete SPI flash image for a target.
+//
+// For the AST2700 DC-SCM EVB it builds the cairn CA35 payload (TamaGo) and
+// stitches it, the BootMCU firmware, and the bmc-pb prebuilts (Caliptra, DDR
+// training, DP FW) into an AST2700-A1 SPI flash image (ASTH secure-boot
+// header) using imgtools.
+//
+// For fstart-booted targets (gigabyte-mj11-ec1-bmc) it builds fstart and
+// assembles the whole CE0 flash with cairn as the payload; write it off-board
+// with an SPI programmer. The output directory also holds cairn.elf and
+// SHA256SUMS.
 //
 // The BootMCU firmware is either supplied prebuilt via bootMcuFmc (skips the
 // Rust build — useful where the StageX Rust image is unavailable) or built from
@@ -309,8 +419,11 @@ func (m *Cairn) Image(
 	ctx context.Context,
 	// +defaultPath="."
 	src *dagger.Directory,
+	// +default="ast2700-dcscm-evb"
+	target string,
 	// bmcPb holds the non-redistributable vendor prebuilts (Caliptra FW, DDR
-	// training, DP FW); it must be supplied — there is no public default.
+	// training, DP FW); the AST2700 image needs it — there is no public default.
+	// +optional
 	bmcPb *dagger.Directory,
 	// +optional
 	tamago *dagger.Directory,
@@ -334,6 +447,8 @@ func (m *Cairn) Image(
 	aspeedRs *dagger.Directory,
 	// +optional
 	aspeedData *dagger.Directory,
+	// +optional
+	fstart *dagger.Directory,
 	// +default="stagex/pallet-rust:sx2026.06.0"
 	rustImage string,
 	// +default="a1"
@@ -345,6 +460,25 @@ func (m *Cairn) Image(
 	// +default=""
 	buildTags string,
 ) (*dagger.Directory, error) {
+	t, err := lookupTarget(target)
+	if err != nil {
+		return nil, err
+	}
+	if t.fstartBoard != "" {
+		if fstart == nil {
+			fstart = dag.Git(fstartGit).Branch(fstartRef).Tree()
+		}
+		payload := withELF(m.base(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema), t, buildTags, "/out/cairn.elf").
+			File("/out/cairn.elf")
+		return m.fstartImage(fstart, t.fstartBoard, payload).
+			WithFile("/out/cairn.elf", payload).
+			WithWorkdir("/out").
+			WithExec([]string{"sh", "-c", "sha256sum * > SHA256SUMS"}).
+			Directory("/out").Sync(ctx)
+	}
+	if bmcPb == nil {
+		return nil, fmt.Errorf("image: --bmc-pb is required for %s", target)
+	}
 	if rustImage == "" {
 		rustImage = stagexRust
 	}
@@ -363,9 +497,6 @@ func (m *Cairn) Image(
 	if outputName == "" {
 		outputName = "cairn_ast2700_a1.bin"
 	}
-	if buildTags == "" {
-		buildTags = defaultBuildTags
-	}
 	pb := "/build/bmc-pb/ast2700" + silicon
 
 	ctr := m.imageContainer(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, bmcPb)
@@ -382,15 +513,8 @@ func (m *Cairn) Image(
 		ctr = m.bootMCU(ctr, firmware)
 	}
 
-	ctr = ctr.
-		// cairn CA35 payload (TamaGo) → raw binary.
-		WithWorkdir("/build/cairn").
-		WithExec([]string{"go", "build", "-trimpath",
-			"-tags", buildTags,
-			"-ldflags", "-T " + runtimeText + " -R " + roAlign,
-			"-o", "/out/cairn.elf",
-			"./target/ast2700-dcscm-evb",
-		}).
+	// cairn CA35 payload (TamaGo) → raw binary.
+	ctr = withELF(ctr.WithWorkdir("/build/cairn"), t, buildTags, "/out/cairn.elf").
 		WithExec([]string{"llvm-objcopy", "-O", "binary", "/out/cairn.elf", "/out/cairn.raw.bin"}).
 		// Stitch the SPI flash image.
 		WithExec([]string{
@@ -413,7 +537,7 @@ func (m *Cairn) Image(
 	return ctr.Directory("/out").Sync(ctx)
 }
 
-// Ci runs the full pipeline: build the ELF and run host unit tests.
+// Ci runs the full pipeline: build every target's ELF and run host unit tests.
 func (m *Cairn) Ci(
 	ctx context.Context,
 	// +defaultPath="."
@@ -433,11 +557,15 @@ func (m *Cairn) Ci(
 	// +optional
 	schema *dagger.Directory,
 ) (string, error) {
-	if _, err := m.elf(src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).Sync(ctx); err != nil {
-		return "", fmt.Errorf("build: %w", err)
+	var out string
+	for _, name := range targetNames {
+		if _, err := m.elf(targets[name], src, tamago, core, scree, natsServer, aspeedGo, lneto, schema).Sync(ctx); err != nil {
+			return "", fmt.Errorf("build %s: %w", name, err)
+		}
+		out += "build " + name + ": ok\n"
 	}
 	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema); err != nil {
 		return "", fmt.Errorf("test: %w", err)
 	}
-	return "build: ok\ntest: ok", nil
+	return out + "test: ok", nil
 }
