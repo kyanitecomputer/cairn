@@ -17,7 +17,7 @@ import (
 	"unsafe"
 
 	"src.kyanite.computer/aspeed-go/reg"
-	"github.com/usbarmory/tamago/soc/aspeed/ast2700"
+	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/dcache"
 )
 
 // DMA register offsets (spi_ast2700_v1).
@@ -73,7 +73,7 @@ func dmaProbe() {
 
 	for _, a := range attempts {
 		fill(buf, 0xA5) // sentinel so a no-op DMA is detectable
-		ast2700.ARM.CleanDataCacheRange(dst, uintptr(n))
+		dcache.Clean(dst, uintptr(n))
 
 		var dramField uint32
 		if a.dramShift {
@@ -100,7 +100,7 @@ func dmaProbe() {
 		w32(rDMACtrl, 0)
 		w32(rIRQCtrl, dmaStatus)
 
-		ast2700.ARM.InvalidateDataCacheRange(dst, uintptr(n))
+		dcache.Invalidate(dst, uintptr(n))
 		got := make([]byte, n)
 		copy(got, buf[dstOff:dstOff+n])
 

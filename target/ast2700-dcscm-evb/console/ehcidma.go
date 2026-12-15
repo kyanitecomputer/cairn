@@ -14,7 +14,7 @@ package console
 import (
 	"unsafe"
 
-	"github.com/usbarmory/tamago/soc/aspeed/ast2700"
+	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/dcache"
 )
 
 // ehciDMAArena is the static DRAM region backing EHCI schedule structures and
@@ -62,10 +62,10 @@ func (a *ehciDMA) Free(uint64) {
 
 // Clean writes CPU cache lines back to memory before the controller reads.
 func (a *ehciDMA) Clean(phys uint64, size int) {
-	ast2700.ARM.CleanDataCacheRange(uintptr(phys), uintptr(size))
+	dcache.Clean(uintptr(phys), uintptr(size))
 }
 
 // Invalidate refreshes CPU cache lines before the CPU reads controller writes.
 func (a *ehciDMA) Invalidate(phys uint64, size int) {
-	ast2700.ARM.InvalidateDataCacheRange(uintptr(phys), uintptr(size))
+	dcache.Invalidate(uintptr(phys), uintptr(size))
 }

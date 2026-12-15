@@ -8,8 +8,9 @@ package video
 import (
 	_ "unsafe"
 
-	"src.kyanite.computer/aspeed-go/hal/framebuffer"
 	"github.com/usbarmory/tamago/soc/aspeed/ast2700"
+	"src.kyanite.computer/aspeed-go/hal/framebuffer"
+	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/dcache"
 )
 
 const (
@@ -128,14 +129,14 @@ func (c *fbConsole) scroll() {
 	for i := len(buf) - shift; i < len(buf); i++ {
 		buf[i] = 0 // black in XRGB8888
 	}
-	ast2700.ARM.CleanDataCacheRange(c.fb.Addr, uintptr(len(buf)))
+	dcache.Clean(c.fb.Addr, uintptr(len(buf)))
 }
 
 // flushRows cleans the data cache for the scanlines starting at pixel row y for
 // h rows so the GFX scanout DMA observes the freshly written pixels.
 func (c *fbConsole) flushRows(y, h int) {
 	off := y * c.fb.Stride
-	ast2700.ARM.CleanDataCacheRange(c.fb.Addr+uintptr(off), uintptr(h*c.fb.Stride))
+	dcache.Clean(c.fb.Addr+uintptr(off), uintptr(h*c.fb.Stride))
 }
 
 // printk routes runtime console output to UART12 (matching the board default)
