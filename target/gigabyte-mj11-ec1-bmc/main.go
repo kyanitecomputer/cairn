@@ -17,10 +17,8 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/netip"
-	"runtime"
 	"time"
 
 	// Board import provides the AST2500 bring-up (vectors, timers, console)
@@ -34,12 +32,13 @@ import (
 	sercon "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/console"
 
 	// Configuration management (RAM-backed KV store for now).
-	"src.kyanite.computer/cairn/pkg/buildinfo"
+	"src.kyanite.computer/cairn/pkg/banner"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/core/cfgstore"
 
 	// slog/telemetry.
 	"src.kyanite.computer/core/telemetry"
+	"src.kyanite.computer/core/telemetry/keys"
 
 	// Microkernel assembly: declarative service set supervised together.
 	"src.kyanite.computer/core/operator"
@@ -59,10 +58,18 @@ var mj11Defaults = config.Defaults{
 func main() {
 	start := time.Now()
 
-	// Telemetry first, so all subsequent log calls are captured.
-	telemetry.Init("cairn")
+	// Telemetry first, so all subsequent log calls are captured. Its queues
+	// are drained inline until the operator starts the logger as a service.
+	logCfg := telemetry.DefaultConfig()
+	logCfg.ServiceName = "cairn"
+	logger, err := telemetry.Init(logCfg)
+	if err != nil {
+		panic(err) // DefaultConfig is valid; only a code change can break it
+	}
+	console := logger.Console()
 
-	printBanner()
+	info := banner.Current(board.Model(), board.SOC())
+	banner.Header(console, info)
 	slog.Info("telemetry ready")
 
 	store, err := cfgstore.OpenRAM(2 * 1024 * 1024)
@@ -70,15 +77,19 @@ func main() {
 		slog.Error("cfg: RAM store unavailable", "err", err)
 	}
 	cfg := config.New(store, mj11Defaults)
-	fmt.Printf("[cfg] %s\n", cfg.SystemSummary())
+	slog.LogAttrs(context.Background(), slog.LevelInfo, "system config",
+		append([]slog.Attr{slog.String(keys.Component, "cfg")}, cfg.LogAttrs()...)...)
 
 	chassisDrv := chassis.New(board.Model())
-	fmt.Printf("[bmc] chassis driver ready: %s (power %s)\n",
-		chassisDrv.Model(), chassisDrv.Power())
+	slog.Info("chassis driver ready",
+		slog.String(keys.Component, "bmc"),
+		slog.String("model", chassisDrv.Model()),
+		slog.String("power", chassisDrv.Power().String()))
 
-	printSystemInfo()
+	banner.System(console, info)
 
 	svcs := []operator.Service{
+		operator.Permanent(logger),
 		operator.PermanentFunc("console", sercon.Service(sercon.Options{
 			Cfg:     cfg,
 			Chassis: chassisDrv,
@@ -86,43 +97,16 @@ func main() {
 		})),
 	}
 
-	printStatus()
-	slog.Info("all services started", "after", time.Since(start).Round(time.Millisecond))
-
-	// Assemble and run the microkernel. The context is never cancelled on
-	// hardware, so Run blocks forever.
+	// Assemble the microkernel. The context is never cancelled on hardware,
+	// so Run blocks forever.
 	opCfg := operator.DefaultConfig()
 	opCfg.Name = "cairn"
 	opCfg.MemoryLimit = cairnMemoryLimit
 	opCfg.Services = svcs
-	_ = operator.New(opCfg).Run(context.Background())
-}
+	op := operator.New(opCfg)
 
-func printBanner() {
-	fmt.Println()
-	fmt.Println("Cairn Baseboard Management Controller")
-	fmt.Println("Gigabyte MJ11-EC1 BMC (ASPEED AST2500) / TamaGo (arm)")
-	fmt.Println("=====================================================")
-	fmt.Println()
-}
+	banner.Services(console, op.Tree())
+	slog.Info("all services started", "after", time.Since(start).Round(time.Millisecond))
 
-func printSystemInfo() {
-	fmt.Printf("Board:   %s\n", board.Model())
-	fmt.Printf("SoC:     %s\n", board.SOC())
-	fmt.Printf("Runtime: %s/%s %s\n", runtime.GOOS, runtime.GOARCH, runtime.Version())
-	fmt.Println("Sources:")
-	for _, c := range buildinfo.Components() {
-		fmt.Printf("  %-12s %s\n", c.Name, c.Revision)
-	}
-	fmt.Println()
-}
-
-func printStatus() {
-	fmt.Println("Services:")
-	fmt.Println("  [x] AST2500 bring-up + UART5 console (TamaGo board)")
-	fmt.Println("  [x] slog/telemetry           (in-process ring buffer)")
-	fmt.Println("  [x] Config manager           (RAM-backed)")
-	fmt.Println("  [x] Chassis driver           (stub; hardware pending)")
-	fmt.Println("  [ ] Network                  (pending fstart MAC setup)")
-	fmt.Println()
+	_ = op.Run(context.Background())
 }
