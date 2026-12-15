@@ -95,14 +95,17 @@ const (
 	fstartImage     = "docker.io/library/rust:slim-trixie"
 	sourceDateEpoch = "1735689600"
 
-	// femu, the emulator the smoke test boots the fstart image in. Pinned to a
-	// commit; it builds with stable Rust.
-	femuGit = "https://github.com/ArthurHeymans/femu"
-	femuRef = "e3789ccb055f681d0428c5b64fc66611344596dc"
-	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M.
+	// femu, the emulator the smoke test boots the fstart image in: our fork
+	// with --serial-send and the WDT reset mask fix (ArthurHeymans/femu#80).
+	// Pinned to a commit; it builds with stable Rust.
+	femuGit = "https://github.com/kyanitecomputer/femu"
+	femuRef = "7c429da13e044f616b82e098be80e492355a61f2"
+	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
+	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
-	// smokePrompt is the console text that ends a successful smoke run.
-	smokePrompt = "cairn#"
+	// smokeBanner is cairn's first banner line; the smoke run ends when it
+	// shows again after the reboot.
+	smokeBanner = "Cairn Baseboard Management Controller"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -657,8 +660,9 @@ func (m *Cairn) Image(
 	return ctr.Directory("/out").Sync(ctx)
 }
 
-// Smoke boots a target's flash image in femu and passes once the cairn console
-// prompt appears. It returns the console output.
+// Smoke boots a target's flash image in femu, runs help and reboot on the
+// console and passes once cairn boots again through the watchdog and fstart.
+// It returns the console output.
 func (m *Cairn) Smoke(
 	ctx context.Context,
 	// +defaultPath="."
@@ -705,8 +709,9 @@ func (m *Cairn) Smoke(
 	if femu == nil {
 		femu = dag.Git(femuGit).Commit(femuRef).Tree()
 	}
-	// The access log is off and the console (stderr) is returned; femu exits
-	// non-zero when the prompt does not appear within the instruction budget.
+	// The access log is off and the console (stderr) is returned. help goes
+	// in at the first prompt, reboot once help listed it; femu exits non-zero
+	// when the banner does not show again within the instruction budget.
 	return dag.Container().
 		From(fstartImage).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
@@ -714,7 +719,9 @@ func (m *Cairn) Smoke(
 		WithExec([]string{"sh", "-c",
 			"femu --machine " + t.femuMachine + " --no-trace" +
 				" --max-instructions " + femuMaxInstructions +
-				" --expect-serial '" + smokePrompt + "' /image/*.pflash 2>&1"}).
+				` --serial-send '\ncairn#=help\r'` +
+				` --serial-send 'restart the device=reboot\r'` +
+				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 }
 
