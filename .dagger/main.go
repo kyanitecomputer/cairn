@@ -150,6 +150,9 @@ func (m *Cairn) base(
 		WithEnvVariable("GOARCH", "arm64").
 		WithEnvVariable("GOOSPKG", "github.com/usbarmory/tamago").
 		WithEnvVariable("PATH", tamagoGoBin+":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin").
+		// scree's JetStream adapter is its own module on newer scree.
+		WithWorkdir("/build").
+		WithExec([]string{"sh", "-c", "if [ -f scree/jetstream/go.mod ]; then go work use ./scree/jetstream; fi"}).
 		WithWorkdir("/build/cairn")
 }
 
