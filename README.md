@@ -109,6 +109,9 @@ CPTRA_IMGTOOL=../cptra_imgtool PREBUILT=/path/to/a2-prebuilts \
 # MJ11-EC1 BMC: fstart (fstart-io/fstart) with cairn as its ELF payload, as the
 # whole 64 MiB CE0 flash. Signed with an ephemeral key: development only.
 dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
+
+# Boot that image in femu (ArthurHeymans/femu) until the cairn# prompt.
+dagger call smoke
 ```
 
 ## Module

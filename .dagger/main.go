@@ -33,6 +33,7 @@
 //	dagger call ci                                     # build all targets + test
 //	dagger call image --bmc-pb ../bmc-pb --silicon a1 export --path ./out
 //	dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
+//	dagger call smoke                                  # boot the MJ11 image in femu
 //
 // Only the AST2700-A1 image needs --bmc-pb (the non-redistributable vendor
 // prebuilts).
@@ -93,6 +94,15 @@ const (
 	fstartRef       = "master"
 	fstartImage     = "docker.io/library/rust:slim-trixie"
 	sourceDateEpoch = "1735689600"
+
+	// femu, the emulator the smoke test boots the fstart image in. Pinned to a
+	// commit; it builds with stable Rust.
+	femuGit = "https://github.com/ArthurHeymans/femu"
+	femuRef = "e3789ccb055f681d0428c5b64fc66611344596dc"
+	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M.
+	femuMaxInstructions = "2000000000"
+	// smokePrompt is the console text that ends a successful smoke run.
+	smokePrompt = "cairn#"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -106,6 +116,8 @@ type buildTarget struct {
 	text string
 	// fstartBoard names the fstart board that boots this target, if any.
 	fstartBoard string
+	// femuMachine names the femu machine that boots this target's image, if any.
+	femuMachine string
 }
 
 // targets lists every firmware target; targetNames fixes their order.
@@ -128,6 +140,7 @@ var targets = map[string]buildTarget{
 		goarm:       "5",
 		text:        "0x80010000",
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
+		femuMachine: "ast2500",
 	},
 }
 
@@ -461,6 +474,37 @@ func (m *Cairn) fstartImage(fstart *dagger.Directory, board string, payload *dag
 			"mkdir -p /out && cp $(ls -t target/fstart-build/" + board + "/release/*/image/*/*.pflash | head -n1) /out/"})
 }
 
+// fstartOut builds the image of an fstart-booted target: the flash image,
+// cairn.elf, REVISIONS and SHA256SUMS.
+func (m *Cairn) fstartOut(ctx context.Context, s *sources, t buildTarget, buildTags string, fstart *dagger.Directory) (*dagger.Directory, error) {
+	fstartRev := "local"
+	if fstart == nil {
+		var err error
+		if fstart, fstartRev, err = pinned(ctx, fstartGit, fstartRef); err != nil {
+			return nil, err
+		}
+	}
+	payload := withELF(m.base(s), s, t, buildTags, "/out/cairn.elf").
+		File("/out/cairn.elf")
+	return m.fstartImage(fstart, t.fstartBoard, payload).
+		WithFile("/out/cairn.elf", payload).
+		WithNewFile("/out/REVISIONS", s.revisionsFile(srcRevision{name: "fstart", commit: fstartRev})).
+		WithWorkdir("/out").
+		WithExec([]string{"sh", "-c", "sha256sum * > SHA256SUMS"}).
+		Directory("/out"), nil
+}
+
+// femuBinary builds femu from src.
+func femuBinary(src *dagger.Directory) *dagger.File {
+	return dag.Container().
+		From(fstartImage).
+		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("cairn-femu-cargo-registry")).
+		WithDirectory("/build/femu", src).
+		WithWorkdir("/build/femu").
+		WithExec([]string{"cargo", "build", "--locked", "--release", "-p", "femu"}).
+		File("target/release/femu")
+}
+
 // Image builds a complete SPI flash image for a target.
 //
 // For the AST2700 DC-SCM EVB it builds the cairn CA35 payload (TamaGo) and
@@ -546,20 +590,11 @@ func (m *Cairn) Image(
 		return nil, err
 	}
 	if t.fstartBoard != "" {
-		fstartRev := "local"
-		if fstart == nil {
-			if fstart, fstartRev, err = pinned(ctx, fstartGit, fstartRef); err != nil {
-				return nil, err
-			}
+		out, err := m.fstartOut(ctx, s, t, buildTags, fstart)
+		if err != nil {
+			return nil, err
 		}
-		payload := withELF(m.base(s), s, t, buildTags, "/out/cairn.elf").
-			File("/out/cairn.elf")
-		return m.fstartImage(fstart, t.fstartBoard, payload).
-			WithFile("/out/cairn.elf", payload).
-			WithNewFile("/out/REVISIONS", s.revisionsFile(srcRevision{name: "fstart", commit: fstartRev})).
-			WithWorkdir("/out").
-			WithExec([]string{"sh", "-c", "sha256sum * > SHA256SUMS"}).
-			Directory("/out").Sync(ctx)
+		return out.Sync(ctx)
 	}
 	if bmcPb == nil {
 		return nil, fmt.Errorf("image: --bmc-pb is required for %s", target)
@@ -620,6 +655,67 @@ func (m *Cairn) Image(
 		})
 
 	return ctr.Directory("/out").Sync(ctx)
+}
+
+// Smoke boots a target's flash image in femu and passes once the cairn console
+// prompt appears. It returns the console output.
+func (m *Cairn) Smoke(
+	ctx context.Context,
+	// +defaultPath="."
+	src *dagger.Directory,
+	// +default="gigabyte-mj11-ec1-bmc"
+	target string,
+	// cairn's revision, recorded in the image ("local" when unset).
+	// +optional
+	revision string,
+	// +optional
+	tamago *dagger.Directory,
+	// +optional
+	core *dagger.Directory,
+	// +optional
+	scree *dagger.Directory,
+	// +optional
+	natsServer *dagger.Directory,
+	// +optional
+	aspeedGo *dagger.Directory,
+	// +optional
+	lneto *dagger.Directory,
+	// +optional
+	schema *dagger.Directory,
+	// +optional
+	fstart *dagger.Directory,
+	// +optional
+	femu *dagger.Directory,
+) (string, error) {
+	t, err := lookupTarget(target)
+	if err != nil {
+		return "", err
+	}
+	if t.femuMachine == "" {
+		return "", fmt.Errorf("smoke: no femu machine for %s", target)
+	}
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	if err != nil {
+		return "", err
+	}
+	out, err := m.fstartOut(ctx, s, t, "", fstart)
+	if err != nil {
+		return "", err
+	}
+	if femu == nil {
+		femu = dag.Git(femuGit).Commit(femuRef).Tree()
+	}
+	// The access log is off and the console (stderr) is returned; femu exits
+	// non-zero when the prompt does not appear within the instruction budget.
+	return dag.Container().
+		From(fstartImage).
+		WithFile("/usr/local/bin/femu", femuBinary(femu)).
+		WithDirectory("/image", out).
+		WithExec([]string{"sh", "-c",
+			"femu --machine " + t.femuMachine + " --no-trace" +
+				" --max-instructions " + femuMaxInstructions +
+				" --expect-serial '" + smokePrompt + "' /image/*.pflash 2>&1"}).
+		Stdout(ctx)
 }
 
 // Ci runs the full pipeline: build every target's ELF and run host unit tests.
