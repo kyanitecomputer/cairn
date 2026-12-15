@@ -27,6 +27,7 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -135,6 +136,16 @@ func (m *Manager) SetMgmtMAC(mac [6]byte) error {
 func (m *Manager) SystemSummary() string {
 	return fmt.Sprintf("hostname=%s mgmt_ip=%s mac=%s",
 		m.Hostname(), m.MgmtIP(), macString(m.MgmtMAC()))
+}
+
+// LogAttrs returns the system configuration as log attributes, the structured
+// form of [Manager.SystemSummary].
+func (m *Manager) LogAttrs() []slog.Attr {
+	return []slog.Attr{
+		slog.String("hostname", m.Hostname()),
+		slog.String("mgmt_ip", m.MgmtIP().String()),
+		slog.String("mac", macString(m.MgmtMAC())),
+	}
 }
 
 // Store returns the underlying cfgstore.Store, for packages that persist their
