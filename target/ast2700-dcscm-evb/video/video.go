@@ -22,7 +22,7 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/aspeedgfx"
 	"src.kyanite.computer/aspeed-go/hal/edid"
 	"src.kyanite.computer/aspeed-go/hal/framebuffer"
-	"github.com/usbarmory/tamago/soc/aspeed/ast2700"
+	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/dcache"
 
 	"src.kyanite.computer/core/console"
 )
@@ -195,7 +195,7 @@ func fallbackMode() aspeedgfx.Mode {
 // flushFramebuffer writes the framebuffer back to DRAM so the GFX scanout DMA
 // (a non-coherent DRAM master) observes the pixels the CA35 wrote.
 func flushFramebuffer(fb *framebuffer.Framebuffer) {
-	ast2700.ARM.CleanDataCacheRange(fb.Addr, uintptr(len(fb.Buf)))
+	dcache.Clean(fb.Addr, uintptr(len(fb.Buf)))
 }
 
 // Commands returns the display bring-up console commands. It is only present in

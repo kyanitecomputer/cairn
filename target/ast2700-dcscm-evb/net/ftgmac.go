@@ -22,7 +22,7 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/ast2700net"
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
 	"src.kyanite.computer/aspeed-go/hal/mdio"
-	"github.com/usbarmory/tamago/soc/aspeed/ast2700"
+	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/dcache"
 )
 
 var ftgmacDMA [ftgmac100.DMABytes]byte
@@ -76,8 +76,8 @@ func NewNIC() (*ftgmac100.Device, [6]byte, error) {
 		MAC:  fixedMAC,
 		Link: ftgmac100.Link{SpeedMbps: link.SpeedMbps, FullDuplex: link.FullDuplex},
 		DMA: ftgmac100.DMAOps{
-			Clean:      ast2700.ARM.CleanDataCacheRange,
-			Invalidate: ast2700.ARM.InvalidateDataCacheRange,
+			Clean:      dcache.Clean,
+			Invalidate: dcache.Invalidate,
 		},
 	}
 	addr := uint64(uintptr(unsafe.Pointer(&ftgmacDMA[0])))
