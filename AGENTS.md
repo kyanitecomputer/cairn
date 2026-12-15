@@ -32,6 +32,7 @@ dagger call build export --path ./bin   # TamaGo ELF -> bin/cairn.elf
 dagger call build --target gigabyte-mj11-ec1-bmc export --path ./bin
 dagger call test                        # host unit tests (user_linux tag)
 dagger call ci                          # build all targets + test (what CI runs)
+dagger call smoke                       # boot the MJ11 image in femu to cairn#
 ```
 
 Each target sets its own GOARCH/GOARM, tags and link address (`targets` in
