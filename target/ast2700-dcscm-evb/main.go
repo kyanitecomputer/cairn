@@ -28,7 +28,6 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
-	"runtime"
 	"time"
 
 	// Board import provides CA35 hardware bring-up (UART/GIC/timer) and the
@@ -45,7 +44,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 
 	// Configuration management (Scree-backed KV store).
-	"src.kyanite.computer/cairn/pkg/buildinfo"
+	"src.kyanite.computer/cairn/pkg/banner"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/core/cfgstore"
 
@@ -66,6 +65,7 @@ import (
 
 	// slog/telemetry.
 	"src.kyanite.computer/core/telemetry"
+	"src.kyanite.computer/core/telemetry/keys"
 
 	// Management plane: embedded NATS + auth callout + client bus.
 	"src.kyanite.computer/core/auth"
@@ -100,6 +100,12 @@ var enabled = platform{
 	WebUI: true,
 }
 
+// logger is the central logger; console is its writer for the boot banner.
+var (
+	logger  *telemetry.Logger
+	console io.Writer
+)
+
 // startTime is set at the start of main() for uptime calculation.
 var startTime time.Time
 
@@ -120,10 +126,6 @@ var mgmtPlane *mgmt.Plane
 // storeReady reports whether the flash-backed Scree store was registered; when
 // false the management plane falls back to a RAM-backed store.
 var storeReady bool
-
-// configPersistent reports whether the config store is backed by the FMC SPI
-// NOR (persistent across reboots) rather than RAM.
-var configPersistent bool
 
 // beatConn is the heartbeat actor's authorized in-process connection. nil if the
 // management plane is unavailable.
@@ -149,10 +151,19 @@ func main() {
 	// boot is skipped. Without the tag it is a no-op (see diaghook_*.go).
 	maybeRunFlashDiag()
 
-	// Telemetry first, so all subsequent log calls are captured.
-	telemetry.Init("cairn")
+	// Telemetry first, so all subsequent log calls are captured. Its queues
+	// are drained inline until the operator starts the logger as a service.
+	logCfg := telemetry.DefaultConfig()
+	logCfg.ServiceName = "cairn"
+	var err error
+	logger, err = telemetry.Init(logCfg)
+	if err != nil {
+		panic(err) // DefaultConfig is valid; only a code change can break it
+	}
+	console = logger.Console()
 
-	printBanner()
+	info := banner.Current(board.Model(), board.SOC())
+	banner.Header(console, info)
 	slog.Info("telemetry ready")
 
 	initConfig()
@@ -165,13 +176,14 @@ func main() {
 	// set). Done after DRAM/storage so the GFX scanout grant is in place.
 	video.Init()
 
-	printSystemInfo()
+	banner.System(console, info)
 
 	// Assemble the microkernel declaratively: this platform's service set. The
 	// operator supervises them all (panic recovery + per-service restart), so
 	// no single routine can crash the system. The Services slice is caller-
 	// owned; the operator never appends to it.
 	svcs := []operator.Service{
+		operator.Permanent(logger),
 		operator.PermanentFunc("heartbeat", heartbeatLoop),
 		operator.PermanentFunc("console", sercon.Service(consoleOptions())),
 	}
@@ -195,7 +207,13 @@ func main() {
 		svcs = append(svcs, operator.Permanent(mgmtPlane.Service()))
 	}
 
-	printStatus()
+	opCfg := operator.DefaultConfig()
+	opCfg.Name = "cairn"
+	opCfg.MemoryLimit = cairnMemoryLimit
+	opCfg.Services = svcs
+	op := operator.New(opCfg)
+
+	banner.Services(console, op.Tree())
 	slog.Info("all services started")
 
 	// Probe the BootMCU Root-of-Trust over the hardware mailbox (IPC1) with the
@@ -206,11 +224,7 @@ func main() {
 
 	// Assemble and run the microkernel. The context is never cancelled on
 	// hardware, so Run blocks forever.
-	opCfg := operator.DefaultConfig()
-	opCfg.Name = "cairn"
-	opCfg.MemoryLimit = cairnMemoryLimit
-	opCfg.Services = svcs
-	_ = operator.New(opCfg).Run(context.Background())
+	_ = op.Run(context.Background())
 }
 
 // initConfig opens the config store. It prefers the persistent FMC-backed Scree
@@ -219,25 +233,30 @@ func main() {
 func initConfig() {
 	if s, err := store.OpenConfig(store.DefaultNORSize); err == nil {
 		configStore = s
-		configPersistent = true
+		slog.Info("config store ready",
+			slog.String(keys.Component, "cfg"),
+			slog.String("backend", "scree over FMC SPI NOR (persistent)"))
 	} else {
 		slog.Warn("cfg: flash config volume unavailable — using RAM store", "err", err)
 		s, err := cfgstore.OpenRAM(2 * 1024 * 1024)
 		if err != nil {
-			fmt.Printf("[cfg] store open error: %v — using defaults\n", err)
+			slog.Error("cfg: store open error — using defaults", "err", err)
 			s, _ = cfgstore.OpenRAM(2 * 1024 * 1024)
 		}
 		configStore = s
 	}
 	cfg = config.New(configStore, ast2700Defaults)
-	fmt.Printf("[cfg] %s\n", cfg.SystemSummary())
+	slog.LogAttrs(context.Background(), slog.LevelInfo, "system config",
+		append([]slog.Attr{slog.String(keys.Component, "cfg")}, cfg.LogAttrs()...)...)
 }
 
 // initChassis wires the stub baseboard-management driver behind pkg/bmcdev.
 func initChassis() {
 	board2700 = chassis.New(board.Model())
-	fmt.Printf("[bmc] chassis driver ready: %s (power %s)\n",
-		board2700.Model(), board2700.Power())
+	slog.Info("chassis driver ready",
+		slog.String(keys.Component, "bmc"),
+		slog.String("model", board2700.Model()),
+		slog.String("power", board2700.Power().String()))
 }
 
 // initNet brings up the FTGMAC Ethernet interface and installs net.SocketFunc so
@@ -413,52 +432,4 @@ func heartbeatLoop(ctx context.Context) error {
 			}
 		}
 	}
-}
-
-func printBanner() {
-	fmt.Println()
-	fmt.Println("Cairn Baseboard Management Controller")
-	fmt.Println("ASPEED AST2700 DC-SCM / TamaGo (arm64)")
-	fmt.Println("=====================================")
-	fmt.Println()
-}
-
-func printSystemInfo() {
-	fmt.Printf("Board:   %s\n", board.Model())
-	fmt.Printf("SoC:     %s\n", board.SOC())
-	fmt.Printf("Runtime: %s/%s %s\n", runtime.GOOS, runtime.GOARCH, runtime.Version())
-	fmt.Println("Sources:")
-	for _, c := range buildinfo.Components() {
-		fmt.Printf("  %-12s %s\n", c.Name, c.Revision)
-	}
-	fmt.Println()
-}
-
-func printStatus() {
-	fmt.Println("Services:")
-	fmt.Println("  [x] CA35 bring-up + UART console (upstream board)")
-	fmt.Println("  [x] slog/telemetry           (in-process ring buffer)")
-	if configPersistent {
-		fmt.Println("  [x] Config manager           (Scree over FMC SPI NOR; persistent)")
-	} else {
-		fmt.Println("  [x] Config manager           (RAM-backed; SPI-NOR pending)")
-	}
-	fmt.Println("  [x] Chassis driver           (stub; hardware pending)")
-	fmt.Println("  [x] Network                  (FTGMAC + lneto → net.SocketFunc)")
-	if storeReady {
-		fmt.Println("  [x] Storage                  (Scree over FMC SPI NOR)")
-	} else {
-		fmt.Println("  [x] Storage                  (RAM-backed; FMC NOR pending 4-byte addressing)")
-	}
-	fmt.Println("  [x] Management plane         (in-process NATS + auth callout)")
-	fmt.Println("  [x] SSH console              (port 22; shares BMC command set)")
-	if enabled.WebUI {
-		if webui.Bundled() {
-			fmt.Println("  [x] Web UI                   (HTTPS :443 + :80 redirect; facet bundled)")
-		} else {
-			fmt.Println("  [x] Web UI                   (HTTPS :443 + :80 redirect; API only)")
-		}
-	}
-	fmt.Println("  [x] Heartbeat                (supervised; publishes over bus)")
-	fmt.Println()
 }
