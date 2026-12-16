@@ -21,12 +21,17 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
+
 	// Board import provides the AST2500 bring-up (vectors, timers, console)
 	// through the TamaGo board package.
 	board "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/board"
 
 	// Baseboard-management driver (stub implementation of pkg/bmcdev.Chassis).
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chassis"
+
+	// Watchdog timer service.
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 
 	// Interactive serial console (core/console engine over UART5).
 	sercon "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/console"
@@ -53,6 +58,13 @@ var mj11Defaults = config.Defaults{
 	Hostname: "mj11-ec1-bmc",
 	MgmtIP:   netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 168, 0, 2}), 24),
 	MgmtMAC:  [6]byte{0x02, 0x00, 0x00, 0x00, 0x00, 0x02},
+}
+
+// serviceInterrupts runs the goroutine that handles the VIC interrupts, it
+// does not return.
+func serviceInterrupts(context.Context) error {
+	board.ARM.ServiceInterrupts(board.VIC.Service)
+	return nil
 }
 
 func main() {
@@ -88,12 +100,21 @@ func main() {
 
 	banner.System(console, info)
 
+	if err := ast2500.RNGError(); err != nil {
+		slog.Error("rng: startup health test failed, key generation is refused", "err", err)
+	}
+
+	wd := watchdog.New(board.WDT1)
+
 	svcs := []operator.Service{
 		operator.Permanent(logger),
+		operator.PermanentFunc("irq", serviceInterrupts),
+		operator.PermanentFunc("watchdog", wd.Run),
 		operator.PermanentFunc("console", sercon.Service(sercon.Options{
-			Cfg:     cfg,
-			Chassis: chassisDrv,
-			Start:   start,
+			Cfg:      cfg,
+			Chassis:  chassisDrv,
+			Start:    start,
+			Watchdog: wd,
 		})),
 	}
 
