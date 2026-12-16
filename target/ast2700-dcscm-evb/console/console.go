@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,10 @@ type Options struct {
 	// set, the `ls` command lists its stored files (config keys + TLS cert).
 	ConfigStore *cfgstore.Store
 
+	// Format erases and formats the named flash volume, for storefmt. Nil
+	// leaves the command out.
+	Format func(volume string) error
+
 	// Extra registers additional target commands (e.g. the video bring-up
 	// commands, present only in the ast2700video build).
 	Extra []console.Command
@@ -59,6 +64,7 @@ func NewShell(opt Options) *console.Shell {
 		showCmd(opt),
 		powerCmd(opt),
 		lsCmd(opt),
+		storefmtCmd(opt),
 		mdCmd(),
 		mwCmd(),
 		usbCmd(),
@@ -178,6 +184,32 @@ func lsCmd(opt Options) console.Command {
 			}
 			fmt.Fprintf(&b, "%d file(s), %d bytes\n", len(keys), total)
 			return b.String(), nil
+		},
+	}
+}
+
+// storefmtCmd formats a flash volume that did not mount. The store never
+// formats a volume it cannot read, since the data on it may be recoverable, so
+// this is how an operator gives up on it.
+func storefmtCmd(opt Options) console.Command {
+	volumes := []string{"config", "jetstream"}
+	return console.Command{
+		Name: "storefmt",
+		Help: "storefmt config|jetstream — erase and format a flash volume that did not mount (used after a reboot)",
+		Complete: func(prev []string, _ string) []string {
+			if len(prev) == 0 {
+				return volumes
+			}
+			return nil
+		},
+		Run: func(args []string) (string, error) {
+			if opt.Format == nil || len(args) != 1 || !slices.Contains(volumes, args[0]) {
+				return "usage: storefmt config|jetstream", nil
+			}
+			if err := opt.Format(args[0]); err != nil {
+				return "", err
+			}
+			return args[0] + " volume formatted; reboot to use it", nil
 		},
 	}
 }
