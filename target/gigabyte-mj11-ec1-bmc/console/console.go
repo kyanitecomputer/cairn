@@ -22,10 +22,13 @@ import (
 	"unsafe"
 
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
+	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
+	"github.com/usbarmory/tamago/soc/aspeed/wdt"
 	"src.kyanite.computer/core/console"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 )
 
 // mdMaxWords caps a single md read so a typo cannot dump megabytes of MMIO.
@@ -38,21 +41,13 @@ var flashWindows = [][2]uint64{
 	{0x2000_0000, 0x3000_0000},
 }
 
-// WDT1 registers, for the reboot command.
-const (
-	wdt1Reload    = 0x1e78_5004
-	wdt1Restart   = 0x1e78_5008
-	wdt1Ctrl      = 0x1e78_500c
-	wdtRestartKey = 0x4755
-	// enable, reset the SoC on timeout, 1 MHz clock
-	wdtCtrlReset = 1<<0 | 1<<1 | 1<<4
-)
-
 // Options carries the target surfaces the console commands operate on.
 type Options struct {
 	Cfg     *config.Manager
 	Chassis bmcdev.Chassis
 	Start   time.Time // process start, for uptime
+	// Watchdog is the running watchdog service.
+	Watchdog *watchdog.Watchdog
 }
 
 // NewShell builds a cairn BMC console shell from opt. Each call returns an
@@ -66,6 +61,10 @@ func NewShell(opt Options) *console.Shell {
 			powerCmd(opt),
 			mdCmd(),
 			mwCmd(),
+			wdtCmd(opt.Watchdog),
+			rngCmd(),
+			irqCmd(),
+			sleepCmd(),
 		},
 		Reset: resetSoC,
 	})
@@ -103,6 +102,7 @@ func showCmd(opt Options) console.Command {
 			fmt.Fprintf(&b, "Hostname:    %s\n", opt.Cfg.Hostname())
 			fmt.Fprintf(&b, "Chassis:     %s (power %s)\n", opt.Chassis.Model(), opt.Chassis.Power())
 			fmt.Fprintf(&b, "Uptime:      %s\n", time.Since(opt.Start).Round(time.Second))
+			fmt.Fprintf(&b, "CPU idle:    %s of %s\n", time.Duration(ast2500.IdleTime()).Round(time.Millisecond), time.Since(opt.Start).Round(time.Millisecond))
 			fmt.Fprintf(&b, "Heap:        %d KiB in use, %d KiB from the system\n", ms.HeapInuse>>10, ms.Sys>>10)
 			fmt.Fprintf(&b, "Runtime:     %s/%s %s\n", runtime.GOOS, runtime.GOARCH, runtime.Version())
 			return b.String(), nil
@@ -229,9 +229,7 @@ func mwCmd() console.Command {
 // The DRAM controller keeps running across that reset, so the loader skips
 // DRAM training on the way back. It returns only if the reset did not happen.
 func resetSoC() {
-	write32(wdt1Reload, 1000) // 1 ms at 1 MHz
-	write32(wdt1Restart, wdtRestartKey)
-	write32(wdt1Ctrl, wdtCtrlReset)
+	tboard.WDT1.Reset(wdt.ResetSoC)
 	time.Sleep(time.Second)
 }
 

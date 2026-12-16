@@ -93,6 +93,12 @@ The MJ11 image directory also holds a `REVISIONS` file that includes fstart.
 The AST2500 builds with `GOARM=6,softfloat`: the ARM1176JZ-S is ARMv6 and has
 no VFP unit. TamaGo enables its MMU and caches, LDREX/STREX need them.
 
+On the MJ11 the CPU idles in WFI until the next timer deadline, a supervised
+service restarts the WDT1 watchdog every 5 s (30 s timeout, `wdt pause` tests
+it), and `crypto/rand` is fed by the SCU random number generator after startup
+health tests (`rng`). The console's `irq test` checks the VIC interrupt path
+and `sleep <ms>` reports the CPU idle time.
+
 ### Full SPI flash image
 
 ```bash
