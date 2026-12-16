@@ -88,10 +88,10 @@ The MJ11 image directory also holds a `REVISIONS` file that includes fstart.
 | Target | SoC | GOARCH | Boot firmware |
 |--------|-----|--------|---------------|
 | `ast2700-dcscm-evb` | AST2700 (Cortex-A35) | `arm64` | BootMCU (mcu-runtime) |
-| `gigabyte-mj11-ec1-bmc` | AST2500 (ARM1176JZ-S) | `arm`, `GOARM=5` | fstart |
+| `gigabyte-mj11-ec1-bmc` | AST2500 (ARM1176JZ-S) | `arm`, `GOARM=6,softfloat` | fstart |
 
-The AST2500 builds with `GOARM=5`: with the MMU off it has no exclusive
-monitor for LDREX/STREX.
+The AST2500 builds with `GOARM=6,softfloat`: the ARM1176JZ-S is ARMv6 and has
+no VFP unit. TamaGo enables its MMU and caches, LDREX/STREX need them.
 
 ### Full SPI flash image
 

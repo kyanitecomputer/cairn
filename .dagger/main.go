@@ -135,12 +135,11 @@ var targets = map[string]buildTarget{
 		tags:   "linkcpuinit,ast2700dcscm",
 		text:   "0x404000000",
 	},
-	// With the MMU off the ARM1176 has no exclusive monitor for LDREX/STREX,
-	// so the AST2500 builds with GOARM=5.
+	// The ARM1176JZ-S is ARMv6 and has no VFP unit.
 	"gigabyte-mj11-ec1-bmc": {
 		pkg:         "./target/gigabyte-mj11-ec1-bmc",
 		goarch:      "arm",
-		goarm:       "5",
+		goarm:       "6,softfloat",
 		text:        "0x80010000",
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
 		femuMachine: "ast2500",

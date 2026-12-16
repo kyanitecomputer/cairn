@@ -7,9 +7,9 @@
 // pkg/bmcdev) with the interactive serial console. Networking, persistent
 // storage and the management plane follow once fstart sets up the MACs.
 //
-// This package is only meant to be used with `GOOS=tamago GOARCH=arm GOARM=5`
-// as supported by the TamaGo framework for bare metal Go, see
-// https://github.com/usbarmory/tamago.
+// This package is only meant to be used with
+// `GOOS=tamago GOARCH=arm GOARM=6,softfloat` as supported by the TamaGo
+// framework for bare metal Go, see https://github.com/usbarmory/tamago.
 
 //go:build tamago
 
