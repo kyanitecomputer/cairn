@@ -168,7 +168,7 @@ func main() {
 
 	initConfig()
 	initChassis()
-	initNet()
+	netSvcs := initNet()
 	initStore()
 	initMgmt()
 
@@ -187,6 +187,7 @@ func main() {
 		operator.PermanentFunc("heartbeat", heartbeatLoop),
 		operator.PermanentFunc("console", sercon.Service(consoleOptions())),
 	}
+	svcs = append(svcs, netSvcs...)
 
 	// SSH management server (port 22), sharing the console command set over an
 	// encrypted channel. Non-fatal if it cannot start; serial console remains.
@@ -265,16 +266,18 @@ func initChassis() {
 // initNet brings up the FTGMAC Ethernet interface and installs net.SocketFunc so
 // stdlib networking (and, later, the management plane's network listeners) works
 // over lneto. Failure is non-fatal: the node keeps running on the in-process
-// bus. The NIC bring-up waits briefly for PHY link.
-func initNet() {
+// bus. The NIC bring-up waits briefly for PHY link. It returns the services
+// that run the network, none on failure.
+func initNet() []operator.Service {
 	mac, err := dcscmnet.Start(cfg.Hostname())
 	if err != nil {
 		slog.Error("net: bring-up failed — continuing without network", "err", err)
-		return
+		return nil
 	}
 	slog.Info("net: interface up",
 		slog.String("mac", fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x",
 			mac[0], mac[1], mac[2], mac[3], mac[4], mac[5])))
+	return dcscmnet.Services()
 }
 
 // initStore opens the FMC SPI NOR, formats a Scree volume, and registers it as
