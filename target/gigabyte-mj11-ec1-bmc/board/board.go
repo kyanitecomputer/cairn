@@ -6,7 +6,8 @@
 // and configured the UART5 console. This package only adds the platform
 // identity used by the target's main for banners and inventory.
 //
-// This package is only meant to be used with GOOS=tamago GOARCH=arm GOARM=5.
+// This package is only meant to be used with
+// GOOS=tamago GOARCH=arm GOARM=6,softfloat.
 
 //go:build tamago
 
