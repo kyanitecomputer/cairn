@@ -211,7 +211,10 @@ func main() {
 	opCfg.Name = "cairn"
 	opCfg.MemoryLimit = cairnMemoryLimit
 	opCfg.Services = svcs
-	op := operator.New(opCfg)
+	op, err := operator.New(opCfg)
+	if err != nil {
+		panic(err) // the services are fixed in code; only a code change can break them
+	}
 
 	banner.Services(console, op.Tree())
 	slog.Info("all services started")
