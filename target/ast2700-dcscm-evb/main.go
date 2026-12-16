@@ -350,7 +350,10 @@ func consoleOptions() sercon.Options {
 		Chassis:     board2700,
 		Start:       startTime,
 		ConfigStore: configStore,
-		Extra:       video.Commands(),
+		Format: func(volume string) error {
+			return store.Format(store.Volume(volume), store.DefaultNORSize)
+		},
+		Extra: video.Commands(),
 	}
 }
 

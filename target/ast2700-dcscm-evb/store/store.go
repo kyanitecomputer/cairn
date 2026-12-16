@@ -23,7 +23,6 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/spi"
 	"src.kyanite.computer/aspeed-go/hal/spinor"
 	"src.kyanite.computer/core/cfgstore"
-	"src.kyanite.computer/scree"
 	"src.kyanite.computer/scree/blkdev"
 	screedriver "src.kyanite.computer/scree/driver"
 )
@@ -90,77 +89,88 @@ func openBus(size int64) (*spinor.NOR, error) {
 	return busNOR, busErr
 }
 
-// Open initialises the FMC SPI NOR and returns a Scree block device backed by
-// the JetStream region at the top of the chip. size is the NOR capacity in
-// bytes (use DefaultNORSize for the DC-SCM board).
-//
-// The volume is mounted if a valid one is already present; only a fresh or
-// corrupt region is (re)formatted, so reboots do not re-erase the region and
-// state persists across boots.
-func Open(size int64) (blkdev.BlockDevice, error) {
+// mounted records the volumes this boot mounted. Format refuses those: they
+// are in use.
+var mounted sync.Map
+
+// device returns the block device of a volume on the NOR of size bytes.
+func device(v Volume, size int64) (blkdev.BlockDevice, error) {
 	nor, err := openBus(size)
 	if err != nil {
 		return nil, err
 	}
-
-	// Carve the store region from the top of the NOR, safely above the boot
-	// image. The store must never touch the firmware region or a cold reboot
-	// would find a corrupted image and fail to load the CA35 payload.
-	regionSize := int64(RegionSize)
-	if regionSize > size {
-		regionSize = size
+	switch v {
+	case JetStream:
+		// Carve the store region from the top of the NOR, safely above the
+		// boot image. The store must never touch the firmware region or a
+		// cold reboot would find a corrupted image and fail to load the CA35
+		// payload.
+		regionSize := min(int64(RegionSize), size)
+		return blkdev.NewNOR(screeNOR{nor: nor, base: size - regionSize, size: regionSize})
+	case Config:
+		base := size - int64(RegionSize) - int64(ConfigRegionSize)
+		if base < 0 {
+			return nil, fmt.Errorf("store: config region does not fit in %d-byte NOR", size)
+		}
+		return blkdev.NewNOR(screeNOR{nor: nor, base: base, size: ConfigRegionSize, pageSize: configPageSize})
 	}
-	regionBase := size - regionSize
+	return nil, fmt.Errorf("store: unknown volume %q", v)
+}
 
-	dev, err := blkdev.NewNOR(screeNOR{nor: nor, base: regionBase, size: regionSize})
+// Open initialises the FMC SPI NOR and returns a Scree block device backed by
+// the JetStream region at the top of the chip. size is the NOR capacity in
+// bytes (use DefaultNORSize for the DC-SCM board).
+//
+// The volume is mounted if a valid one is already present, and formatted only
+// if the flash is blank. A volume that fails to mount for any other reason is
+// left as it is and Open returns an error: its content may be recoverable, and
+// Format reformats it on the operator's request.
+func Open(size int64) (blkdev.BlockDevice, error) {
+	dev, err := device(JetStream, size)
 	if err != nil {
-		return nil, fmt.Errorf("create Scree NOR block device: %w", err)
+		return nil, err
 	}
-
-	// Mount an existing volume when present; only format a fresh/corrupt region.
-	st, mErr := scree.Mount(dev, scree.MountOptions{})
-	if mErr == nil {
-		_ = st.Close()
-		slog.Info("store: mounted existing Scree volume (persisted across reboot)",
-			"region_base", fmt.Sprintf("%#x", regionBase), "region_size", regionSize)
-		return dev, nil
+	if err := mountOrFormatBlank(JetStream, dev); err != nil {
+		return nil, err
 	}
-	slog.Info("store: no valid Scree volume — formatting fresh region",
-		"region_base", fmt.Sprintf("%#x", regionBase), "region_size", regionSize,
-		"mount_err", mErr)
-	if err := scree.Format(dev, scree.FormatOptions{JournalBlocks: dev.BlockCount() - 4}); err != nil {
-		return nil, fmt.Errorf("format Scree: %w", err)
-	}
-	slog.Info("store: formatted fresh Scree volume", "journal_blocks", dev.BlockCount()-4)
+	mounted.Store(JetStream, true)
 	return dev, nil
 }
 
 // OpenConfig initialises the persistent config/TLS Scree volume on a dedicated
 // region just below the JetStream region, and returns a cfgstore.Store bound to
 // its "config" namespace. It survives reboots, so the web TLS certificate and
-// system configuration persist. size is the NOR capacity in bytes.
+// system configuration persist. size is the NOR capacity in bytes. Like Open,
+// it formats blank flash only.
 func OpenConfig(size int64) (*cfgstore.Store, error) {
-	nor, err := openBus(size)
+	dev, err := device(Config, size)
 	if err != nil {
 		return nil, err
 	}
-	base := size - int64(RegionSize) - int64(ConfigRegionSize)
-	if base < 0 {
-		return nil, fmt.Errorf("store: config region does not fit in %d-byte NOR", size)
+	if err := mountOrFormatBlank(Config, dev); err != nil {
+		return nil, err
 	}
-
-	dev, err := blkdev.NewNOR(screeNOR{nor: nor, base: base, size: ConfigRegionSize, pageSize: configPageSize})
-	if err != nil {
-		return nil, fmt.Errorf("create config Scree NOR block device: %w", err)
-	}
-	// Reserve the four super/master blocks; give the rest to the journal.
-	st, err := cfgstore.Open(dev, dev.BlockCount()-4)
+	st, err := cfgstore.Open(dev)
 	if err != nil {
 		return nil, fmt.Errorf("open config Scree: %w", err)
 	}
-	slog.Info("store: config volume ready (persistent TLS/config on FMC SPI NOR)",
-		"region_base", fmt.Sprintf("%#x", base), "region_size", ConfigRegionSize)
+	mounted.Store(Config, true)
+	slog.Info("store: config volume ready (persistent TLS/config on FMC SPI NOR)", "region_size", ConfigRegionSize)
 	return st, nil
+}
+
+// Format erases and formats a volume on the NOR of size bytes, which destroys
+// what it holds. It refuses a volume that this boot mounted, which is in use.
+// The volume is mounted at the next boot.
+func Format(v Volume, size int64) error {
+	if _, ok := mounted.Load(v); ok {
+		return fmt.Errorf("store: volume %s is mounted", v)
+	}
+	dev, err := device(v, size)
+	if err != nil {
+		return err
+	}
+	return format(dev)
 }
 
 // screeNOR adapts the aspeed-go spinor.NOR to Scree's driver.NORFlash and
