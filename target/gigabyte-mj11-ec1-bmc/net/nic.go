@@ -29,6 +29,8 @@ type nic struct {
 	dma     []byte
 	started bool
 	up      bool
+	// tap sees every frame that EthPoll returns.
+	tap func(frame []byte)
 }
 
 func newNIC(mac [6]byte, dma []byte) *nic {
@@ -59,6 +61,14 @@ func (n *nic) SetLink(l Link) error {
 	}
 	n.started, n.up = true, true
 	return nil
+}
+
+// SetTap installs a function that sees each received frame, under the lock of
+// the device, so it must not block.
+func (n *nic) SetTap(f func(frame []byte)) {
+	n.mu.Lock()
+	n.tap = f
+	n.mu.Unlock()
 }
 
 // LinkDown stops frames from moving.
@@ -101,7 +111,11 @@ func (n *nic) EthPoll(buf []byte) (int, int, error) {
 	if !n.up {
 		return 0, 0, nil
 	}
-	return n.dev.EthPoll(buf)
+	off, size, err := n.dev.EthPoll(buf)
+	if size > 0 && n.tap != nil {
+		n.tap(buf[off : off+size])
+	}
+	return off, size, err
 }
 
 // MaxFrameSizeAndOffset returns the largest frame and the offset a frame has
