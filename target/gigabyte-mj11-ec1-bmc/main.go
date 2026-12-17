@@ -4,8 +4,9 @@
 // the Gigabyte MJ11-EC1 (ARM1176JZ-S), booted by fstart, which trains DRAM
 // and enters this ELF. It is console-first: the shared microkernel substrate
 // (core/operator supervision, core/telemetry, core/cfgstore + pkg/config,
-// pkg/bmcdev) with the interactive serial console. Networking, persistent
-// storage and the management plane follow once fstart sets up the MACs.
+// pkg/bmcdev) with the interactive serial console and the management port
+// (MAC2 with an RTL8211E PHY, DHCP). Persistent storage and the management
+// plane follow.
 //
 // This package is only meant to be used with
 // `GOOS=tamago GOARCH=arm GOARM=6,softfloat` as supported by the TamaGo
@@ -33,6 +34,9 @@ import (
 	// Watchdog timer, and the crash record kept across its resets.
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/crash"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
+
+	// Management port: MAC2 and its RTL8211E PHY.
+	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 
 	// Interactive serial console (core/console engine over UART5).
 	sercon "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/console"
@@ -72,6 +76,22 @@ const supervisorHeartbeat = time.Second
 func serviceInterrupts(context.Context) error {
 	board.ARM.ServiceInterrupts(board.VIC.Service)
 	return nil
+}
+
+// startNet prepares the management port with the configured station address,
+// or returns nil and logs why the BMC runs without a network.
+func startNet(cfg *config.Manager) *mjnet.Net {
+	netCfg := mjnet.DefaultConfig()
+	netCfg.MAC = cfg.MgmtMAC()
+	netCfg.Hostname = cfg.Hostname()
+	netCfg.Static = cfg.MgmtIP()
+	netCfg.DMA = board.DMA()
+	mgmt, err := mjnet.Start(netCfg)
+	if err != nil {
+		slog.Error("net: management port unavailable", slog.String(keys.Component, "net"), "err", err)
+		return nil
+	}
+	return mgmt
 }
 
 func main() {
@@ -139,6 +159,8 @@ func main() {
 	}
 	faults := sercon.NewFaults()
 
+	mgmt := startNet(cfg)
+
 	svcs := []operator.Service{
 		operator.Permanent(logger),
 		operator.PermanentFunc("irq", serviceInterrupts),
@@ -157,7 +179,11 @@ func main() {
 			Restart:  crash.Restart,
 			Identity: ident,
 			EEPROM:   eeprom,
+			Net:      mgmt,
 		})),
+	}
+	if mgmt != nil {
+		svcs = append(svcs, mgmt.Services()...)
 	}
 
 	// Assemble the microkernel. The context is never cancelled on hardware,

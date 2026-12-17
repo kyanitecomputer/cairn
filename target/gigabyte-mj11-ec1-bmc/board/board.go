@@ -26,6 +26,9 @@ func Model() string { return "Gigabyte MJ11-EC1 BMC" }
 // SOC returns the human-readable SoC identifier, with the silicon revision.
 func SOC() string { return ast2500.Model() + " (ARM1176JZ-S, ARMv6)" }
 
+// DMA returns uncached memory for DMA engines, see the TamaGo board package.
+func DMA() []byte { return tboard.DMA() }
+
 // Peripheral instances of the TamaGo board package.
 var (
 	ARM  = tboard.ARM
