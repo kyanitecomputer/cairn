@@ -7,7 +7,6 @@ package net
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	stdnet "net"
 	"net/netip"
@@ -36,6 +35,8 @@ type Net struct {
 	link  *Linker
 	addr  *Addresser
 
+	pinger *Pinger
+
 	enable sync.Once
 }
 
@@ -60,6 +61,8 @@ func Start(cfg Config) (*Net, error) {
 	}
 	n.link = NewLinker(cfg, n.bus.finder(cfg), n.nic)
 	n.addr = NewAddresser(cfg, stackOps{stack}, n.link)
+	n.pinger = &Pinger{Local: n.local, NextHop: n.nextHop, Send: n.nic.SendOffsetEthFrame}
+	n.nic.SetTap(n.pinger.Observe)
 	stdnet.SocketFunc = stack.Socket
 	return n, nil
 }
@@ -109,16 +112,33 @@ func (n *Net) WaitReady(ctx context.Context) netip.Addr {
 // pollBackoff paces the blocking helpers of the stack.
 func pollBackoff(uint) time.Duration { return 5 * time.Millisecond }
 
-// ErrNoAddress is returned by Ping and Resolve before the port has an address.
-var ErrNoAddress = errors.New("net: no IP address yet")
-
 // Ping sends an ICMP echo request and returns the round-trip time.
 func (n *Net) Ping(addr netip.Addr, timeout time.Duration) (time.Duration, error) {
-	if !n.addr.State().Prefix.IsValid() {
-		return 0, ErrNoAddress
+	return n.pinger.Ping(addr, timeout)
+}
+
+// local returns the hardware and IPv4 address of the port.
+func (n *Net) local() ([6]byte, netip.Addr, bool) {
+	p := n.addr.State().Prefix
+	return n.cfg.MAC, p.Addr(), p.IsValid()
+}
+
+// nextHop returns the hardware address that a packet for dst goes to: dst's
+// own if it is on the local network, the gateway's otherwise.
+func (n *Net) nextHop(dst netip.Addr) ([6]byte, error) {
+	st := n.addr.State()
+	hop := dst
+	if !st.Prefix.Contains(dst) {
+		if !st.Gateway.IsValid() {
+			return [6]byte{}, fmt.Errorf("net: %s is outside %s and there is no gateway", dst, st.Prefix)
+		}
+		hop = st.Gateway
 	}
-	blk := n.stack.Netstack().StackAsync().StackBlocking(pollBackoff)
-	return blk.DoPing(addr, timeout)
+	mac, err := n.Resolve(hop, 2*time.Second)
+	if err != nil {
+		return mac, fmt.Errorf("net: no ARP reply for %s: %w", hop, err)
+	}
+	return mac, nil
 }
 
 // Resolve asks for the hardware address of an IPv4 address on the link with
