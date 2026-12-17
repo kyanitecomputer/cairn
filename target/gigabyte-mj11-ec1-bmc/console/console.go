@@ -29,6 +29,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
+	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sku"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 	"src.kyanite.computer/core/crashrec"
@@ -68,6 +69,8 @@ type Options struct {
 	Identity sku.Identity
 	// EEPROM is the whole identity EEPROM, nil if it did not open.
 	EEPROM io.ReaderAt
+	// Net is the management port, nil if it did not start.
+	Net *mjnet.Net
 }
 
 // NewShell builds a cairn BMC console shell from opt. Each call returns an
@@ -79,6 +82,7 @@ func NewShell(opt Options) *console.Shell {
 		Commands: []console.Command{
 			showCmd(opt),
 			eepromCmd(opt),
+			netCmd(opt.Net),
 			powerCmd(opt),
 			mdCmd(),
 			mwCmd(),
@@ -108,10 +112,10 @@ func Service(opt Options) func(ctx context.Context) error {
 func showCmd(opt Options) console.Command {
 	return console.Command{
 		Name: "show",
-		Help: "show system|tree|sku — system info (hostname, uptime, memory), supervision tree, board identity",
+		Help: "show system|tree|sku|net — system info (hostname, uptime, memory), supervision tree, board identity, management port",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
-				return []string{"system", "tree", "sku"}
+				return []string{"system", "tree", "sku", "net"}
 			}
 			return nil
 		},
@@ -122,8 +126,11 @@ func showCmd(opt Options) console.Command {
 			if len(args) == 1 && args[0] == "sku" {
 				return showSKU(opt.Identity), nil
 			}
+			if len(args) == 1 && args[0] == "net" {
+				return netText(opt.Net), nil
+			}
 			if len(args) == 0 || args[0] != "system" && args[0] != "sys" {
-				return "usage: show system|tree|sku", nil
+				return "usage: show system|tree|sku|net", nil
 			}
 			var ms runtime.MemStats
 			runtime.ReadMemStats(&ms)
