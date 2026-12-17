@@ -23,12 +23,14 @@ import (
 
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
-	"github.com/usbarmory/tamago/soc/aspeed/wdt"
 	"src.kyanite.computer/core/console"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
+	"src.kyanite.computer/core/crashrec"
+	"src.kyanite.computer/core/supervise"
+	cwatchdog "src.kyanite.computer/core/watchdog"
 )
 
 // mdMaxWords caps a single md read so a typo cannot dump megabytes of MMIO.
@@ -46,8 +48,19 @@ type Options struct {
 	Cfg     *config.Manager
 	Chassis bmcdev.Chassis
 	Start   time.Time // process start, for uptime
-	// Watchdog is the running watchdog service.
-	Watchdog *watchdog.Watchdog
+	// Watchdog is the armed watchdog timer and Feeder the service that kicks it.
+	Watchdog *watchdog.Timer
+	Feeder   *cwatchdog.Feeder
+	// Faults runs the faults that the console injects.
+	Faults *Faults
+	// Stall blocks the supervisor loop for a while.
+	Stall func(time.Duration) error
+	// Tree describes the supervision tree.
+	Tree func() supervise.Tree
+	// Crash is the crash record of this boot.
+	Crash *crashrec.Store
+	// Restart resets the BMC as a deliberate restart; it does not return.
+	Restart func()
 }
 
 // NewShell builds a cairn BMC console shell from opt. Each call returns an
@@ -61,12 +74,14 @@ func NewShell(opt Options) *console.Shell {
 			powerCmd(opt),
 			mdCmd(),
 			mwCmd(),
-			wdtCmd(opt.Watchdog),
+			wdtCmd(opt),
+			faultCmd(opt),
+			retainCmd(opt),
 			rngCmd(),
 			irqCmd(),
 			sleepCmd(),
 		},
-		Reset: resetSoC,
+		Reset: opt.Restart,
 	})
 }
 
@@ -85,22 +100,26 @@ func Service(opt Options) func(ctx context.Context) error {
 func showCmd(opt Options) console.Command {
 	return console.Command{
 		Name: "show",
-		Help: "show system — system info (hostname, uptime, memory)",
+		Help: "show system|tree — system info (hostname, uptime, memory), supervision tree",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
-				return []string{"system"}
+				return []string{"system", "tree"}
 			}
 			return nil
 		},
 		Run: func(args []string) (string, error) {
+			if len(args) == 1 && args[0] == "tree" {
+				return showTree(opt.Tree()), nil
+			}
 			if len(args) == 0 || args[0] != "system" && args[0] != "sys" {
-				return "usage: show system", nil
+				return "usage: show system|tree", nil
 			}
 			var ms runtime.MemStats
 			runtime.ReadMemStats(&ms)
 			var b strings.Builder
 			fmt.Fprintf(&b, "Hostname:    %s\n", opt.Cfg.Hostname())
 			fmt.Fprintf(&b, "Chassis:     %s (power %s)\n", opt.Chassis.Model(), opt.Chassis.Power())
+			fmt.Fprintf(&b, "Boot:        #%d, reset by %s\n", opt.Crash.Boot(), resetWords(opt.Crash.Reset()))
 			fmt.Fprintf(&b, "Uptime:      %s\n", time.Since(opt.Start).Round(time.Second))
 			fmt.Fprintf(&b, "CPU idle:    %s of %s\n", time.Duration(ast2500.IdleTime()).Round(time.Millisecond), time.Since(opt.Start).Round(time.Millisecond))
 			fmt.Fprintf(&b, "Heap:        %d KiB in use, %d KiB from the system\n", ms.HeapInuse>>10, ms.Sys>>10)
@@ -108,6 +127,24 @@ func showCmd(opt Options) console.Command {
 			return b.String(), nil
 		},
 	}
+}
+
+// resetWords describes why the BMC started.
+func resetWords(r crashrec.Reset) string {
+	if r.Source == "" {
+		return r.Reason.String()
+	}
+	return fmt.Sprintf("%s (%s)", r.Reason, r.Source)
+}
+
+// showTree lists the supervised children with their state and starts.
+func showTree(t supervise.Tree) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s (%s)", t.Name, t.Strategy)
+	for _, c := range t.Children {
+		fmt.Fprintf(&b, "\n  %-10s %-9s %-9s starts %d", c.Name, c.State, c.Restart, c.Starts)
+	}
+	return b.String()
 }
 
 func powerCmd(opt Options) console.Command {
@@ -223,14 +260,6 @@ func mwCmd() console.Command {
 			return fmt.Sprintf("%08x: %08x", addr, read32(addr)), nil
 		},
 	}
-}
-
-// resetSoC resets the SoC through WDT1, for the console's built-in reboot.
-// The DRAM controller keeps running across that reset, so the loader skips
-// DRAM training on the way back. It returns only if the reset did not happen.
-func resetSoC() {
-	tboard.WDT1.Reset(wdt.ResetSoC)
-	time.Sleep(time.Second)
 }
 
 func parseHex(s string) (uint64, error) {

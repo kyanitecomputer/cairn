@@ -1,65 +1,33 @@
 package watchdog
 
 import (
-	"context"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/usbarmory/tamago/soc/aspeed/wdt"
 )
 
-type fakeTimer struct {
-	mu      sync.Mutex
+type fakeHardware struct {
 	started time.Duration
+	mode    wdt.ResetMode
 	kicks   int
 }
 
-func (f *fakeTimer) Start(d time.Duration, _ wdt.ResetMode) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.started = d
-}
+func (f *fakeHardware) Start(d time.Duration, m wdt.ResetMode) { f.started, f.mode = d, m }
+func (f *fakeHardware) Kick()                                  { f.kicks++ }
+func (f *fakeHardware) Remaining() time.Duration               { return 7 * time.Second }
 
-func (f *fakeTimer) Kick() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.kicks++
-}
-
-func (f *fakeTimer) Remaining() time.Duration { return 0 }
-
-func (f *fakeTimer) state() (time.Duration, int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.started, f.kicks
-}
-
-func TestRunKicksUntilPaused(t *testing.T) {
-	ft := &fakeTimer{}
-	w := New(ft)
-	w.Interval = time.Millisecond
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- w.Run(ctx) }()
-
-	time.Sleep(20 * time.Millisecond)
-	w.Pause()
-	time.Sleep(5 * time.Millisecond)
-	_, paused := ft.state()
-	time.Sleep(20 * time.Millisecond)
-
-	cancel()
-	if err := <-done; err != context.Canceled {
-		t.Fatalf("Run returned %v", err)
+func TestArmStartsTheHardware(t *testing.T) {
+	hw := &fakeHardware{}
+	timer := Arm(hw, DefaultTimeout)
+	if hw.started != DefaultTimeout || hw.mode != wdt.ResetSoC {
+		t.Errorf("started %v in mode %v, want %v and ResetSoC", hw.started, hw.mode, DefaultTimeout)
 	}
-
-	started, kicks := ft.state()
-	if started != DefaultTimeout {
-		t.Errorf("timer started with %v", started)
+	if timer.Timeout() != DefaultTimeout || timer.Remaining() != 7*time.Second {
+		t.Errorf("Timeout %v, Remaining %v", timer.Timeout(), timer.Remaining())
 	}
-	if paused == 0 || kicks != paused {
-		t.Errorf("kicks: %d before and %d after pausing", paused, kicks)
+	timer.Kick()
+	if hw.kicks != 1 {
+		t.Errorf("kicks = %d, want 1", hw.kicks)
 	}
 }

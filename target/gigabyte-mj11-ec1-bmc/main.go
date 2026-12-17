@@ -30,7 +30,8 @@ import (
 	// Baseboard-management driver (stub implementation of pkg/bmcdev.Chassis).
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chassis"
 
-	// Watchdog timer service.
+	// Watchdog timer, and the crash record kept across its resets.
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/crash"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 
 	// Interactive serial console (core/console engine over UART5).
@@ -47,6 +48,8 @@ import (
 
 	// Microkernel assembly: declarative service set supervised together.
 	"src.kyanite.computer/core/operator"
+	"src.kyanite.computer/core/supervise"
+	cwatchdog "src.kyanite.computer/core/watchdog"
 )
 
 // cairnMemoryLimit is the soft heap limit applied via the operator: a quarter
@@ -60,6 +63,10 @@ var mj11Defaults = config.Defaults{
 	MgmtMAC:  [6]byte{0x02, 0x00, 0x00, 0x00, 0x00, 0x02},
 }
 
+// supervisorHeartbeat is how often an idle supervisor loop proves that it
+// lives. It is well below the watchdog feeder's check of five seconds.
+const supervisorHeartbeat = time.Second
+
 // serviceInterrupts runs the goroutine that handles the VIC interrupts, it
 // does not return.
 func serviceInterrupts(context.Context) error {
@@ -70,10 +77,21 @@ func serviceInterrupts(context.Context) error {
 func main() {
 	start := time.Now()
 
-	// Telemetry first, so all subsequent log calls are captured. Its queues
+	// The watchdog is armed first, so that a hang during the boot is caught,
+	// and the crash record next, so that a crash during it is kept.
+	wdTimer := watchdog.Arm(board.WDT1, watchdog.DefaultTimeout)
+	crashStore, prevCrash, err := crash.Install(board.TakeReset())
+	if err != nil {
+		panic(err) // the region is a fixed part of the board
+	}
+
+	// Telemetry next, so all subsequent log calls are captured. Its queues
 	// are drained inline until the operator starts the logger as a service.
+	// The console sink writes to the UART directly: the runtime's own output
+	// is what the crash record keeps.
 	logCfg := telemetry.DefaultConfig()
 	logCfg.ServiceName = "cairn"
+	logCfg.Console = board.Console
 	logger, err := telemetry.Init(logCfg)
 	if err != nil {
 		panic(err) // DefaultConfig is valid; only a code change can break it
@@ -83,6 +101,7 @@ func main() {
 	info := banner.Current(board.Model(), board.SOC())
 	banner.Header(console, info)
 	slog.Info("telemetry ready")
+	crashStore.Report(context.Background(), slog.Default(), console, prevCrash)
 
 	store, err := cfgstore.OpenRAM(2 * 1024 * 1024)
 	if err != nil {
@@ -104,17 +123,35 @@ func main() {
 		slog.Error("rng: startup health test failed, key generation is refused", "err", err)
 	}
 
-	wd := watchdog.New(board.WDT1)
+	// The feeder kicks the watchdog only while the supervisor loop ticks. The
+	// operator exists after the services, which need the feeder and the
+	// operator's controls.
+	var op *operator.Operator
+	feeder, err := cwatchdog.New(cwatchdog.Config{
+		Timer: wdTimer,
+		Pulse: cwatchdog.PulseFunc(func() uint64 { return op.Ticks() }),
+	})
+	if err != nil {
+		panic(err) // the timing is a constant
+	}
+	faults := sercon.NewFaults()
 
 	svcs := []operator.Service{
 		operator.Permanent(logger),
 		operator.PermanentFunc("irq", serviceInterrupts),
-		operator.PermanentFunc("watchdog", wd.Run),
+		operator.Permanent(feeder),
+		operator.Permanent(faults),
 		operator.PermanentFunc("console", sercon.Service(sercon.Options{
 			Cfg:      cfg,
 			Chassis:  chassisDrv,
 			Start:    start,
-			Watchdog: wd,
+			Watchdog: wdTimer,
+			Feeder:   feeder,
+			Faults:   faults,
+			Stall:    func(d time.Duration) error { return op.Stall(context.Background(), d) },
+			Tree:     func() supervise.Tree { return op.Tree() },
+			Crash:    crashStore,
+			Restart:  crash.Restart,
 		})),
 	}
 
@@ -123,8 +160,9 @@ func main() {
 	opCfg := operator.DefaultConfig()
 	opCfg.Name = "cairn"
 	opCfg.MemoryLimit = cairnMemoryLimit
+	opCfg.Supervise.Heartbeat = supervisorHeartbeat
 	opCfg.Services = svcs
-	op, err := operator.New(opCfg)
+	op, err = operator.New(opCfg)
 	if err != nil {
 		panic(err) // the services are fixed in code; only a code change can break them
 	}
@@ -132,5 +170,11 @@ func main() {
 	banner.Services(console, op.Tree())
 	slog.Info("all services started", "after", time.Since(start).Round(time.Millisecond))
 
-	_ = op.Run(context.Background())
+	err = op.Run(context.Background())
+
+	// Run only returns when the supervisor failed: a service it cannot stop
+	// holds hardware, or one fails faster than it may restart.
+	slog.Error("supervisor failed", "err", err)
+	logger.Flush()
+	crash.Fail(err)
 }
