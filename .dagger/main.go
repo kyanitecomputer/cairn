@@ -106,16 +106,21 @@ const (
 
 	// femu, the emulator the smoke test boots the fstart image in: our fork
 	// with --serial-send, the WDT reset mask fix (ArthurHeymans/femu#80), the
-	// faster VIC sampling (#84) and the ARMv6 exclusive monitor, without which
-	// a GOARM=6 build would pass here but hang on silicon with the MMU off.
+	// faster VIC sampling (#84), the ARMv6 exclusive monitor, without which
+	// a GOARM=6 build would pass here but hang on silicon with the MMU off,
+	// and the AST2500 Ethernet MAC with an RTL8211E, cabled by default to a
+	// DHCP server.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "7106534d9f83a9002478a582f881439004c97d52"
+	femuRef = "4a7169bfe3f7ce9f3f7d1909d12dcce488d2f1c0"
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
 	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
 	// smokeBanner is cairn's first banner line; the smoke run ends when it
 	// shows again after the reboot.
 	smokeBanner = "Cairn Baseboard Management Controller"
+	// smokeLease is what show net prints once femu's DHCP server (10.0.2.2
+	// leases 10.0.2.15/24) answered.
+	smokeLease = "Address:   10.0.2.15/24 (dhcp"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -814,8 +819,10 @@ func (m *Cairn) Smoke(
 		femu = dag.Git(femuGit).Commit(femuRef).Tree()
 	}
 	// The access log is off and the console (stderr) is returned. help goes
-	// in at the first prompt, reboot once help listed it; femu exits non-zero
-	// when the banner does not show again within the instruction budget.
+	// in at the first prompt, show net once the DHCP server of femu leased
+	// an address, and reboot only when show net lists it: a BMC without a
+	// lease never reboots, so the banner does not show again and femu exits
+	// non-zero within the instruction budget.
 	return dag.Container().
 		From(fstartImage).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
@@ -824,7 +831,8 @@ func (m *Cairn) Smoke(
 			"femu --machine " + t.femuMachine + " --no-trace" +
 				" --max-instructions " + femuMaxInstructions +
 				` --serial-send '\ncairn#=help\r'` +
-				` --serial-send 'restart the device=reboot\r'` +
+				` --serial-send 'DHCP lease=show net\r'` +
+				` --serial-send '` + smokeLease + `=reboot\r'` +
 				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 }
