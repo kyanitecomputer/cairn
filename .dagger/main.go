@@ -96,10 +96,11 @@ const (
 	sourceDateEpoch = "1735689600"
 
 	// femu, the emulator the smoke test boots the fstart image in: our fork
-	// with --serial-send and the WDT reset mask fix (ArthurHeymans/femu#80).
-	// Pinned to a commit; it builds with stable Rust.
+	// with --serial-send, the WDT reset mask fix (ArthurHeymans/femu#80), the
+	// faster VIC sampling (#84) and the ARMv6 exclusive monitor, without which
+	// a GOARM=6 build would pass here but hang on silicon with the MMU off.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "7c429da13e044f616b82e098be80e492355a61f2"
+	femuRef = "7106534d9f83a9002478a582f881439004c97d52"
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
 	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
