@@ -25,7 +25,9 @@ func cmdA35Header(args []string) error {
 	inPath := fs.String("in", "", "payload binary (raw objcopy output, or an m77rip stream with --compressed)")
 	outPath := fs.String("out", "", "output file: header || payload")
 	compressed := fs.Bool("compressed", false, "--in is an m77rip-compressed stream; use the m77 magic")
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 	if *elfPath == "" || *inPath == "" || *outPath == "" {
 		return fmt.Errorf("usage: imgtools a35-header --elf <elf> --in <bin> --out <out.bin> [--compressed]")
 	}
@@ -46,10 +48,9 @@ func cmdA35Header(args []string) error {
 		return fmt.Errorf("read --in: %w", err)
 	}
 
-	// payload_len is the length of the bytes that follow the header: for raw
-	// images the verbatim payload, for m77rip images the *exact* compressed
-	// stream length (the BootMCU feeds precisely this many bytes to the strict
-	// decoder — the FLSH container may pad the image past the stream end).
+	// payload_len covers the bytes after the header: the payload, or for m77rip
+	// the exact compressed stream length (the BootMCU feeds that many bytes to a
+	// strict decoder, and the FLSH container may pad past the stream end).
 	var magic uint32 = a35HeaderMagic
 	payloadLen := uint32(len(payload))
 	if *compressed {

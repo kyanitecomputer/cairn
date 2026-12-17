@@ -67,7 +67,9 @@ func cmdSpiImage(args []string) error {
 	fs.StringVar(&tspPayload, "tsp-payload", "", "TSP coprocessor payload at offset 0x1820000")
 	fs.StringVar(&signKeyPath, "sign-key", "", "ECDSA P-384 private key PEM for signing")
 	fs.StringVar(&encryptKeyPath, "encrypt-key", "", "AES-256 key file (32 bytes) for encryption")
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	if caliptraPath == "" || fmcPath == "" || output == "" {
 		fs.Usage()
@@ -84,7 +86,7 @@ func cmdSpiImage(args []string) error {
 	}
 
 	if caliptraOffset+uint64(len(caliptraData)) > asthOffset {
-		return fmt.Errorf("Caliptra FW (%d bytes) overflows into ASTH region at 0x%x",
+		return fmt.Errorf("the Caliptra FW (%d bytes) overflows into ASTH region at 0x%x",
 			len(caliptraData), asthOffset)
 	}
 
@@ -143,7 +145,7 @@ func cmdSpiImage(args []string) error {
 		}
 	}
 
-	for i := 0; i < len(payloads)-1; i++ {
+	for i := range len(payloads) - 1 {
 		for j := i + 1; j < len(payloads); j++ {
 			a, b := payloads[i], payloads[j]
 			aEnd := a.offset + uint64(len(a.data))
