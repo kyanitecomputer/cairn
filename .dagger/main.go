@@ -94,7 +94,7 @@ const (
 	// the other repositories is pinned to.
 	golangciLintVersion = "v2.16.0"
 	orgRepo             = "https://github.com/kyanitecomputer/.github"
-	orgRev              = "f7946fa3e2e392ca990b5e317886160d25d2b172"
+	orgRev              = "e750e9ffcf402fa691df0c1784189c4573c29d61"
 
 	// fstart, the boot firmware of the AST2500 targets. rustup installs the
 	// nightly its rust-toolchain.toml pins. SOURCE_DATE_EPOCH matches fstart's
