@@ -6,6 +6,7 @@
 package main
 
 import (
+	"io"
 	"log/slog"
 
 	board "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/board"
@@ -15,17 +16,23 @@ import (
 	"src.kyanite.computer/core/telemetry/keys"
 )
 
-// loadIdentity reads the SKU EEPROM and logs what it found. It never blocks
-// the boot: without a usable EEPROM the MACs are fallback.
-func loadIdentity(fallback [6]byte) sku.Identity {
-	r, err := board.SKUEEPROM()
+// loadIdentity reads the SKU image at the start of the identity EEPROM and logs
+// what it found. It never blocks the boot: without a usable EEPROM the MACs
+// are fallback. It also returns the whole EEPROM, nil if it did not open, for
+// the console to inspect.
+func loadIdentity(fallback [6]byte) (sku.Identity, io.ReaderAt) {
+	eeprom, err := board.EEPROM()
+	var r io.ReaderAt
+	if eeprom != nil {
+		r = io.NewSectionReader(eeprom, 0, sku.MaxImageSize)
+	}
 	id := sku.Load(r, err, fallback)
 	if id.Err != nil {
 		slog.Warn("board identity EEPROM unusable, using the fallback MAC",
 			slog.String(keys.Component, "sku"),
 			slog.String("err", id.Err.Error()),
 			slog.String("mac", sku.FormatMAC(id.Mgmt)))
-		return id
+		return id, eeprom
 	}
 	slog.Info("board identity read",
 		slog.String(keys.Component, "sku"),
@@ -38,7 +45,7 @@ func loadIdentity(fallback [6]byte) sku.Identity {
 		slog.Warn("no dedicated MAC in the SKU, using the fallback",
 			slog.String(keys.Component, "sku"), slog.String("mac", sku.FormatMAC(id.Mgmt)))
 	}
-	return id
+	return id, eeprom
 }
 
 // logMgmtMAC says which address the management port ends up with: an

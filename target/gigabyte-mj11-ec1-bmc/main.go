@@ -107,7 +107,7 @@ func main() {
 	if err != nil {
 		slog.Error("cfg: RAM store unavailable", "err", err)
 	}
-	ident := loadIdentity(mj11Defaults.MgmtMAC)
+	ident, eeprom := loadIdentity(mj11Defaults.MgmtMAC)
 	defaults := mj11Defaults
 	defaults.MgmtMAC = ident.Mgmt
 	cfg := config.New(store, defaults)
@@ -157,6 +157,7 @@ func main() {
 			Crash:    crashStore,
 			Restart:  crash.Restart,
 			Identity: ident,
+			EEPROM:   eeprom,
 		})),
 	}
 
