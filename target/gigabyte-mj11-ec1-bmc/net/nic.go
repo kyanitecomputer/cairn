@@ -71,6 +71,27 @@ func (n *nic) SetTap(f func(frame []byte)) {
 	n.mu.Unlock()
 }
 
+// errMACStopped is returned for a change that needs a running MAC.
+var errMACStopped = errors.New("net: the MAC has not started yet, there is no link")
+
+// Retune runs fn, which changes something that the MAC cannot change while it
+// runs, with frames stopped, and starts the MAC again in the mode of the link
+// afterwards, also when fn failed.
+func (n *nic) Retune(fn func() error) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !n.started {
+		return errMACStopped
+	}
+	n.up = false
+	err := fn()
+	if rerr := n.dev.SetLink(n.dev.Link); rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	n.up = true
+	return err
+}
+
 // LinkDown stops frames from moving.
 func (n *nic) LinkDown() {
 	n.mu.Lock()
