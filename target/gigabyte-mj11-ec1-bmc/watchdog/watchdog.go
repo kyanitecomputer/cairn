@@ -1,70 +1,44 @@
-// Package watchdog runs the SoC watchdog timer of the MJ11-EC1 BMC as a
-// supervised service: the timer resets the BMC unless the service keeps
-// restarting it, which stops when the runtime or the supervision tree hangs.
+// Package watchdog arms the SoC watchdog timer of the MJ11-EC1 BMC and hands
+// it to the watchdog feeder of core/watchdog: the timer resets the BMC unless
+// the feeder keeps restarting it, which it only does while the supervisor loop
+// is alive.
 package watchdog
 
 import (
-	"context"
-	"sync/atomic"
 	"time"
 
 	"github.com/usbarmory/tamago/soc/aspeed/wdt"
 )
 
-// Default timing, the interval leaves room for several missed restarts.
-const (
-	DefaultTimeout  = 30 * time.Second
-	DefaultInterval = 5 * time.Second
-)
+// DefaultTimeout is how long the BMC may go without a restart of the timer
+// before it resets. The feeder checks every sixth of it.
+const DefaultTimeout = 30 * time.Second
 
-// Timer is the watchdog timer hardware.
-type Timer interface {
+// Hardware is the watchdog timer.
+type Hardware interface {
 	Start(timeout time.Duration, mode wdt.ResetMode)
 	Kick()
 	Remaining() time.Duration
 }
 
-// Watchdog restarts a timer periodically.
-type Watchdog struct {
-	Timer    Timer
-	Timeout  time.Duration
-	Interval time.Duration
-
-	paused atomic.Bool
+// Timer is an armed watchdog timer, as core/watchdog wants it.
+type Timer struct {
+	hw      Hardware
+	timeout time.Duration
 }
 
-// New returns a watchdog with the default timing.
-func New(t Timer) *Watchdog {
-	return &Watchdog{Timer: t, Timeout: DefaultTimeout, Interval: DefaultInterval}
+// Arm starts the hardware to reset the SoC after timeout and returns the timer.
+// Arm it at the start of main, so that the boot is covered as well.
+func Arm(hw Hardware, timeout time.Duration) *Timer {
+	hw.Start(timeout, wdt.ResetSoC)
+	return &Timer{hw: hw, timeout: timeout}
 }
 
-// Run arms the timer and restarts it every interval until the context ends,
-// the timer stays armed then. It also returns when the timer was not armed.
-func (w *Watchdog) Run(ctx context.Context) error {
-	w.Timer.Start(w.Timeout, wdt.ResetSoC)
+// Kick restarts the countdown.
+func (t *Timer) Kick() { t.hw.Kick() }
 
-	tick := time.NewTicker(w.Interval)
-	defer tick.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-tick.C:
-			if !w.paused.Load() {
-				w.Timer.Kick()
-			}
-		}
-	}
-}
-
-// Pause stops restarting the timer, the BMC resets after the timeout. It
-// exists to test the watchdog.
-func (w *Watchdog) Pause() {
-	w.paused.Store(true)
-}
+// Timeout returns the time the timer was armed with.
+func (t *Timer) Timeout() time.Duration { return t.timeout }
 
 // Remaining returns the time left before the timer resets the BMC.
-func (w *Watchdog) Remaining() time.Duration {
-	return w.Timer.Remaining()
-}
+func (t *Timer) Remaining() time.Duration { return t.hw.Remaining() }

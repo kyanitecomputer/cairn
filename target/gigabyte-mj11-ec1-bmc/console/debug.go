@@ -12,8 +12,6 @@ import (
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
 	"src.kyanite.computer/core/console"
-
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 )
 
 // Bring-up limits on the output of a command.
@@ -31,20 +29,25 @@ const (
 	irqTestTimeout = 100 * time.Millisecond
 )
 
-// wdtCmd implements wdt [pause]: watchdog status, and a way to test it.
-func wdtCmd(wd *watchdog.Watchdog) console.Command {
+// wdtCmd implements wdt: the state of the watchdog and its feeder.
+func wdtCmd(opt Options) console.Command {
 	return console.Command{
 		Name: "wdt",
-		Help: "wdt [pause] — watchdog status; pause stops restarting it, the BMC then resets",
+		Help: "wdt — watchdog status; fault stall-root and fault hang test it",
 		Run: func(args []string) (string, error) {
-			if len(args) == 1 && args[0] == "pause" {
-				wd.Pause()
-				return fmt.Sprintf("watchdog paused, reset in at most %s", wd.Remaining().Round(time.Second)), nil
-			}
 			if len(args) != 0 {
-				return "usage: wdt [pause]", nil
+				return "usage: wdt", nil
 			}
-			return fmt.Sprintf("watchdog: %s left of %s", wd.Remaining().Round(time.Millisecond), wd.Timeout), nil
+			st := opt.Feeder.Stats()
+			out := fmt.Sprintf("watchdog: %s left of %s, %d kicks, %d withheld",
+				opt.Watchdog.Remaining().Round(time.Millisecond), opt.Watchdog.Timeout(), st.Kicks, st.Withheld)
+			if st.Stalled {
+				out += ", the supervisor loop stopped: no longer kicking"
+			}
+			if !st.LastKick.IsZero() {
+				out += fmt.Sprintf(", last kick %s ago", time.Since(st.LastKick).Round(time.Millisecond))
+			}
+			return out, nil
 		},
 	}
 }

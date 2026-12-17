@@ -17,6 +17,7 @@ package board
 import (
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
+	"src.kyanite.computer/core/crashrec"
 )
 
 // Model returns the human-readable board model identifier.
@@ -31,3 +32,43 @@ var (
 	VIC  = tboard.VIC
 	WDT1 = tboard.WDT1
 )
+
+// Console writes straight to the UART5 console, past the runtime's output
+// hook, so that the output of the logger is not mistaken for crash output.
+var Console consoleWriter
+
+type consoleWriter struct{}
+
+func (consoleWriter) Write(p []byte) (int, error) {
+	tboard.UART5.Write(p)
+	return len(p), nil
+}
+
+// TakeReset decodes why the BMC started from the reset flags of the SCU and
+// of WDT1, then clears them so that the next reset shows only its own cause.
+// Call it once per boot, before anything else reads the flags.
+//
+// The power-on flag outranks the others: Cairn clears the flags on every boot,
+// so it is only still set on the first boot after power-on, where fstart's own
+// SoC reset through WDT3 (SCU3C bit 4) shows up next to it.
+func TakeReset() crashrec.Reset {
+	status := ast2500.ReadResetStatus()
+	wdt1 := tboard.WDT1.TimedOut()
+	ast2500.ClearResetStatus()
+	tboard.WDT1.ClearTimeout()
+
+	if wdt1 {
+		status |= ast2500.ResetWDT1
+	}
+	const watchdogs = ast2500.ResetWDT1 | ast2500.ResetWDT2 | ast2500.ResetWDT3
+	r := crashrec.Reset{Raw: uint32(status)}
+	switch {
+	case status&ast2500.ResetPowerOn != 0:
+		r.Reason, r.Source = crashrec.ReasonPowerOn, ast2500.ResetPowerOn.String()
+	case status&ast2500.ResetExternal != 0:
+		r.Reason, r.Source = crashrec.ReasonExternal, ast2500.ResetExternal.String()
+	case status&watchdogs != 0:
+		r.Reason, r.Source = crashrec.ReasonWatchdog, (status & watchdogs).String()
+	}
+	return r
+}
