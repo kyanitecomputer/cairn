@@ -103,7 +103,7 @@ func netPing(n *mjnet.Net, args []string) (string, error) {
 		rtt, err := n.Ping(addr, pingTimeout)
 		if err != nil {
 			lost++
-			fmt.Fprintf(&b, "no reply from %s: %v\n", addr, err)
+			fmt.Fprintf(&b, "%v\n", err)
 			continue
 		}
 		fmt.Fprintf(&b, "reply from %s: time=%s\n", addr, rtt.Round(10*time.Microsecond))
