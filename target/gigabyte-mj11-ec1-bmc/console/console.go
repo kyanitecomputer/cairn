@@ -15,6 +15,7 @@ package console
 import (
 	"context"
 	"fmt"
+	"io"
 	"runtime"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sku"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 	"src.kyanite.computer/core/crashrec"
@@ -64,6 +66,8 @@ type Options struct {
 	Restart func()
 	// Identity is what the SKU EEPROM told at boot.
 	Identity sku.Identity
+	// EEPROM is the whole identity EEPROM, nil if it did not open.
+	EEPROM io.ReaderAt
 }
 
 // NewShell builds a cairn BMC console shell from opt. Each call returns an
@@ -74,6 +78,7 @@ func NewShell(opt Options) *console.Shell {
 		Banner: "Cairn BMC console",
 		Commands: []console.Command{
 			showCmd(opt),
+			eepromCmd(opt),
 			powerCmd(opt),
 			mdCmd(),
 			mwCmd(),
@@ -163,6 +168,23 @@ func showSKU(id sku.Identity) string {
 	fmt.Fprintf(&b, "MAC2:        %s (%s, RGMII)\n", sku.FormatMAC(id.MAC2), id.Info.Dedicated.Mode)
 	fmt.Fprintf(&b, "Mgmt MAC:    %s (%s)", sku.FormatMAC(id.Mgmt), id.MgmtSource)
 	return b.String()
+}
+
+// eepromCmd reports what the identity EEPROM holds, to find out what a unit
+// really has. It only reads, and leaves serial numbers out.
+func eepromCmd(opt Options) console.Command {
+	return console.Command{
+		Name: "eeprom",
+		Help: "eeprom — read-only layout of the identity EEPROM: size, SKU image, IPMI FRU areas",
+		Run: func([]string) (string, error) {
+			if opt.EEPROM == nil {
+				return "identity EEPROM did not open", nil
+			}
+			var b strings.Builder
+			eeprom.Report(&b, opt.EEPROM)
+			return strings.TrimRight(b.String(), "\n"), nil
+		},
+	}
 }
 
 func powerCmd(opt Options) console.Command {
