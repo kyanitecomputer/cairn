@@ -16,6 +16,7 @@ func FuzzParse(f *testing.F) {
 	f.Add(skutest.Image(skutest.XML("", ""), 4096))
 	f.Add(skutest.Image(skutest.XML("00:00:00:00:00:00", "zz"), 512))
 	f.Add(skutest.Build(4096, skutest.Part{Name: "x", Data: []byte("y")}))
+	f.Add(skutest.Build(4096, skutest.Part{Name: sku.XMLEntry, Data: skutest.Gzip(skutest.XML(skutest.DedicatedMAC, ""))}, skutest.Part{Name: "NVRAM_MAC00.dat"}))
 	f.Add(skutest.Build(4096, skutest.Part{Name: sku.XMLEntry, Data: []byte("not gzip")}))
 	f.Add(bytes.Repeat([]byte{0xff}, 64))
 	f.Add([]byte("GIGABYTE"))
@@ -25,6 +26,9 @@ func FuzzParse(f *testing.F) {
 			return
 		}
 		for _, e := range info.Entries {
+			if e.Err != nil || e.Empty() {
+				continue
+			}
 			if e.Offset < 0 || e.Length < 0 || e.Offset+e.Length > len(img) || e.Offset+e.Length > sku.MaxImageSize {
 				t.Fatalf("entry %+v outside the image of %d bytes", e, len(img))
 			}
