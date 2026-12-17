@@ -27,6 +27,7 @@ import (
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sku"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 	"src.kyanite.computer/core/crashrec"
 	"src.kyanite.computer/core/supervise"
@@ -61,6 +62,8 @@ type Options struct {
 	Crash *crashrec.Store
 	// Restart resets the BMC as a deliberate restart; it does not return.
 	Restart func()
+	// Identity is what the SKU EEPROM told at boot.
+	Identity sku.Identity
 }
 
 // NewShell builds a cairn BMC console shell from opt. Each call returns an
@@ -100,10 +103,10 @@ func Service(opt Options) func(ctx context.Context) error {
 func showCmd(opt Options) console.Command {
 	return console.Command{
 		Name: "show",
-		Help: "show system|tree — system info (hostname, uptime, memory), supervision tree",
+		Help: "show system|tree|sku — system info (hostname, uptime, memory), supervision tree, board identity",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
-				return []string{"system", "tree"}
+				return []string{"system", "tree", "sku"}
 			}
 			return nil
 		},
@@ -111,8 +114,11 @@ func showCmd(opt Options) console.Command {
 			if len(args) == 1 && args[0] == "tree" {
 				return showTree(opt.Tree()), nil
 			}
+			if len(args) == 1 && args[0] == "sku" {
+				return showSKU(opt.Identity), nil
+			}
 			if len(args) == 0 || args[0] != "system" && args[0] != "sys" {
-				return "usage: show system|tree", nil
+				return "usage: show system|tree|sku", nil
 			}
 			var ms runtime.MemStats
 			runtime.ReadMemStats(&ms)
@@ -144,6 +150,18 @@ func showTree(t supervise.Tree) string {
 	for _, c := range t.Children {
 		fmt.Fprintf(&b, "\n  %-10s %-9s %-9s starts %d", c.Name, c.State, c.Restart, c.Starts)
 	}
+	return b.String()
+}
+
+func showSKU(id sku.Identity) string {
+	if id.Err != nil {
+		return fmt.Sprintf("SKU EEPROM: unusable (%v)\nMgmt MAC:   %s (%s)", id.Err, sku.FormatMAC(id.Mgmt), id.MgmtSource)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "NIC policy:  %s\n", id.Info.ConfigFile)
+	fmt.Fprintf(&b, "MAC1:        %s (%s, NC-SI)\n", sku.FormatMAC(id.MAC1), id.Info.Shared.Mode)
+	fmt.Fprintf(&b, "MAC2:        %s (%s, RGMII)\n", sku.FormatMAC(id.MAC2), id.Info.Dedicated.Mode)
+	fmt.Fprintf(&b, "Mgmt MAC:    %s (%s)", sku.FormatMAC(id.Mgmt), id.MgmtSource)
 	return b.String()
 }
 
