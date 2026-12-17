@@ -17,6 +17,8 @@ package board
 import (
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
+	"src.kyanite.computer/aspeed-go/reg"
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chipid"
 	"src.kyanite.computer/core/crashrec"
 )
 
@@ -28,6 +30,12 @@ func SOC() string { return ast2500.Model() + " (ARM1176JZ-S, ARMv6)" }
 
 // DMA returns uncached memory for DMA engines, see the TamaGo board package.
 func DMA() []byte { return tboard.DMA() }
+
+// ChipID returns the contents of the unique chip ID registers SCU150 and
+// SCU154 (AST2500 datasheet).
+func ChipID() (low, high uint32) {
+	return reg.Read32(chipid.RegLow), reg.Read32(chipid.RegHigh)
+}
 
 // Peripheral instances of the TamaGo board package.
 var (
