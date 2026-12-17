@@ -35,6 +35,9 @@ import (
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/crash"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 
+	// Fallback MAC from the chip unique ID.
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chipid"
+
 	// Management port: MAC2 and its RTL8211E PHY.
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 
@@ -94,6 +97,19 @@ func startNet(cfg *config.Manager) *mjnet.Net {
 	return mgmt
 }
 
+// fallbackMAC is the management address for a board whose EEPROM gives none:
+// one derived from the chip's unique ID, so that two BMCs on a network differ,
+// or the shared placeholder if the chip ID reads empty.
+func fallbackMAC() [6]byte {
+	mac, ok := chipid.MAC(board.ChipID())
+	if !ok {
+		slog.Warn("chip unique ID is empty, the fallback MAC is the shared placeholder",
+			slog.String(keys.Component, "sku"))
+		return mj11Defaults.MgmtMAC
+	}
+	return mac
+}
+
 func main() {
 	start := time.Now()
 
@@ -126,7 +142,7 @@ func main() {
 	if err != nil {
 		slog.Error("cfg: RAM store unavailable", "err", err)
 	}
-	ident, eeprom := loadIdentity(mj11Defaults.MgmtMAC)
+	ident, eeprom := loadIdentity(fallbackMAC())
 	defaults := mj11Defaults
 	defaults.MgmtMAC = ident.Mgmt
 	cfg := config.New(store, defaults)
