@@ -469,6 +469,9 @@ func (m *Cairn) fstartImage(fstart *dagger.Directory, board string, payload *dag
 		WithMountedCache("/build/fstart/target", dag.CacheVolume("cairn-fstart-target")).
 		WithFile("/build/payload.elf", payload).
 		WithEnvVariable("SOURCE_DATE_EPOCH", sourceDateEpoch).
+		// SOURCE_DATE_EPOCH gives every image the same mtime, so `ls -t` below
+		// cannot tell a stale image in the cached target dir from the new one.
+		WithExec([]string{"sh", "-c", "rm -rf target/fstart-build/" + board + "/release/*/image"}).
 		WithExec([]string{"cargo", "fbuild", "assemble",
 			"--board", board, "--release",
 			"--payload", "elf", "--kernel", "/build/payload.elf"}).
