@@ -116,6 +116,9 @@ const (
 	// smokeBanner is cairn's first banner line; the smoke run ends when it
 	// shows again after the reboot.
 	smokeBanner = "Cairn Baseboard Management Controller"
+	// smokeLease is what show net prints once femu's DHCP server (10.0.2.2
+	// leases 10.0.2.15/24) answered.
+	smokeLease = "Address:   10.0.2.15/24 (dhcp"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -814,8 +817,10 @@ func (m *Cairn) Smoke(
 		femu = dag.Git(femuGit).Commit(femuRef).Tree()
 	}
 	// The access log is off and the console (stderr) is returned. help goes
-	// in at the first prompt, reboot once help listed it; femu exits non-zero
-	// when the banner does not show again within the instruction budget.
+	// in at the first prompt, show net once the DHCP server of femu leased
+	// an address, and reboot only when show net lists it: a BMC without a
+	// lease never reboots, so the banner does not show again and femu exits
+	// non-zero within the instruction budget.
 	return dag.Container().
 		From(fstartImage).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
@@ -824,7 +829,8 @@ func (m *Cairn) Smoke(
 			"femu --machine " + t.femuMachine + " --no-trace" +
 				" --max-instructions " + femuMaxInstructions +
 				` --serial-send '\ncairn#=help\r'` +
-				` --serial-send 'restart the device=reboot\r'` +
+				` --serial-send 'DHCP lease=show net\r'` +
+				` --serial-send '` + smokeLease + `=reboot\r'` +
 				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 }
