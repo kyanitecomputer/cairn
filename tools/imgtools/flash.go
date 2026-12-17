@@ -13,7 +13,9 @@ func cmdFlashImage(args []string) error {
 	fs.StringVar(&input, "input", "", "Input firmware binary")
 	fs.StringVar(&output, "output", "", "Output flash image")
 	fs.IntVar(&size, "size", 1048576, "Target flash size in bytes (default 1MB)")
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	if input == "" || output == "" {
 		fs.Usage()

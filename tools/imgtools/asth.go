@@ -18,7 +18,7 @@ const (
 	prebuiltEntrySize = 56 // type(4) + size(4) + sha384(48)
 	maxPrebuilts      = 12
 
-	eccSigOffset = 16 // offset of ecc_sig within preamble
+	eccSigOffset = 16                // offset of ecc_sig within preamble
 	aesIVOffset  = preambleSize - 60 // first 16 bytes of the 60-byte raz field
 )
 

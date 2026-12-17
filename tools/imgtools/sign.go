@@ -72,25 +72,6 @@ func ecdsaSignDigest(key *ecdsa.PrivateKey, digest []byte) ([]byte, error) {
 	return sig, nil
 }
 
-// rsaSignRaw signs data using raw RSA PKCS1v1.5 (socsec-compatible).
-// When littleEndian is true, input and output bytes are reversed to match
-// the ASPEED ROM's little-endian key ordering convention.
-func rsaSignRaw(key *rsa.PrivateKey, digest []byte, littleEndian bool) ([]byte, error) {
-	input := make([]byte, len(digest))
-	copy(input, digest)
-	if littleEndian {
-		reverseBytes(input)
-	}
-	sig, err := rsa.SignPKCS1v15(nil, key, 0, input)
-	if err != nil {
-		return nil, err
-	}
-	if littleEndian {
-		reverseBytes(sig)
-	}
-	return sig, nil
-}
-
 func aesEncryptCTR(key, iv, plaintext []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -120,7 +101,7 @@ func aesEncryptGCM(key, nonce, plaintext, aad []byte) (ciphertext, tag []byte, e
 
 // reverseGCMTag applies the 4-byte group reversal that the ASPEED ROM expects.
 // Input:  [A B C D | E F G H | I J K L | M N O P]
-// Output: [M N O P | I J K L | E F G H | A B C D]
+// Output: [M N O P | I J K L | E F G H | A B C D].
 func reverseGCMTag(tag []byte) []byte {
 	rev := make([]byte, 16)
 	for i := 0; i < 16; i += 4 {

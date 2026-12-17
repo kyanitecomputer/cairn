@@ -12,7 +12,9 @@ func cmdUartImage(args []string) error {
 	var input, output string
 	fs.StringVar(&input, "input", "", "Input firmware binary")
 	fs.StringVar(&output, "output", "", "Output UART boot image")
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	if input == "" || output == "" {
 		fs.Usage()

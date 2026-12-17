@@ -38,12 +38,12 @@ var socConfigs = map[string]socConfig{
 func cmdSecureImage(args []string) error {
 	fs := flag.NewFlagSet("secure-image", flag.ExitOnError)
 	var (
-		soc          string
-		algorithm    string
-		signKeyPath  string
-		encKeyPath   string
-		output       string
-		revisionID   int
+		soc         string
+		algorithm   string
+		signKeyPath string
+		encKeyPath  string
+		output      string
+		revisionID  int
 	)
 
 	fs.StringVar(&soc, "soc", "", "SoC version: 2600, 1030, 1060")
@@ -53,7 +53,9 @@ func cmdSecureImage(args []string) error {
 	fs.StringVar(&output, "output", "", "Output signed image")
 	fs.StringVar(&output, "o", "", "Output signed image")
 	fs.IntVar(&revisionID, "revision", 0, "Anti-rollback revision ID (0-64)")
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	if fs.NArg() < 1 || soc == "" || algorithm == "" || output == "" {
 		fmt.Fprintln(os.Stderr, "Usage: imgtools secure-image [flags] <input.bin>")
@@ -83,7 +85,7 @@ func cmdSecureImage(args []string) error {
 	signImageSize := uint32(alignUp(uint64(len(imageData)), 512))
 
 	var revLow, revHigh uint32
-	for i := 0; i < revisionID; i++ {
+	for i := range revisionID {
 		if i < 32 {
 			revLow |= 1 << i
 		} else {

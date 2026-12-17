@@ -86,7 +86,9 @@ func cmdValidateLayout(args []string) error {
 		ramStackOffset = 0x100000
 	}
 
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 	if fs.NArg() < 1 {
 		return fmt.Errorf("usage: imgtools validate-layout [flags] <tamago.elf>")
 	}

@@ -131,7 +131,9 @@ func cmdFlshImage(args []string) error {
 	fs.Var(&socImages, "soc-image", "Additional SoC image FILE (repeatable; ids from 0x1000)")
 	fs.StringVar(&output, "output", "", "Output FLSH image file")
 	fs.StringVar(&output, "o", "", "Output FLSH image file")
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	if output == "" {
 		return fmt.Errorf("--output is required")

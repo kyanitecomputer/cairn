@@ -28,7 +28,9 @@ func cmdFmcImage(args []string) error {
 	fs.Var(&rawPayloads, "raw-payload", "Raw payload OFFSET:FILE (repeatable)")
 	fs.StringVar(&signKeyPath, "sign-key", "", "ECDSA P-384 private key PEM for signing")
 	fs.StringVar(&encryptKeyPath, "encrypt-key", "", "AES-256 key file (32 bytes) for encryption")
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	if fs.NArg() < 1 || output == "" {
 		fmt.Fprintln(os.Stderr, "Usage: imgtools fmc-image [flags] <fmc.bin>")
