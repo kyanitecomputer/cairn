@@ -49,6 +49,10 @@ func (s Status) Format() string {
 		f := s.Frames
 		fmt.Fprintf(&b, "TX:        %d frames, %d bytes, %d refused (ring full)\n", f.TxFrames, f.TxBytes, f.TxBusy)
 		fmt.Fprintf(&b, "RX:        %d frames, %d bytes, %d bad, %d split, %d trimmed\n", f.RxFrames, f.RxBytes, f.RxErrors, f.RxSplit, f.RxTrimmed)
+		if f.RxErrors > 0 || f.RxFIFOFull > 0 {
+			fmt.Fprintf(&b, "RX bad:    crc %d, rx error %d, too long %d, runt %d, odd nibble %d; fifo full %d (flags overlap)\n",
+				f.RxCRC, f.RxRXErr, f.RxTooLong, f.RxRunt, f.RxOddNibble, f.RxFIFOFull)
+		}
 	} else {
 		b.WriteString("Counters:  MAC not started (no link yet)\n")
 	}

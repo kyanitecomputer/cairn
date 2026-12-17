@@ -47,12 +47,13 @@ func TestStatusFormat(t *testing.T) {
 				MAC: mac, Now: now, MACRunning: true,
 				Link:   LinkState{PHYFound: true, PHY: phy, Up: true, Link: Link{SpeedMbps: 1000, FullDuplex: true}, Since: now.Add(-time.Minute), Changes: 1},
 				Addr:   lease,
-				Frames: ftgmac100.Stats{TxFrames: 3, TxBytes: 300, RxFrames: 5, RxBytes: 700, RxErrors: 1},
+				Frames: ftgmac100.Stats{TxFrames: 3, TxBytes: 300, RxFrames: 5, RxBytes: 700, RxErrors: 4, RxCRC: 3, RxRXErr: 1, RxRunt: 2, RxFIFOFull: 1},
 			},
 			want: []string{
 				"up, 1000 Mbit/s full duplex, for 1m0s, 1 changes",
 				"10.20.30.40/24 (dhcp, for 1m30s)", "Gateway:   10.20.30.1", "DNS:       10.20.0.53, 10.20.0.54",
-				"TX:        3 frames, 300 bytes", "RX:        5 frames, 700 bytes, 1 bad",
+				"TX:        3 frames, 300 bytes", "RX:        5 frames, 700 bytes, 4 bad",
+				"RX bad:    crc 3, rx error 1, too long 0, runt 2, odd nibble 0; fifo full 1",
 			},
 			not: []string{"MAC not started"},
 		},
@@ -64,7 +65,7 @@ func TestStatusFormat(t *testing.T) {
 				Addr: AddrState{Source: SourceStatic, Prefix: netip.MustParsePrefix("192.168.0.2/24"), Since: now, Attempts: 4, Failed: true},
 			},
 			want: []string{"100 Mbit/s half duplex", "192.168.0.2/24 (static", "DHCP:      no lease after 4 attempts, still trying"},
-			not:  []string{"Gateway:"},
+			not:  []string{"Gateway:", "RX bad:"},
 		},
 	}
 	for _, tt := range tests {
