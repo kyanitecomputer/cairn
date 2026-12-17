@@ -31,6 +31,7 @@ need no local checkouts. Override any source with `--<dir>` for local work.
 dagger call build export --path ./bin   # TamaGo ELF -> bin/cairn.elf
 dagger call build --target gigabyte-mj11-ec1-bmc export --path ./bin
 dagger call test                        # host unit tests (user_linux tag)
+dagger call lint                        # golangci-lint (host and tamago builds) + commentcheck
 dagger call ci                          # build all targets + test (what CI runs)
 dagger call smoke                       # MJ11 image in femu: boot, help, reboot
 ```
@@ -40,6 +41,18 @@ Each target sets its own GOARCH/GOARM, tags and link address (`targets` in
 `dagger call image --target gigabyte-mj11-ec1-bmc` (fstart + cairn). The A1 SPI image is
 `dagger call image --bmc-pb <prebuilts> --silicon a1`; the A2 image (vendor-signed
 FLSH container, not reproducible in-container) is `tools/a2/gen-a2-image.sh`.
+
+`lint` uses the shared `golangci.yml` and `commentcheck` of the
+[.github repository](https://github.com/kyanitecomputer/.github), pinned by
+revision in `.dagger/main.go`.
+
+## Comments
+
+Follow the [Comments section of the org contributing guide](https://github.com/kyanitecomputer/.github/blob/main/CONTRIBUTING.md#comments).
+In short: say why, not what; doc comments in godoc form starting with the
+name; at most three lines inside a function; no commented-out code, narration
+or change history; `TODO(#123)` only with an issue. When a change makes a
+nearby comment untrue, fix or delete the comment in the same commit.
 
 ## Conventions
 

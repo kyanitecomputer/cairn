@@ -30,6 +30,7 @@
 //	dagger call build export --path ./bin              # AST2700 CA35 payload ELF
 //	dagger call build --target gigabyte-mj11-ec1-bmc export --path ./bin
 //	dagger call test                                   # host unit tests
+//	dagger call lint                                   # golangci-lint + commentcheck
 //	dagger call ci                                     # build all targets + test
 //	dagger call image --bmc-pb ../bmc-pb --silicon a1 export --path ./out
 //	dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
@@ -86,6 +87,14 @@ const (
 	// /usr/local/tamago-go/bin/go.
 	tamagoGoURL = "https://github.com/usbarmory/tamago-go/releases/download/tamago-go1.27.5/tamago-go1.27.5.linux-amd64.tar.gz"
 	tamagoGoBin = "/usr/local/tamago-go/bin"
+
+	// golangci-lint is built from source with the container's Go. Its
+	// configuration and the commentcheck source checker come from
+	// kyanitecomputer/.github at orgRev, which is also what the Go workflow of
+	// the other repositories is pinned to.
+	golangciLintVersion = "v2.16.0"
+	orgRepo             = "https://github.com/kyanitecomputer/.github"
+	orgRev              = "f7946fa3e2e392ca990b5e317886160d25d2b172"
 
 	// fstart, the boot firmware of the AST2500 targets. rustup installs the
 	// nightly its rust-toolchain.toml pins. SOURCE_DATE_EPOCH matches fstart's
@@ -387,6 +396,98 @@ func (m *Cairn) Test(
 		WithoutEnvVariable("GOARM").
 		WithExec([]string{"go", "test", "-tags", "user_linux", "./..."}).
 		Stdout(ctx)
+}
+
+// Lint runs golangci-lint with the organization's shared configuration, and
+// commentcheck. golangci-lint analyzes the host build (user_linux tag), the
+// GOOS=tamago build of every target, which sees the files the host build
+// leaves out, and tools/imgtools, a module of its own.
+func (m *Cairn) Lint(
+	ctx context.Context,
+	// +defaultPath="."
+	src *dagger.Directory,
+	// +optional
+	tamago *dagger.Directory,
+	// +optional
+	core *dagger.Directory,
+	// +optional
+	scree *dagger.Directory,
+	// +optional
+	natsServer *dagger.Directory,
+	// +optional
+	aspeedGo *dagger.Directory,
+	// +optional
+	lneto *dagger.Directory,
+	// +optional
+	schema *dagger.Directory,
+) (string, error) {
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	if err != nil {
+		return "", err
+	}
+	return m.lint(ctx, s)
+}
+
+// lintTools adds golangci-lint and commentcheck to ctr. golangci-lint must be
+// built with a Go at least as new as the code it analyzes, which the
+// TamaGo compiler is.
+func lintTools(ctr *dagger.Container) *dagger.Container {
+	install := "GOWORK=off GOOS=linux GOARCH=amd64 GOBIN=/usr/local/bin go install "
+	return ctr.
+		WithMountedCache("/root/.cache/golangci-lint", dag.CacheVolume("cairn-golangci-lint")).
+		WithDirectory("/org", dag.Git(orgRepo).Commit(orgRev).Tree()).
+		WithWorkdir("/tmp").
+		WithExec([]string{"sh", "-c", install + "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@" + golangciLintVersion}).
+		WithWorkdir("/org/tools").
+		WithExec([]string{"sh", "-c", install + "./cmd/commentcheck"}).
+		WithWorkdir("/build/cairn")
+}
+
+func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
+	const config = "/org/golangci.yml"
+	ctr := lintTools(m.base(s))
+
+	host := ctr.
+		WithEnvVariable("GOOS", "linux").
+		WithEnvVariable("GOARCH", "amd64").
+		WithoutEnvVariable("GOARM").
+		WithExec([]string{"golangci-lint", "run", "--build-tags", "user_linux", "--config", config, "./..."})
+	if _, err := host.Sync(ctx); err != nil {
+		return "", fmt.Errorf("golangci-lint (host): %w", err)
+	}
+	out := "golangci-lint host: ok\n"
+
+	// A target's packages and the shared ones; the other targets' packages do
+	// not build with this target's tags.
+	for _, name := range targetNames {
+		t := targets[name]
+		args := []string{"golangci-lint", "run", "--build-tags", t.tags, "--config", config, "./pkg/...", t.pkg + "/..."}
+		_, err := ctr.
+			WithEnvVariable("GOARCH", t.goarch).
+			WithEnvVariable("GOARM", t.goarm).
+			WithExec(args).
+			Sync(ctx)
+		if err != nil {
+			return "", fmt.Errorf("golangci-lint (%s): %w", name, err)
+		}
+		out += "golangci-lint " + name + ": ok\n"
+	}
+
+	imgtools := ctr.
+		WithWorkdir("/build/cairn/tools/imgtools").
+		WithEnvVariable("GOWORK", "off").
+		WithEnvVariable("GOOS", "linux").
+		WithEnvVariable("GOARCH", "amd64").
+		WithoutEnvVariable("GOARM")
+	if _, err := imgtools.WithExec([]string{"golangci-lint", "run", "--config", config, "./..."}).Sync(ctx); err != nil {
+		return "", fmt.Errorf("golangci-lint (tools/imgtools): %w", err)
+	}
+	out += "golangci-lint tools/imgtools: ok\n"
+
+	if _, err := ctr.WithExec([]string{"commentcheck", "./..."}).Sync(ctx); err != nil {
+		return "", fmt.Errorf("commentcheck: %w", err)
+	}
+	return out + "commentcheck: ok", nil
 }
 
 // imageContainer composes the cairn payload build (Go/TamaGo) with the imgtools
