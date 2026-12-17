@@ -62,15 +62,8 @@ func reportSKU(w io.Writer, r io.ReaderAt) {
 		fmt.Fprintf(w, "        image unreadable: %v\n", err)
 		return
 	}
-	entries, err := sku.Entries(img)
-	for _, e := range entries {
-		if e.Name != "" {
-			fmt.Fprintf(w, "        entry %q: offset %#x, %d bytes\n", clean(e.Name), e.Offset, e.Length)
-		}
-	}
-	if err != nil {
-		fmt.Fprintf(w, "        table: %v\n", err)
-		return
+	for _, e := range sku.Entries(img) {
+		reportEntry(w, e)
 	}
 	info, err := sku.Parse(img)
 	if err != nil {
@@ -80,6 +73,21 @@ func reportSKU(w io.Writer, r io.ReaderAt) {
 	fmt.Fprintf(w, "        NIC policy %q\n", clean(info.ConfigFile))
 	nic(w, "Interface1", info.Dedicated)
 	nic(w, "Interface2", info.Shared)
+}
+
+// reportEntry lists one table entry, whatever is wrong with it. Names come
+// from the EEPROM and are cleaned; offsets and lengths are numbers.
+func reportEntry(w io.Writer, e sku.Entry) {
+	switch {
+	case e.Name == "" && e.Empty():
+		return
+	case e.Err != nil:
+		fmt.Fprintf(w, "        entry %q: offset %#x, %d bytes: BAD, does not fit the image\n", clean(e.Name), e.Offset, e.Length)
+	case e.Empty():
+		fmt.Fprintf(w, "        entry %q: empty (no data), skipped\n", clean(e.Name))
+	default:
+		fmt.Fprintf(w, "        entry %q: offset %#x, %d bytes\n", clean(e.Name), e.Offset, e.Length)
+	}
 }
 
 func nic(w io.Writer, name string, n sku.NIC) {

@@ -290,3 +290,47 @@ func TestReportIsReadOnly(t *testing.T) {
 		t.Error("report did not read")
 	}
 }
+
+// TestReportListsEveryEntry mirrors a unit seen on silicon: a table with an
+// entry of no data and, in another image, one that does not fit. The report
+// lists them all and still decodes the NIC section.
+func TestReportListsEveryEntry(t *testing.T) {
+	xml := skutest.Gzip(skutest.XML(skutest.DedicatedMAC, skutest.SharedMAC))
+	tests := []struct {
+		name   string
+		mutate func(img []byte)
+		want   []string
+	}{
+		{"empty entry", nil, []string{
+			`entry "sku.xml.gz": offset 0x`, `entry "other.bin": offset 0x`,
+			`entry "NVRAM_MAC00.dat": empty (no data), skipped`, "Interface1 (Dedicated): " + skutest.DedicatedMAC,
+		}},
+		{"entry that does not fit", func(img []byte) {
+			e := img[sku.TableOffset+2*sku.EntrySize:][:sku.EntrySize]
+			e[24], e[25], e[26], e[27] = 0xff, 0x3f, 0, 1
+		}, []string{
+			`entry "other.bin": offset 0x`, `entry "NVRAM_MAC00.dat": offset 0x3fff, 1 bytes: BAD, does not fit the image`,
+			"Interface1 (Dedicated): " + skutest.DedicatedMAC,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			img := skutest.Build(1664,
+				skutest.Part{Name: sku.XMLEntry, Data: xml},
+				skutest.Part{Name: "other.bin", Data: []byte("data")},
+				skutest.Part{Name: "NVRAM_MAC00.dat"},
+			)
+			if tt.mutate != nil {
+				tt.mutate(img)
+			}
+			full := make([]byte, 32768)
+			copy(full, img)
+			out := report(&wrapping{data: full})
+			for _, w := range tt.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("report lacks %q:\n%s", w, out)
+				}
+			}
+		})
+	}
+}

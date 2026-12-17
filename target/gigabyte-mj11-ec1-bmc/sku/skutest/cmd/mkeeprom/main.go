@@ -25,7 +25,10 @@ func main() {
 	shared := flag.String("shared", skutest.SharedMAC, "Interface2 (shared NC-SI port) MAC")
 	flag.Parse()
 
-	img := skutest.Image(skutest.XML(*dedicated, *shared), *size)
+	// The empty NVRAM_MAC00.dat entry is what the vendor image on a real unit has.
+	img := skutest.Build(*size,
+		skutest.Part{Name: sku.XMLEntry, Data: skutest.Gzip(skutest.XML(*dedicated, *shared))},
+		skutest.Part{Name: "NVRAM_MAC00.dat"})
 	addFRU(img)
 	if _, err := sku.Parse(img); err != nil {
 		fmt.Fprintln(os.Stderr, "mkeeprom:", err)

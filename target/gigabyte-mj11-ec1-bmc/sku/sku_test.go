@@ -104,12 +104,6 @@ func TestParseEntryErrors(t *testing.T) {
 		{"data inside the header", func(img []byte) { entry(img, 0)[24], entry(img, 0)[25] = 0, 0 }, sku.ErrEntry},
 		{"length runs past the image", func(img []byte) { entry(img, 0)[29] = 0x10 }, sku.ErrEntry},
 		{"offset past the image", func(img []byte) { entry(img, 0)[26] = 0x20 }, sku.ErrEntry},
-		{"other entry out of range", func(img []byte) {
-			e := entry(img, 3)
-			copy(e, "junk")
-			e[24], e[25] = 0xff, 0x3f
-			e[27] = 1
-		}, sku.ErrEntry},
 		{"xml entry renamed", func(img []byte) { entry(img, 0)[0] = 'S' }, sku.ErrNoXML},
 		{"xml entry name unterminated", func(img []byte) { copy(entry(img, 0)[:24], bytes.Repeat([]byte{'a'}, 24)) }, sku.ErrNoXML},
 		{"empty xml entry", func(img []byte) { entry(img, 0)[27], entry(img, 0)[28], entry(img, 0)[29] = 0, 0, 0 }, sku.ErrXML},
@@ -426,14 +420,102 @@ func TestCheckHeader(t *testing.T) {
 	}
 }
 
-func TestEntriesReturnsThoseBeforeABadOne(t *testing.T) {
+func TestEntriesKeepsTheOnesAfterABadOne(t *testing.T) {
 	img := validImage()
 	e := img[sku.TableOffset+2*sku.EntrySize:][:sku.EntrySize]
 	copy(e, "bad")
 	e[24], e[27] = 1, 1 // data inside the table
 	total := int(img[9]) | int(img[10])<<8 | int(img[11])<<16
-	entries, err := sku.Entries(img[:total])
-	if !errors.Is(err, sku.ErrEntry) || len(entries) != 2 || entries[0].Name != sku.XMLEntry {
-		t.Errorf("Entries = %+v, %v", entries, err)
+	entries := sku.Entries(img[:total])
+	if len(entries) != sku.MaxEntries || entries[0].Name != sku.XMLEntry || entries[0].Err != nil {
+		t.Fatalf("Entries = %+v", entries)
+	}
+	if !errors.Is(entries[2].Err, sku.ErrEntry) || entries[2].Name != "bad" {
+		t.Errorf("entry 2 = %+v, want the bad entry with its error", entries[2])
+	}
+	for i, e := range entries {
+		if i != 2 && e.Err != nil {
+			t.Errorf("entry %d has error %v", i, e.Err)
+		}
+	}
+}
+
+// vendorImage mirrors what a unit of the board has: the SKU entry followed by
+// four more, one of which, NVRAM_MAC00.dat, is declared with no data.
+func vendorImage(t *testing.T, mutate func(img []byte)) []byte {
+	t.Helper()
+	img := skutest.Build(1664,
+		skutest.Part{Name: sku.XMLEntry, Data: skutest.Gzip(skutest.XML(skutest.DedicatedMAC, skutest.SharedMAC))},
+		skutest.Part{Name: "other.bin", Data: []byte("data")},
+		skutest.Part{Name: "x.dat", Data: []byte("data")},
+		skutest.Part{Name: "y.dat", Data: []byte("data")},
+		skutest.Part{Name: "NVRAM_MAC00.dat"},
+	)
+	if mutate != nil {
+		mutate(img)
+	}
+	return img
+}
+
+func TestParseSkipsEmptyEntries(t *testing.T) {
+	info, err := sku.Parse(vendorImage(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.MAC2() != macDedicated || info.MAC1() != macShared {
+		t.Errorf("MACs = %x, %x", info.MAC2(), info.MAC1())
+	}
+	var nvram *sku.Entry
+	for i, e := range info.Entries {
+		if e.Name == "NVRAM_MAC00.dat" {
+			nvram = &info.Entries[i]
+		}
+	}
+	if nvram == nil || !nvram.Empty() || nvram.Offset != 0 || nvram.Err != nil {
+		t.Errorf("NVRAM_MAC00.dat entry = %+v, want empty with no error", nvram)
+	}
+}
+
+func TestParseToleratesABadEntryThatIsNotTheXML(t *testing.T) {
+	entry := func(img []byte, i int) []byte { return img[sku.TableOffset+i*sku.EntrySize:][:sku.EntrySize] }
+	tests := []struct {
+		name   string
+		mutate func(img []byte)
+	}{
+		{"data past the image", func(img []byte) { e := entry(img, 4); e[24], e[25], e[26] = 0xff, 0x3f, 0; e[27] = 1 }},
+		{"data inside the table", func(img []byte) { e := entry(img, 4); e[24] = 64; e[27] = 1 }},
+		{"empty with a wild offset", func(img []byte) { e := entry(img, 4); e[24], e[25], e[26] = 0xff, 0xff, 0xff }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info, err := sku.Parse(vendorImage(t, tt.mutate))
+			if err != nil {
+				t.Fatalf("Parse = %v, want the identity despite the bad entry", err)
+			}
+			if info.MAC2() != macDedicated {
+				t.Errorf("MAC2 = %x", info.MAC2())
+			}
+		})
+	}
+}
+
+func TestParseFailsWhenTheXMLEntryIsBad(t *testing.T) {
+	img := vendorImage(t, func(img []byte) {
+		e := img[sku.TableOffset:][:sku.EntrySize]
+		e[24], e[25], e[26] = 0xff, 0x3f, 0
+	})
+	if _, err := sku.Parse(img); !errors.Is(err, sku.ErrEntry) {
+		t.Fatalf("Parse = %v, want ErrEntry", err)
+	}
+}
+
+func TestParseEmptyXMLEntryDoesNotPanic(t *testing.T) {
+	img := vendorImage(t, func(img []byte) {
+		e := img[sku.TableOffset:][:sku.EntrySize]
+		e[24], e[25], e[26] = 0xff, 0xff, 0xff
+		e[27], e[28], e[29] = 0, 0, 0
+	})
+	if _, err := sku.Parse(img); !errors.Is(err, sku.ErrXML) {
+		t.Fatalf("Parse = %v, want ErrXML", err)
 	}
 }

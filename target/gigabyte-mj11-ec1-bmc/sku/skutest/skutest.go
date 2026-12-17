@@ -20,7 +20,9 @@ const (
 	SharedMAC    = "02:4b:59:00:00:02"
 )
 
-// Part is one table entry of an image and its data.
+// Part is one table entry of an image and its data. A part without data is
+// an empty entry, which the vendor images have for NVRAM_MAC00.dat: offset 0,
+// length 0.
 type Part struct {
 	Name string
 	Data []byte
@@ -79,10 +81,12 @@ func Build(size int, parts ...Part) []byte {
 		}
 		e := img[sku.TableOffset+i*sku.EntrySize:][:sku.EntrySize]
 		copy(e, p.Name)
-		put24(e[24:], off)
-		put24(e[27:], len(p.Data))
-		copy(img[off:], p.Data)
-		off += len(p.Data)
+		if len(p.Data) > 0 {
+			put24(e[24:], off)
+			put24(e[27:], len(p.Data))
+			copy(img[off:], p.Data)
+			off += len(p.Data)
+		}
 	}
 	copy(img, "GIGABYTE")
 	put24(img[9:], off)

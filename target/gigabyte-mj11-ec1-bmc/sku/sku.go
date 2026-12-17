@@ -83,9 +83,17 @@ var (
 type Entry struct {
 	// Name is the entry name, without its NUL padding.
 	Name string
-	// Offset and Length locate the entry data in the image.
+	// Offset and Length locate the entry data in the image. An entry with
+	// no data has length zero, and the offset is then meaningless.
 	Offset, Length int
+	// Err is set, wrapping [ErrEntry], when the entry does not fit the
+	// image. Other entries are still usable.
+	Err error
 }
+
+// Empty reports whether the entry names no data. Units have been seen with
+// such entries, for example "NVRAM_MAC00.dat" at offset 0 with length 0.
+func (e Entry) Empty() bool { return e.Length == 0 }
 
 // NIC is one network interface of the SKU.
 type NIC struct {
@@ -103,7 +111,8 @@ func (n NIC) Valid() bool { return n.MAC != [6]byte{} }
 
 // Info is what [Parse] extracts from an image.
 type Info struct {
-	// Entries lists the table entries that fit the image.
+	// Entries lists the table entries, including those with an Err and
+	// those without data.
 	Entries []Entry
 	// ConfigFile is the NIC failover policy, for example "Failover1".
 	ConfigFile string
@@ -196,15 +205,19 @@ func Parse(img []byte) (Info, error) {
 	img = img[:total]
 
 	var info Info
-	info.Entries, err = Entries(img)
-	if err != nil {
-		return Info{}, err
-	}
+	info.Entries = Entries(img)
 	var gz []byte
 	var haveXML bool
-	for _, e := range info.Entries {
-		if e.Name == XMLEntry && !haveXML {
-			gz, haveXML = img[e.Offset:e.Offset+e.Length], true
+	for i, e := range info.Entries {
+		if e.Name != XMLEntry || haveXML {
+			continue
+		}
+		if e.Err != nil {
+			return Info{}, fmt.Errorf("entry %d: %w", i, e.Err)
+		}
+		haveXML = true
+		if !e.Empty() {
+			gz = img[e.Offset : e.Offset+e.Length]
 		}
 	}
 	if !haveXML {
@@ -248,39 +261,38 @@ func CheckHeader(hdr []byte) (HeaderInfo, error) {
 	return h, nil
 }
 
-// Entries walks the entry table of img, whose length is the image length. It
-// returns the entries it decoded before the first one that does not fit.
-func Entries(img []byte) ([]Entry, error) {
+// Entries walks the entry table of img, whose length is the image length,
+// and returns every entry that has a name or data. An entry that does not fit
+// the image has its Err set and does not stop the walk: only the entry that
+// holds SKU.xml matters to the identity, the others are reported.
+func Entries(img []byte) []Entry {
 	var entries []Entry
 	for i := range MaxEntries {
 		off := TableOffset + i*EntrySize
 		if off+EntrySize > len(img) {
 			break
 		}
-		e, err := parseEntry(img[off:off+EntrySize], len(img))
-		if err != nil {
-			return entries, fmt.Errorf("entry %d: %w", i, err)
-		}
-		entries = append(entries, e)
+		entries = append(entries, parseEntry(img[off:off+EntrySize], len(img)))
 	}
-	return entries, nil
+	return entries
 }
 
-// parseEntry decodes one table entry. Unused entries are all zero and have no
-// data; entries with a name must lie behind the table, inside the image.
-func parseEntry(b []byte, total int) (Entry, error) {
+// parseEntry decodes one table entry. Unused entries are all zero. An entry
+// without data (length zero) needs no place in the image, whatever its offset;
+// one with data must lie behind the table, inside the image.
+func parseEntry(b []byte, total int) Entry {
 	name := b[:nameSize]
 	if i := bytes.IndexByte(name, 0); i >= 0 {
 		name = name[:i]
 	}
 	e := Entry{Name: string(name), Offset: le24(b[24:]), Length: le24(b[27:])}
-	if e.Name == "" && e.Offset == 0 && e.Length == 0 {
-		return e, nil
+	if e.Empty() {
+		return e
 	}
 	if e.Offset < TableOffset+MaxEntries*EntrySize || e.Offset+e.Length > total {
-		return Entry{}, fmt.Errorf("%w: %q at %d, length %d, image %d bytes", ErrEntry, e.Name, e.Offset, e.Length, total)
+		e.Err = fmt.Errorf("%w: %q at %d, length %d, image %d bytes", ErrEntry, e.Name, e.Offset, e.Length, total)
 	}
-	return e, nil
+	return e
 }
 
 // parseXML inflates and decodes SKU.xml. Only the first gzip member is read,
