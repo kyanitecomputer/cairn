@@ -148,7 +148,8 @@ func (b *phyBus) Write(phyAddr, devAddr uint8, regAddr, value uint16) error {
 }
 
 // finder returns the Finder of the link service for the configuration: the
-// PHY at the configured address, or the first RTL8211E of a scan.
+// PHY at the configured address, or the RTL8211E that [rtl8211e.Select] picks
+// from a scan: its strapped address, not the broadcast alias at 0.
 func (b *phyBus) finder(cfg Config) Finder {
 	return func() (PHY, PHYInfo, error) {
 		if !cfg.PHYScan {
@@ -164,10 +165,8 @@ func (b *phyBus) finder(cfg Config) Finder {
 			return nil, PHYInfo{}, err
 		}
 		b.logScan(found)
-		for _, e := range found {
-			if e.ID == rtl8211e.PHYID {
-				return &rtl8211e.Device{MDIO: b, Addr: e.Addr}, PHYInfo(e), nil
-			}
+		if e, ok := rtl8211e.Select(found); ok {
+			return &rtl8211e.Device{MDIO: b, Addr: e.Addr}, PHYInfo(e), nil
 		}
 		return nil, PHYInfo{}, errNoPHY(found)
 	}
@@ -183,7 +182,11 @@ func (b *phyBus) logScan(found []rtl8211e.Entry) {
 		return
 	}
 	for _, e := range found {
-		slog.Info("mdio scan", "addr", e.Addr, "id", fmt.Sprintf("%08x", e.ID))
+		attrs := []any{"addr", e.Addr, "id", fmt.Sprintf("%08x", e.ID)}
+		if e.Addr == 0 && len(found) > 1 && found[1].ID == e.ID {
+			attrs = append(attrs, "note", "broadcast alias of the PHY at the next address")
+		}
+		slog.Info("mdio scan", attrs...)
 	}
 }
 
