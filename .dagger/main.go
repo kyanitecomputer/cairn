@@ -117,8 +117,10 @@ const (
 	// shows again after the reboot.
 	smokeBanner = "Cairn Baseboard Management Controller"
 	// smokeLease is what show net prints once femu's DHCP server (10.0.2.2
-	// leases 10.0.2.15/24) answered.
+	// leases 10.0.2.15/24) answered, and smokePing what net ping prints when
+	// that server answered all three echo requests.
 	smokeLease = "Address:   10.0.2.15/24 (dhcp"
+	smokePing  = "3 sent, 3 received"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -818,9 +820,10 @@ func (m *Cairn) Smoke(
 	}
 	// The access log is off and the console (stderr) is returned. help goes
 	// in at the first prompt, show net once the DHCP server of femu leased
-	// an address, and reboot only when show net lists it: a BMC without a
-	// lease never reboots, so the banner does not show again and femu exits
-	// non-zero within the instruction budget.
+	// an address, net ping to its gateway when show net lists it and reboot
+	// when all three requests were answered: a BMC without a lease or a
+	// working ping never reboots, so the banner does not show again and femu
+	// exits non-zero within the instruction budget.
 	return dag.Container().
 		From(fstartImage).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
@@ -830,7 +833,8 @@ func (m *Cairn) Smoke(
 				" --max-instructions " + femuMaxInstructions +
 				` --serial-send '\ncairn#=help\r'` +
 				` --serial-send 'DHCP lease=show net\r'` +
-				` --serial-send '` + smokeLease + `=reboot\r'` +
+				` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
+				` --serial-send '` + smokePing + `=reboot\r'` +
 				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 }
