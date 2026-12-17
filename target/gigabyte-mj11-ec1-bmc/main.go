@@ -107,7 +107,11 @@ func main() {
 	if err != nil {
 		slog.Error("cfg: RAM store unavailable", "err", err)
 	}
-	cfg := config.New(store, mj11Defaults)
+	ident := loadIdentity(mj11Defaults.MgmtMAC)
+	defaults := mj11Defaults
+	defaults.MgmtMAC = ident.Mgmt
+	cfg := config.New(store, defaults)
+	logMgmtMAC(cfg, ident)
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "system config",
 		append([]slog.Attr{slog.String(keys.Component, "cfg")}, cfg.LogAttrs()...)...)
 
@@ -152,6 +156,7 @@ func main() {
 			Tree:     func() supervise.Tree { return op.Tree() },
 			Crash:    crashStore,
 			Restart:  crash.Restart,
+			Identity: ident,
 		})),
 	}
 
