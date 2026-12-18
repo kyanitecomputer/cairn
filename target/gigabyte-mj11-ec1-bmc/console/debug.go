@@ -4,13 +4,16 @@ package console
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
+	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/core/console"
 )
 
@@ -50,6 +53,68 @@ func wdtCmd(opt Options) console.Command {
 			return out, nil
 		},
 	}
+}
+
+// hashbenchCmd implements hashbench [passes [KiB]]: how long one argon2id
+// hash takes on this core and how much heap it asks for, to size the cost of
+// the account passwords.
+func hashbenchCmd() console.Command {
+	return console.Command{
+		Name: "hashbench",
+		Help: "hashbench [sha|passes [KiB]] — time one argon2id hash and its heap use (sizes the cost of account passwords)",
+		Run: func(args []string) (string, error) {
+			if len(args) == 1 && args[0] == "sha" {
+				return sha256Bench(), nil
+			}
+			cfg := passhash.DefaultConfig()
+			var vals []uint64
+			for _, a := range args {
+				v, err := strconv.ParseUint(a, 10, 32)
+				if err != nil || len(vals) == 2 {
+					return "usage: hashbench [sha|passes [KiB]]", nil
+				}
+				vals = append(vals, v)
+			}
+			if len(vals) > 0 {
+				cfg.Time = uint32(vals[0])
+			}
+			if len(vals) > 1 {
+				cfg.MemoryKiB = uint32(vals[1])
+			}
+			h, err := passhash.New(cfg)
+			if err != nil {
+				return "", err
+			}
+			runtime.GC()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			t0 := time.Now()
+			hash, err := h.Hash("correct horse battery")
+			took := time.Since(t0)
+			if err != nil {
+				return "", err
+			}
+			runtime.ReadMemStats(&after)
+			t1 := time.Now()
+			ok := h.Verify(hash, "correct horse battery")
+			verify := time.Since(t1)
+			return fmt.Sprintf("argon2id t=%d m=%d KiB p=%d: hash %s, verify %s (match %v)\nheap: %d KiB allocated by the hash, system heap %d -> %d KiB",
+				cfg.Time, cfg.MemoryKiB, cfg.Threads, took.Round(time.Millisecond), verify.Round(time.Millisecond), ok,
+				(after.TotalAlloc-before.TotalAlloc)>>10, before.HeapSys>>10, after.HeapSys>>10), nil
+		},
+	}
+}
+
+// sha256Bench hashes 2 MiB as the MMU test did on the board, where it took
+// 0.254 s with the caches on, so that a time in the emulator can be scaled to
+// what the board does.
+func sha256Bench() string {
+	buf := make([]byte, 1<<20)
+	t0 := time.Now()
+	for range 2 {
+		sha256.Sum256(buf)
+	}
+	return fmt.Sprintf("sha256 of 2 MiB: %s (0.254 s on the board with the caches on)", time.Since(t0).Round(time.Millisecond))
 }
 
 // rngCmd implements rng [get|raw] [count]: checks of the random number
