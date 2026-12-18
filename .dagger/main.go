@@ -77,8 +77,9 @@ const (
 	// local development.
 	orgGit        = "https://github.com/kyanitecomputer/"
 	branchMain    = "main"
-	tamagoRef     = "aspeed-next"  // tamago fork branch carrying the ASPEED SoCs and boards
-	natsServerRef = "fs-interface" // nats-server fork branch (custom storage provider)
+	tamagoRef     = "aspeed-next"            // tamago fork branch carrying the ASPEED SoCs and boards
+	redfishRef    = "feat/validate-external" // redfish branch with the pluggable hasher; main once merged
+	natsServerRef = "fs-interface"           // nats-server fork branch (custom storage provider)
 	lnetoRepo     = "https://github.com/soypat/lneto"
 	lnetoRef      = "33562eac7dea9fdc72d1a4208ac3d885ca1f58cc" // upstream main
 
@@ -206,13 +207,13 @@ type srcRevision struct {
 // sources are the trees a cairn build compiles, with their revisions. A
 // source passed on the command line reads "local".
 type sources struct {
-	src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory
-	revisions                                                     []srcRevision
+	src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish *dagger.Directory
+	revisions                                                              []srcRevision
 }
 
 // resolveSources fills every source not supplied by the caller from public
 // GitHub, pinned to a commit. revision is cairn's own, when known.
-func resolveSources(ctx context.Context, revision string, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory) (*sources, error) {
+func resolveSources(ctx context.Context, revision string, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish *dagger.Directory) (*sources, error) {
 	if revision == "" {
 		revision = "local"
 	}
@@ -228,6 +229,7 @@ func resolveSources(ctx context.Context, revision string, src, tamago, core, scr
 		{"lneto", "lnetoRev", "", "", lneto, &s.lneto},
 		{"scree", "screeRev", orgGit + "scree", branchMain, scree, &s.scree},
 		{"schema", "schemaRev", orgGit + "schema", branchMain, schema, &s.schema},
+		{"redfish", "redfishRev", orgGit + "redfish", redfishRef, redfish, &s.redfish},
 		{"nats-server", "natsServerRev", orgGit + "nats-server", natsServerRef, natsServer, &s.natsServer},
 	} {
 		rev := "local"
@@ -280,9 +282,9 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 
 	// In-container workspace: cairn + the shared core module + the tamago fork
 	// (AST2700 support) + scree + nats-server + aspeed-go (FTGMAC/SPI HAL) +
-	// lneto (userspace TCP/IP) + schema/gen/go (generated protobuf module,
+	// lneto (userspace TCP/IP) + redfish (the Redfish library) + schema/gen/go (generated protobuf module,
 	// vanity import src.kyanite.computer/schema/gen/go).
-	goWork := "go 1.27.2\n\nuse (\n\t./cairn\n\t./core\n\t./tamago\n\t./scree\n\t./nats-server\n\t./aspeed-go\n\t./lneto\n\t./schema/gen/go\n)\n"
+	goWork := "go 1.27.2\n\nuse (\n\t./cairn\n\t./core\n\t./tamago\n\t./scree\n\t./nats-server\n\t./aspeed-go\n\t./lneto\n\t./redfish\n\t./schema/gen/go\n)\n"
 
 	return dag.Container().
 		From(stagexPallet).
@@ -300,6 +302,7 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 		WithDirectory("/build/aspeed-go", s.aspeedGo).
 		WithDirectory("/build/lneto", s.lneto).
 		WithDirectory("/build/schema", s.schema).
+		WithDirectory("/build/redfish", s.redfish).
 		WithNewFile("/build/go.work", goWork).
 		WithEnvVariable("GOWORK", "/build/go.work").
 		WithEnvVariable("GOTOOLCHAIN", "local").
@@ -361,12 +364,14 @@ func (m *Cairn) Build(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
 ) (*dagger.File, error) {
 	t, err := lookupTarget(target)
 	if err != nil {
 		return nil, err
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return nil, err
 	}
@@ -392,8 +397,10 @@ func (m *Cairn) Test(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return "", err
 	}
@@ -427,8 +434,10 @@ func (m *Cairn) Lint(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return "", err
 	}
@@ -675,6 +684,8 @@ func (m *Cairn) Image(
 	// +optional
 	schema *dagger.Directory,
 	// +optional
+	redfish *dagger.Directory,
+	// +optional
 	bootMcuFmc *dagger.File,
 	// +optional
 	mcuRuntime *dagger.Directory,
@@ -699,7 +710,7 @@ func (m *Cairn) Image(
 	if err != nil {
 		return nil, err
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return nil, err
 	}
@@ -798,6 +809,8 @@ func (m *Cairn) Smoke(
 	// +optional
 	schema *dagger.Directory,
 	// +optional
+	redfish *dagger.Directory,
+	// +optional
 	fstart *dagger.Directory,
 	// +optional
 	femu *dagger.Directory,
@@ -809,7 +822,7 @@ func (m *Cairn) Smoke(
 	if t.femuMachine == "" {
 		return "", fmt.Errorf("smoke: no femu machine for %s", target)
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return "", err
 	}
@@ -864,8 +877,10 @@ func (m *Cairn) Ci(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return "", err
 	}
@@ -876,7 +891,7 @@ func (m *Cairn) Ci(
 		}
 		out += "build " + name + ": ok\n"
 	}
-	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema); err != nil {
+	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish); err != nil {
 		return "", fmt.Errorf("test: %w", err)
 	}
 	out += "test: ok\n"
