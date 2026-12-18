@@ -12,6 +12,8 @@
 //	sys.hostname          string
 //	sys.mgmt_ip           CIDR string, e.g. "192.168.0.2/24"
 //	sys.mgmt_mac          hex string, e.g. "02:00:00:00:00:02"
+//	sys.mgmt_iface        port carrying the management address, a name the
+//	                      platform defines, e.g. "dedicated"
 //
 // # Defaults
 //
@@ -46,6 +48,9 @@ type Defaults struct {
 	MgmtIP netip.Prefix
 	// MgmtMAC is the factory-default management-port MAC address.
 	MgmtMAC [6]byte
+	// MgmtInterface names the port that carries the management address. The
+	// platform defines the names; "dedicated" is the default.
+	MgmtInterface string
 }
 
 // DefaultDefaults returns the generic, platform-neutral factory defaults used
@@ -56,6 +61,8 @@ func DefaultDefaults() Defaults {
 		Hostname: "bmc",
 		MgmtIP:   netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 168, 0, 2}), 24),
 		MgmtMAC:  [6]byte{0x02, 0x00, 0x00, 0x00, 0x00, 0x02},
+
+		MgmtInterface: "dedicated",
 	}
 }
 
@@ -71,6 +78,9 @@ func (d *Defaults) Normalize() {
 	}
 	if d.MgmtMAC == ([6]byte{}) {
 		d.MgmtMAC = def.MgmtMAC
+	}
+	if d.MgmtInterface == "" {
+		d.MgmtInterface = def.MgmtInterface
 	}
 }
 
@@ -132,10 +142,22 @@ func (m *Manager) SetMgmtMAC(mac [6]byte) error {
 	return m.setString("sys.mgmt_mac", macString(mac))
 }
 
+// MgmtInterface returns the name of the port that carries the management
+// address.
+func (m *Manager) MgmtInterface() string {
+	return m.getString("sys.mgmt_iface", m.def.MgmtInterface)
+}
+
+// SetMgmtInterface stores the name of the port that carries the management
+// address. The caller checks that the platform knows the name.
+func (m *Manager) SetMgmtInterface(name string) error {
+	return m.setString("sys.mgmt_iface", name)
+}
+
 // SystemSummary returns a printable summary of the system configuration.
 func (m *Manager) SystemSummary() string {
-	return fmt.Sprintf("hostname=%s mgmt_ip=%s mac=%s",
-		m.Hostname(), m.MgmtIP(), macString(m.MgmtMAC()))
+	return fmt.Sprintf("hostname=%s mgmt_ip=%s mac=%s mgmt_iface=%s",
+		m.Hostname(), m.MgmtIP(), macString(m.MgmtMAC()), m.MgmtInterface())
 }
 
 // LogAttrs returns the system configuration as log attributes, the structured
@@ -145,6 +167,7 @@ func (m *Manager) LogAttrs() []slog.Attr {
 		slog.String("hostname", m.Hostname()),
 		slog.String("mgmt_ip", m.MgmtIP().String()),
 		slog.String("mac", macString(m.MgmtMAC())),
+		slog.String("mgmt_iface", m.MgmtInterface()),
 	}
 }
 
