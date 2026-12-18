@@ -28,9 +28,11 @@ import (
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/pkg/configcmd"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sku"
+	mjstore "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/store"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 	"src.kyanite.computer/core/crashrec"
 	"src.kyanite.computer/core/supervise"
@@ -49,7 +51,9 @@ var flashWindows = [][2]uint64{
 
 // Options carries the target surfaces the console commands operate on.
 type Options struct {
-	Cfg     *config.Manager
+	Cfg *config.Manager
+	// Store is the flash store, nil if the boot flash did not come up.
+	Store   *mjstore.Store
 	Chassis bmcdev.Chassis
 	Start   time.Time // process start, for uptime
 	// Watchdog is the armed watchdog timer and Feeder the service that kicks it.
@@ -81,6 +85,8 @@ func NewShell(opt Options) *console.Shell {
 		Banner: "Cairn BMC console",
 		Commands: []console.Command{
 			showCmd(opt),
+			configcmd.Command(opt.Cfg.NewEditor(), configcmd.Options{Persistent: opt.Store != nil && opt.Store.KV() != nil}),
+			storeCmd(opt),
 			eepromCmd(opt),
 			netCmd(opt.Net),
 			ncsiCmd(opt.Net),
