@@ -22,6 +22,7 @@ import (
 
 	"src.kyanite.computer/aspeed-go/hal/spi"
 	"src.kyanite.computer/aspeed-go/hal/spinor"
+	"src.kyanite.computer/cairn/pkg/flashstore"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/scree/blkdev"
 	screedriver "src.kyanite.computer/scree/driver"
@@ -115,6 +116,13 @@ func device(v Volume, size int64) (blkdev.BlockDevice, error) {
 	return nil, fmt.Errorf("store: unknown volume %q", v)
 }
 
+// mountOrFormatBlank checks that dev holds a Scree volume, which it formats if
+// the flash is blank. Any other mount failure leaves the device as it is.
+func mountOrFormatBlank(v Volume, dev blkdev.BlockDevice) error {
+	_, err := flashstore.MountOrFormatBlank(string(v), dev, "storefmt "+string(v))
+	return err
+}
+
 // Open initialises the FMC SPI NOR and returns a Scree block device backed by
 // the JetStream region at the top of the chip. size is the NOR capacity in
 // bytes (use DefaultNORSize for the DC-SCM board).
@@ -168,7 +176,7 @@ func Format(v Volume, size int64) error {
 	if err != nil {
 		return err
 	}
-	return format(dev)
+	return flashstore.Format(dev)
 }
 
 // screeNOR adapts the aspeed-go spinor.NOR to Scree's driver.NORFlash and
