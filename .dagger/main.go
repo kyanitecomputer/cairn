@@ -125,6 +125,9 @@ const (
 	// that server answered all three echo requests.
 	smokeLease = "Address:   10.0.2.15/24 (dhcp"
 	smokePing  = "3 sent, 3 received"
+	// smokeNoAdmin is what user list prints while no administrator exists,
+	// and the HTTPS service therefore listens for nothing.
+	smokeNoAdmin = "Network management: waiting for an administrator account"
 
 	// The Redfish validators run in a Python image: the ones redfish pins in
 	// scripts/validators.txt, with the OCP Baseline Hardware Management profile
@@ -850,8 +853,9 @@ func (m *Cairn) Smoke(
 	}
 	// The access log is off and the console (stderr) is returned. help goes
 	// in at the first prompt, show net once the DHCP server of femu leased
-	// an address, net ping to its gateway when show net lists it and reboot
-	// when all three requests were answered: a BMC without a lease or a
+	// an address, net ping to its gateway when show net lists it, user list
+	// when all three requests were answered, which must say that Redfish waits
+	// for an administrator, and reboot after that: a BMC without a lease or a
 	// working ping never reboots, so the banner does not show again and femu
 	// exits non-zero within the instruction budget.
 	return dag.Container().
@@ -864,7 +868,8 @@ func (m *Cairn) Smoke(
 				` --serial-send '\ncairn#=help\r'` +
 				` --serial-send 'DHCP lease=show net\r'` +
 				` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
-				` --serial-send '` + smokePing + `=reboot\r'` +
+				` --serial-send '` + smokePing + `=user list\r'` +
+				` --serial-send '` + smokeNoAdmin + `=reboot\r'` +
 				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 }
