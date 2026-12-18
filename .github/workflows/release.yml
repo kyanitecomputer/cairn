@@ -1,0 +1,23 @@
+name: Release
+
+# A v* tag on main builds the MJ11 image from public sources with Dagger and
+# drafts a release with SHA256SUMS, an SPDX SBOM of the payload and signed
+# build provenance. See kyanitecomputer/.github/.github/workflows/release.yml.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    uses: kyanitecomputer/.github/.github/workflows/release.yml@64afc0f117084e0e36e72a376dfdd78564873a87 # chore/openssf-tier1
+    with:
+      dagger-version: "0.21.9"
+      dagger-function: image --target gigabyte-mj11-ec1-bmc
