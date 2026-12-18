@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (c) The Kyanite Authors
 
-package store
+package flashstore
 
 import (
 	"bytes"
@@ -37,8 +37,8 @@ func TestMountOrFormatBlank(t *testing.T) {
 	}{
 		{name: "blank flash is formatted"},
 		{name: "volume with data is kept", prepare: func(t *testing.T, dev blkdev.BlockDevice) {
-			if err := format(dev); err != nil {
-				t.Fatalf("format() error = %v", err)
+			if err := Format(dev); err != nil {
+				t.Fatalf("Format() error = %v", err)
 			}
 			st, err := scree.Mount(dev, scree.MountOptions{})
 			if err != nil {
@@ -49,8 +49,8 @@ func TestMountOrFormatBlank(t *testing.T) {
 			}
 		}, wantKept: true, wantEntry: true},
 		{name: "torn superblocks are not formatted", prepare: func(t *testing.T, dev blkdev.BlockDevice) {
-			if err := format(dev); err != nil {
-				t.Fatalf("format() error = %v", err)
+			if err := Format(dev); err != nil {
+				t.Fatalf("Format() error = %v", err)
 			}
 			for block := range 2 {
 				if err := dev.EraseBlock(block); err != nil {
@@ -64,8 +64,8 @@ func TestMountOrFormatBlank(t *testing.T) {
 			}
 		}, wantErr: scree.ErrCorrupt, wantKept: true},
 		{name: "read error is not formatted", prepare: func(t *testing.T, dev blkdev.BlockDevice) {
-			if err := format(dev); err != nil {
-				t.Fatalf("format() error = %v", err)
+			if err := Format(dev); err != nil {
+				t.Fatalf("Format() error = %v", err)
 			}
 			if err := dev.EraseBlock(1); err != nil {
 				t.Fatalf("EraseBlock() error = %v", err)
@@ -91,12 +91,15 @@ func TestMountOrFormatBlank(t *testing.T) {
 				used = tt.wrap(dev)
 			}
 
-			err = mountOrFormatBlank(JetStream, used)
+			formatted, err := MountOrFormatBlank("test", used, "a console command")
 			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("mountOrFormatBlank() error = %v, want %v", err, tt.wantErr)
+				t.Fatalf("MountOrFormatBlank() error = %v, want %v", err, tt.wantErr)
+			}
+			if formatted != (tt.name == "blank flash is formatted") {
+				t.Fatalf("MountOrFormatBlank() formatted = %v", formatted)
 			}
 			if tt.wantKept && !bytes.Equal(readAll(t, flash), before) {
-				t.Fatal("mountOrFormatBlank() changed a device it did not format")
+				t.Fatal("MountOrFormatBlank() changed a device it did not format")
 			}
 			if tt.wantErr != nil {
 				return
