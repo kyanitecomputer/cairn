@@ -1,0 +1,25 @@
+# Redfish-Protocol-Validator assertions the MJ11 Redfish service fails, as the
+# redfish library's example does, less the two that HTTPS fixes. The service
+# shares the library's handlers, so the list is the library's; remove a line
+# with the change that fixes it there.
+
+# /redfish is not served.
+PROTO_STD_URIS_SUPPORTED
+PROTO_STD_URI_VERSION
+REQ_GET_SERVICE_ROOT_NO_AUTH
+SEC_READ_REQUIRES_AUTH
+
+# Request headers are not checked: OData-Version other than 4.0 gets 200.
+REQ_HEADERS_ODATA_VERSION
+
+# PATCH accepts unknown and read-only properties without a message.
+REQ_PATCH_BAD_PROP
+REQ_PATCH_MIXED_PROPS
+
+# A login by POST to the Members property of the session collection.
+REQ_POST_CREATE_TO_MEMBERS_PROP
+
+# Response headers: Allow, Cache-Control and Link are not sent.
+RESP_HEADERS_ALLOW_GET_OR_HEAD
+RESP_HEADERS_CACHE_CONTROL
+RESP_HEADERS_LINK_REL_DESCRIBED_BY
