@@ -128,6 +128,9 @@ const (
 	// smokeSharedMAC is the address of MAC1 in the synthetic SKU image
 	// (skutest.SharedMAC), which the shared image's stack uses.
 	smokeSharedMAC = "02:4b:59:00:00:02 (MAC1, RMII, NC-SI)"
+	// smokeSaved is what config get prints on the second boot of the dedicated
+	// run for the hostname that was saved to the flash store before the reboot.
+	smokeSaved = "smoke                (saved)"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -786,8 +789,9 @@ func (m *Cairn) Image(
 	return ctr.Directory("/out").Sync(ctx)
 }
 
-// Smoke boots a target's flash image in femu, runs help and reboot on the
-// console and passes once cairn boots again through the watchdog and fstart.
+// Smoke boots a target's flash image in femu, saves a hostname to the flash
+// store, reboots through the watchdog and fstart, and passes once the second
+// boot reads the hostname back.
 // It returns the console output.
 func (m *Cairn) Smoke(
 	ctx context.Context,
@@ -855,11 +859,12 @@ func (m *Cairn) Smoke(
 	// The access log is off and the console (stderr) is returned. help goes
 	// in at the first prompt, show net once the DHCP server of femu leased
 	// an address, net ping to its gateway when show net lists it, ncsi when
-	// all three requests were answered, and reboot once the NC-SI sideband
-	// of the emulated host NIC is active and show net lists its link: a BMC
-	// without a lease, a working ping or an NC-SI channel never reboots, so
-	// the banner does not show again and femu exits non-zero within the
-	// instruction budget.
+	// all three requests were answered, a hostname is set and saved to the
+	// flash store once the NC-SI sideband of the emulated host NIC is active
+	// and show net lists its link, and the reboot follows: a BMC without a
+	// lease, a working ping or an NC-SI channel never gets that far, and one
+	// that does not read the hostname back from the flash on the second boot
+	// never prints it, so femu exits non-zero within the instruction budget.
 	femuArgs := "femu --machine " + t.femuMachine + " --no-trace" +
 		" --max-instructions " + femuMaxInstructions +
 		" --bmc-ncsi dhcp --bmc-eeprom 7:51=/sku.bin"
@@ -870,8 +875,11 @@ func (m *Cairn) Smoke(
 			` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
 			` --serial-send '` + smokePing + `=ncsi\r'` +
 			` --serial-send '` + smokeNCSI + `=show net\r'` +
-			` --serial-send '` + smokeNCSILink + `=reboot\r'` +
-			" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
+			` --serial-send '` + smokeNCSILink + `=config set hostname smoke\r'` +
+			` --serial-send 'staged: hostname=config save\r'` +
+			` --serial-send 'network settings apply=reboot\r'` +
+			` --serial-send 'Type '"'"'help'"'"' for commands.=config get hostname\r'` +
+			" --expect-serial '" + smokeSaved + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 	if err != nil {
 		return "", err
