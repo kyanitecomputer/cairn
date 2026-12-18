@@ -4,6 +4,7 @@
 package net
 
 import (
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
 	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
+	"src.kyanite.computer/dmtf/ncsi"
 )
 
 func TestStatusFormat(t *testing.T) {
@@ -65,7 +67,40 @@ func TestStatusFormat(t *testing.T) {
 				Addr: AddrState{Source: SourceStatic, Prefix: netip.MustParsePrefix("192.168.0.2/24"), Since: now, Attempts: 4, Failed: true},
 			},
 			want: []string{"100 Mbit/s half duplex", "192.168.0.2/24 (static", "DHCP:      no lease after 4 attempts, still trying"},
-			not:  []string{"Gateway:", "RX bad:"},
+			not:  []string{"Gateway:", "RX bad:", "Shared:"},
+		},
+		{
+			name: "mode and the shared port with its NIC",
+			st: Status{
+				Mode: ModeFailover, Active: PortShared, MAC: mac, Now: now,
+				Shared: &SharedStatus{
+					MAC: mac, MACRunning: true,
+					Link: LinkState{Up: true, Link: Link{SpeedMbps: 1000, FullDuplex: true}, Since: now.Add(-5 * time.Second)},
+					Sideband: SidebandStatus{
+						Status: ncsi.Status{State: ncsi.StateActive, HaveChannel: true},
+						Channels: []ncsi.ChannelInfo{{
+							Active: true, HaveVersion: true,
+							Version: ncsi.VersionID{NCSIVersion: [5]byte{0xf1, 0xf2, 0xf0}, PCIVendorID: 0x8086, PCIDeviceID: 0x1533, ManufacturerID: 343},
+						}},
+					},
+					Frames: ftgmac100.Stats{TxFrames: 7, RxFrames: 9},
+				},
+			},
+			want: []string{
+				"Mode:      failover, the management address is on the shared port",
+				"Shared:    up, 1000 Mbit/s full duplex on NC-SI package 0 channel 0, for 5s",
+				"NIC:       NC-SI 1.2.0", "PCI 8086:1533", "(MAC1, RMII, NC-SI)", "TX:        7 frames",
+			},
+		},
+		{
+			name: "shared port waiting for the NIC",
+			st:   Status{Shared: &SharedStatus{Sideband: SidebandStatus{Status: ncsi.Status{State: ncsi.StateWaiting, Err: errors.New("no network controller answered")}}}},
+			want: []string{"Shared:    down (NC-SI waiting: no network controller answered)", "MAC1 not started"},
+		},
+		{
+			name: "shared port enabled without link",
+			st:   Status{Shared: &SharedStatus{MACRunning: true, Sideband: SidebandStatus{Status: ncsi.Status{State: ncsi.StateActive}}}},
+			want: []string{"Shared:    down (NC-SI package 0 channel 0 is enabled, the NIC port has no link)"},
 		},
 	}
 	for _, tt := range tests {

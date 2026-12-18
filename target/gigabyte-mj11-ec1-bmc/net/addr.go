@@ -32,6 +32,10 @@ type Stack interface {
 	DHCP(ctx context.Context) (Lease, error)
 	// SetStatic gives the stack an address without a lease.
 	SetStatic(prefix netip.Prefix) error
+	// Release removes the address, so that DHCP starts from nothing. A
+	// server's offer is addressed to the address it offers, which a stack
+	// that holds another one does not accept.
+	Release() error
 }
 
 // AddrState is a snapshot of the address service.
@@ -54,7 +58,7 @@ type AddrState struct {
 type Addresser struct {
 	cfg   Config
 	stack Stack
-	link  *Linker
+	link  LinkSource
 
 	mu sync.Mutex
 	st AddrState
@@ -62,7 +66,7 @@ type Addresser struct {
 
 // NewAddresser returns an address service for the link. cfg must be
 // normalized.
-func NewAddresser(cfg Config, stack Stack, link *Linker) *Addresser {
+func NewAddresser(cfg Config, stack Stack, link LinkSource) *Addresser {
 	return &Addresser{cfg: cfg, stack: stack, link: link, st: AddrState{Source: SourceNone}}
 }
 
@@ -95,8 +99,10 @@ func (a *Addresser) Run(ctx context.Context) error {
 
 // acquire runs DHCP attempts for link generation gen until one succeeds, the
 // link changes or ctx ends. The static address applies once DHCPTimeout passed
-// and DHCP goes on after it.
+// and DHCP goes on after it. The address of the earlier link goes first, as
+// the new one may be another network.
 func (a *Addresser) acquire(ctx context.Context, gen uint64) {
+	a.release()
 	start := time.Now()
 	warned := false
 	for attempts := 1; ctx.Err() == nil; attempts++ {
@@ -121,6 +127,23 @@ func (a *Addresser) acquire(ctx context.Context, gen uint64) {
 			return
 		}
 	}
+}
+
+// release removes the address of an earlier link from the stack and the state.
+func (a *Addresser) release() {
+	a.mu.Lock()
+	had := a.st.Source != SourceNone
+	a.mu.Unlock()
+	if !had {
+		return
+	}
+	if err := a.stack.Release(); err != nil {
+		slog.Warn("network: the address of the earlier link stays", "err", err)
+		return
+	}
+	a.mu.Lock()
+	a.st = AddrState{Source: SourceNone, Since: time.Now()}
+	a.mu.Unlock()
 }
 
 // fallback says loudly that DHCP failed, and applies the static address if

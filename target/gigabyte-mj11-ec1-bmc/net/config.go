@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
+	"src.kyanite.computer/dmtf/ncsi"
 )
 
 // Defaults of [Config].
@@ -37,10 +38,12 @@ const (
 
 // Errors returned by [Config.Normalize].
 var (
-	ErrNoMAC     = errors.New("net: no MAC address")
-	ErrBadMAC    = errors.New("net: MAC address is a group address")
-	ErrDMASmall  = errors.New("net: DMA memory too small")
-	ErrBadStatic = errors.New("net: static address is not an IPv4 prefix")
+	ErrNoMAC      = errors.New("net: no MAC address")
+	ErrBadMAC     = errors.New("net: MAC address is a group address")
+	ErrDMASmall   = errors.New("net: DMA memory too small")
+	ErrBadStatic  = errors.New("net: static address is not an IPv4 prefix")
+	ErrNoSideband = errors.New("net: the shared port needs the NC-SI sideband")
+	ErrBadMode    = errors.New("net: unknown management interface mode")
 )
 
 // Config configures the network of the management port.
@@ -49,12 +52,35 @@ type Config struct {
 	// address.
 	MAC [6]byte
 
+	// DedicatedMAC is the address of MAC2, MAC when zero. It differs from MAC
+	// only in shared mode, where MAC is the shared port's.
+	DedicatedMAC [6]byte
+
+	// Mode is the port that carries the management address, default
+	// [ModeDedicated]. MAC is the address of the stack in every mode: the
+	// dedicated port's for dedicated and failover, where both ports use it, and
+	// the shared port's for shared.
+	Mode Mode
+
+	// Sideband runs the NC-SI manager on MAC1, which the shared and failover
+	// modes need. In dedicated mode it only inspects the host NIC, and the
+	// frames of the LAN that its channel forwards are dropped.
+	Sideband bool
+
+	// SidebandMAC is the address that MAC1 and the NC-SI channel filter for in
+	// dedicated mode, where MAC is the dedicated port's. Zero derives one from
+	// MAC. The other modes use MAC.
+	SidebandMAC [6]byte
+
+	// NCSI configures the manager. Its MAC is set from the mode.
+	NCSI ncsi.Config
+
 	// Hostname is announced in DHCP requests. Default "kyanite".
 	Hostname string
 
-	// DMA is the memory of the MAC's descriptor rings and buffers, which
-	// the CPU must not cache, at least [ftgmac100.DMABytes] long and 16-byte
-	// aligned.
+	// DMA is the memory of the MACs' descriptor rings and buffers, which
+	// the CPU must not cache, 16-byte aligned: [ftgmac100.DMABytes] for the
+	// dedicated MAC and as much again for MAC1 with the sideband.
 	DMA []byte
 
 	// PHYScan finds the PHY by reading the identifier of all 32 MDIO
@@ -87,7 +113,7 @@ type Config struct {
 // DefaultConfig returns a configuration that scans for the PHY and uses the
 // default timing. The caller sets MAC and DMA.
 func DefaultConfig() Config {
-	return Config{PHYScan: true}
+	return Config{PHYScan: true, Sideband: true, NCSI: ncsi.DefaultConfig()}
 }
 
 // Normalize fills unset fields with their defaults and reports whether the
@@ -99,14 +125,26 @@ func (c *Config) Normalize() error {
 	if c.MAC[0]&1 != 0 {
 		return fmt.Errorf("%w: %x", ErrBadMAC, c.MAC)
 	}
-	if len(c.DMA) < ftgmac100.DMABytes {
-		return fmt.Errorf("%w: %d bytes, need %d", ErrDMASmall, len(c.DMA), ftgmac100.DMABytes)
+	if need := c.dmaNeeded(); len(c.DMA) < need {
+		return fmt.Errorf("%w: %d bytes, need %d", ErrDMASmall, len(c.DMA), need)
 	}
 	if c.Static.IsValid() && (!c.Static.Addr().Is4() || c.Static.Bits() > 30) {
 		return fmt.Errorf("%w: %s", ErrBadStatic, c.Static)
 	}
 	if c.Hostname == "" {
 		c.Hostname = "kyanite"
+	}
+	if c.Mode > ModeFailover {
+		return fmt.Errorf("%w: %d", ErrBadMode, c.Mode)
+	}
+	if c.Mode != ModeDedicated && !c.Sideband {
+		return fmt.Errorf("%w: mode %s", ErrNoSideband, c.Mode)
+	}
+	if c.Sideband {
+		c.NCSI.MAC = c.sidebandMAC()
+		if err := c.NCSI.Normalize(); err != nil {
+			return err
+		}
 	}
 	for _, d := range []struct {
 		field *time.Duration
@@ -125,4 +163,33 @@ func (c *Config) Normalize() error {
 	}
 	c.RetryMax = max(c.RetryMax, c.RetryMin)
 	return nil
+}
+
+// sidebandMAC returns the address that MAC1 and the NC-SI channel use.
+func (c Config) sidebandMAC() [6]byte {
+	switch {
+	case c.Mode != ModeDedicated:
+		return c.MAC
+	case c.SidebandMAC != [6]byte{}:
+		return c.SidebandMAC
+	}
+	mac := c.MAC
+	mac[5]++
+	return mac
+}
+
+// dmaNeeded returns the size of the DMA memory the ports need.
+func (c Config) dmaNeeded() int {
+	if c.Sideband {
+		return 2 * ftgmac100.DMABytes
+	}
+	return ftgmac100.DMABytes
+}
+
+// dedicatedMAC returns the address of MAC2.
+func (c Config) dedicatedMAC() [6]byte {
+	if c.DedicatedMAC != [6]byte{} {
+		return c.DedicatedMAC
+	}
+	return c.MAC
 }
