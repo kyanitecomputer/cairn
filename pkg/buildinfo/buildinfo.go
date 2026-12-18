@@ -22,6 +22,7 @@ var (
 	lnetoRev      string
 	screeRev      string
 	schemaRev     string
+	dmtfRev       string
 	natsServerRev string
 )
 
@@ -44,6 +45,7 @@ func Components() []Component {
 		{"lneto", lnetoRev},
 		{"scree", screeRev},
 		{"schema", schemaRev},
+		{"dmtf", dmtfRev},
 		{"nats-server", natsServerRev},
 	}, vcsRevision())
 }

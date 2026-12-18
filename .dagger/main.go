@@ -121,6 +121,13 @@ const (
 	// that server answered all three echo requests.
 	smokeLease = "Address:   10.0.2.15/24 (dhcp"
 	smokePing  = "3 sent, 3 received"
+	// smokeNCSI is what ncsi prints once its manager enabled the channel, and
+	// smokeNCSILink what show net prints for the shared port then.
+	smokeNCSI     = "State:     active, package 0 channel 0"
+	smokeNCSILink = "Shared:    up, 1000 Mbit/s full duplex on NC-SI package 0 channel 0"
+	// smokeSharedMAC is the address of MAC1 in the synthetic SKU image
+	// (skutest.SharedMAC), which the shared image's stack uses.
+	smokeSharedMAC = "02:4b:59:00:00:02 (MAC1, RMII, NC-SI)"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -204,13 +211,13 @@ type srcRevision struct {
 // sources are the trees a cairn build compiles, with their revisions. A
 // source passed on the command line reads "local".
 type sources struct {
-	src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory
-	revisions                                                     []srcRevision
+	src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf *dagger.Directory
+	revisions                                                           []srcRevision
 }
 
 // resolveSources fills every source not supplied by the caller from public
 // GitHub, pinned to a commit. revision is cairn's own, when known.
-func resolveSources(ctx context.Context, revision string, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory) (*sources, error) {
+func resolveSources(ctx context.Context, revision string, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf *dagger.Directory) (*sources, error) {
 	if revision == "" {
 		revision = "local"
 	}
@@ -226,6 +233,7 @@ func resolveSources(ctx context.Context, revision string, src, tamago, core, scr
 		{"lneto", "lnetoRev", "", "", lneto, &s.lneto},
 		{"scree", "screeRev", orgGit + "scree", branchMain, scree, &s.scree},
 		{"schema", "schemaRev", orgGit + "schema", branchMain, schema, &s.schema},
+		{"dmtf", "dmtfRev", orgGit + "dmtf", branchMain, dmtf, &s.dmtf},
 		{"nats-server", "natsServerRev", orgGit + "nats-server", natsServerRef, natsServer, &s.natsServer},
 	} {
 		rev := "local"
@@ -278,9 +286,9 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 
 	// In-container workspace: cairn + the shared core module + the tamago fork
 	// (AST2700 support) + scree + nats-server + aspeed-go (FTGMAC/SPI HAL) +
-	// lneto (userspace TCP/IP) + schema/gen/go (generated protobuf module,
-	// vanity import src.kyanite.computer/schema/gen/go).
-	goWork := "go 1.27.2\n\nuse (\n\t./cairn\n\t./core\n\t./tamago\n\t./scree\n\t./nats-server\n\t./aspeed-go\n\t./lneto\n\t./schema/gen/go\n)\n"
+	// lneto (userspace TCP/IP) + dmtf (NC-SI) + schema/gen/go (generated protobuf
+	// module, vanity import src.kyanite.computer/schema/gen/go).
+	goWork := "go 1.27.2\n\nuse (\n\t./cairn\n\t./core\n\t./tamago\n\t./scree\n\t./nats-server\n\t./aspeed-go\n\t./lneto\n\t./schema/gen/go\n\t./dmtf\n)\n"
 
 	return dag.Container().
 		From(stagexPallet).
@@ -298,6 +306,7 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 		WithDirectory("/build/aspeed-go", s.aspeedGo).
 		WithDirectory("/build/lneto", s.lneto).
 		WithDirectory("/build/schema", s.schema).
+		WithDirectory("/build/dmtf", s.dmtf).
 		WithNewFile("/build/go.work", goWork).
 		WithEnvVariable("GOWORK", "/build/go.work").
 		WithEnvVariable("GOTOOLCHAIN", "local").
@@ -359,12 +368,14 @@ func (m *Cairn) Build(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	dmtf *dagger.Directory,
 ) (*dagger.File, error) {
 	t, err := lookupTarget(target)
 	if err != nil {
 		return nil, err
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf)
 	if err != nil {
 		return nil, err
 	}
@@ -390,8 +401,10 @@ func (m *Cairn) Test(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	dmtf *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf)
 	if err != nil {
 		return "", err
 	}
@@ -425,8 +438,10 @@ func (m *Cairn) Lint(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	dmtf *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf)
 	if err != nil {
 		return "", err
 	}
@@ -673,6 +688,8 @@ func (m *Cairn) Image(
 	// +optional
 	schema *dagger.Directory,
 	// +optional
+	dmtf *dagger.Directory,
+	// +optional
 	bootMcuFmc *dagger.File,
 	// +optional
 	mcuRuntime *dagger.Directory,
@@ -697,7 +714,7 @@ func (m *Cairn) Image(
 	if err != nil {
 		return nil, err
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf)
 	if err != nil {
 		return nil, err
 	}
@@ -796,6 +813,8 @@ func (m *Cairn) Smoke(
 	// +optional
 	schema *dagger.Directory,
 	// +optional
+	dmtf *dagger.Directory,
+	// +optional
 	fstart *dagger.Directory,
 	// +optional
 	femu *dagger.Directory,
@@ -807,7 +826,7 @@ func (m *Cairn) Smoke(
 	if t.femuMachine == "" {
 		return "", fmt.Errorf("smoke: no femu machine for %s", target)
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf)
 	if err != nil {
 		return "", err
 	}
@@ -818,25 +837,65 @@ func (m *Cairn) Smoke(
 	if femu == nil {
 		femu = dag.Git(femuGit).Commit(femuRef).Tree()
 	}
-	// The access log is off and the console (stderr) is returned. help goes
-	// in at the first prompt, show net once the DHCP server of femu leased
-	// an address, net ping to its gateway when show net lists it and reboot
-	// when all three requests were answered: a BMC without a lease or a
-	// working ping never reboots, so the banner does not show again and femu
-	// exits non-zero within the instruction budget.
-	return dag.Container().
+	// The synthetic SKU EEPROM gives MAC1 its own address, to tell the ports apart.
+	sku := m.base(s).
+		WithEnvVariable("GOWORK", "/build/go.work").
+		WithEnvVariable("GOOS", "linux").
+		WithEnvVariable("GOARCH", "amd64").
+		WithoutEnvVariable("GOARM").
+		WithExec([]string{"mkdir", "-p", "/out"}).
+		WithExec([]string{"go", "run", "./target/gigabyte-mj11-ec1-bmc/sku/skutest/cmd/mkeeprom", "-o", "/out/sku.bin"}).
+		File("/out/sku.bin")
+	runner := dag.Container().
 		From(fstartImage).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
-		WithDirectory("/image", out).
-		WithExec([]string{"sh", "-c",
-			"femu --machine " + t.femuMachine + " --no-trace" +
-				" --max-instructions " + femuMaxInstructions +
-				` --serial-send '\ncairn#=help\r'` +
-				` --serial-send 'DHCP lease=show net\r'` +
-				` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
-				` --serial-send '` + smokePing + `=reboot\r'` +
-				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
+		WithFile("/sku.bin", sku).
+		WithDirectory("/image", out)
+
+	// The access log is off and the console (stderr) is returned. help goes
+	// in at the first prompt, show net once the DHCP server of femu leased
+	// an address, net ping to its gateway when show net lists it, ncsi when
+	// all three requests were answered, and reboot once the NC-SI sideband
+	// of the emulated host NIC is active and show net lists its link: a BMC
+	// without a lease, a working ping or an NC-SI channel never reboots, so
+	// the banner does not show again and femu exits non-zero within the
+	// instruction budget.
+	femuArgs := "femu --machine " + t.femuMachine + " --no-trace" +
+		" --max-instructions " + femuMaxInstructions +
+		" --bmc-ncsi dhcp --bmc-eeprom 7:51=/sku.bin"
+	dedicated, err := runner.WithExec([]string{"sh", "-c",
+		femuArgs +
+			` --serial-send '\ncairn#=help\r'` +
+			` --serial-send 'DHCP lease=show net\r'` +
+			` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
+			` --serial-send '` + smokePing + `=ncsi\r'` +
+			` --serial-send '` + smokeNCSI + `=show net\r'` +
+			` --serial-send '` + smokeNCSILink + `=reboot\r'` +
+			" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	// The same image with the shared port as the management interface: the
+	// lease and the ping come through the NC-SI channel, from the other
+	// network of femu, with the address of MAC1.
+	shared, err := m.fstartOut(ctx, s, t, "mgmt_shared", fstart)
+	if err != nil {
+		return "", err
+	}
+	sharedOut, err := runner.WithDirectory("/image", shared).WithExec([]string{"sh", "-c",
+		femuArgs +
+			` --serial-send '\ncairn#=help\r'` +
+			` --serial-send 'DHCP lease=show net\r'` +
+			` --serial-send '` + smokeSharedMAC + `=net ping 10.0.3.2\r'` +
+			` --serial-send '` + smokePing + `=reboot\r'` +
+			" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
+		Stdout(ctx)
+	if err != nil {
+		return "", err
+	}
+	return dedicated + "\n--- shared ---\n" + sharedOut, nil
 }
 
 // Ci runs the full pipeline: build every target's ELF, run the host unit tests
@@ -862,8 +921,10 @@ func (m *Cairn) Ci(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	dmtf *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf)
 	if err != nil {
 		return "", err
 	}
@@ -874,7 +935,7 @@ func (m *Cairn) Ci(
 		}
 		out += "build " + name + ": ok\n"
 	}
-	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema); err != nil {
+	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf); err != nil {
 		return "", fmt.Errorf("test: %w", err)
 	}
 	out += "test: ok\n"
