@@ -24,6 +24,7 @@ var (
 	schemaRev     string
 	dmtfRev       string
 	natsServerRev string
+	redfishRev    string
 )
 
 // Unknown is the revision of a component the build did not record.
@@ -47,6 +48,7 @@ func Components() []Component {
 		{"schema", schemaRev},
 		{"dmtf", dmtfRev},
 		{"nats-server", natsServerRev},
+		{"redfish", redfishRev},
 	}, vcsRevision())
 }
 
