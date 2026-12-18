@@ -110,9 +110,10 @@ const (
 	// faster VIC sampling (#84), the ARMv6 exclusive monitor, without which
 	// a GOARM=6 build would pass here but hang on silicon with the MMU off,
 	// the AST2500 Ethernet MAC with an RTL8211E, cabled by default to a DHCP
-	// server, and the ICMP echo of that server.
+	// server, the ICMP echo of that server, and --bmc-hostfwd, which forwards
+	// host TCP ports to the BMC.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "724ee4d37c9bf542c8d4531bc548b501ec9e52cd"
+	femuRef = "bd6ccc4f4636f924b0a18badf000cb8646835934"
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
 	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
@@ -924,6 +925,32 @@ func (m *Cairn) Ci(
 	return out + "redfish-validate: ok", nil
 }
 
+// sitecustomize makes the name of the BMC resolve to the host in Python, for
+// the requests library and for the sockets that the Protocol Validator opens
+// itself.
+const sitecustomize = `import socket
+
+_getaddrinfo = socket.getaddrinfo
+
+
+def getaddrinfo(host, *args, **kwargs):
+    return _getaddrinfo("127.0.0.1" if host == "mj11-ec1-bmc" else host, *args, **kwargs)
+
+
+socket.getaddrinfo = getaddrinfo
+
+_connect = socket.socket.connect
+
+
+def connect(self, address):
+    if isinstance(address, tuple) and address and address[0] == "mj11-ec1-bmc":
+        address = ("127.0.0.1",) + tuple(address[1:])
+    return _connect(self, address)
+
+
+socket.socket.connect = connect
+`
+
 // validatorBase is a Python container with the validators of the redfish
 // tree installed, and the profiles. Its working directory is the redfish
 // tree, where scripts/validate.sh expects to be.
@@ -936,6 +963,10 @@ func validatorBase(s *sources) *dagger.Container {
 		WithWorkdir("/redfish").
 		WithExec([]string{"python", "-m", "venv", "third_party/.venv"}).
 		WithExec([]string{"third_party/.venv/bin/python", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", "scripts/validators.txt"}).
+		// /etc/hosts is read-only in a container, so the validators get the name
+		// the certificate of the emulated BMC carries from Python itself.
+		WithNewFile("/tmp/sitecustomize.py", sitecustomize).
+		WithExec([]string{"sh", "-c", "cp /tmp/sitecustomize.py $(third_party/.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')/"}).
 		WithFile("/redfish/profiles/OCPBaselineHardwareManagement.v1_1_1.json", dag.HTTP(ocpProfileURL)).
 		WithFile("/profiles/OCPBaselineHardwareManagement.v1_0_1.json", dag.HTTP(ocpBaseline101)).
 		WithFile("/profiles/OCPServerHardwareManagement.v1_0_0.json", dag.HTTP(ocpServerProfile)).
@@ -1031,4 +1062,74 @@ const protocolBaselineFile = "tools/redfishfake/protocol-baseline.txt"
 func redfishStatus(ctx context.Context, reports *dagger.Directory) (string, error) {
 	status, err := reports.File("STATUS").Contents(ctx)
 	return strings.TrimSpace(status), err
+}
+
+// RedfishValidateFemu runs the same validators as RedfishValidate against
+// the cairn image of the MJ11 booted in femu, over a TCP port that femu
+// forwards from the host to the BMC. It creates the administrator on the
+// serial console like a person would, waits for the HTTPS service, takes the
+// certificates from the handshake and validates. The emulated core is slower
+// than the board, so this takes long. It returns the reports, with femu.log,
+// the console of the BMC.
+func (m *Cairn) RedfishValidateFemu(
+	ctx context.Context,
+	// +defaultPath="."
+	src *dagger.Directory,
+	// +optional
+	revision string,
+	// +optional
+	tamago *dagger.Directory,
+	// +optional
+	core *dagger.Directory,
+	// +optional
+	scree *dagger.Directory,
+	// +optional
+	natsServer *dagger.Directory,
+	// +optional
+	aspeedGo *dagger.Directory,
+	// +optional
+	lneto *dagger.Directory,
+	// +optional
+	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
+	// +optional
+	fstart *dagger.Directory,
+	// +optional
+	femu *dagger.Directory,
+) (*dagger.Directory, error) {
+	t := targets["gigabyte-mj11-ec1-bmc"]
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.fstartOut(ctx, s, t, "", fstart)
+	if err != nil {
+		return nil, err
+	}
+	if femu == nil {
+		femu = dag.Git(femuGit).Commit(femuRef).Tree()
+	}
+	// The administrator is made on the console as a person does; the
+	// certificates of the handshake, one per signature algorithm the client
+	// can ask for, are what the validators trust, together with the usual CAs
+	// for the schemas of dmtf.org.
+	start := `mkdir -p /reports
+femu --machine ast2500 --no-trace --max-instructions 2000000000000 --bmc-hostfwd tcp::8443-:443 \
+	--serial-send '\ncairn#=user add admin Administrator\r' \
+	--serial-send 'New password for admin: =` + redfishPassword + `\r' \
+	--serial-send 'Repeat the password: =` + redfishPassword + `\r' \
+	/image/*.pflash > /reports/femu.log 2>&1 &
+for i in $(seq 1 1800); do grep -q 'serving Redfish over HTTPS' /reports/femu.log && break; sleep 1; done
+grep -q 'serving Redfish over HTTPS' /reports/femu.log || { echo 'the BMC never served' > /reports/STATUS; exit 0; }
+: > /tmp/ca.pem
+for alg in "" "-sigalgs ECDSA+SHA384"; do
+	openssl s_client -connect 127.0.0.1:8443 -servername mj11-ec1-bmc $alg </dev/null 2>/dev/null | openssl x509 >> /tmp/ca.pem
+done
+cat /etc/ssl/certs/ca-certificates.crt /tmp/ca.pem > /tmp/bundle.pem
+`
+	ctr := validatorBase(s).
+		WithFile("/usr/local/bin/femu", femuBinary(femu)).
+		WithDirectory("/image", out)
+	return runValidators(ctr, s.src.File(protocolBaselineFile), start, "https://mj11-ec1-bmc:8443", "/tmp/bundle.pem"), nil
 }
