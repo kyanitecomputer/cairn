@@ -101,10 +101,8 @@ func device(v Volume, size int64) (blkdev.BlockDevice, error) {
 	}
 	switch v {
 	case JetStream:
-		// Carve the store region from the top of the NOR, safely above the
-		// boot image. The store must never touch the firmware region or a
-		// cold reboot would find a corrupted image and fail to load the CA35
-		// payload.
+		// Top of the NOR, above the boot image: a store that reached the
+		// firmware region would leave a cold reboot unable to load the payload.
 		regionSize := min(int64(RegionSize), size)
 		return blkdev.NewNOR(screeNOR{nor: nor, base: size - regionSize, size: regionSize})
 	case Config:

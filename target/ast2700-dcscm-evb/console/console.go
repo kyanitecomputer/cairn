@@ -20,11 +20,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unsafe"
 
+	tboard "github.com/usbarmory/tamago/board/aspeed/ast2700dcscm"
 	"src.kyanite.computer/aspeed-go/hal/usb/ehci"
 	"src.kyanite.computer/aspeed-go/hal/usb/vhub"
-	tboard "github.com/usbarmory/tamago/board/aspeed/ast2700dcscm"
+	"src.kyanite.computer/aspeed-go/reg"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
 
@@ -254,7 +254,7 @@ func mdCmd() console.Command {
 				return "address must be 4-byte aligned", nil
 			}
 			var b strings.Builder
-			for i := 0; i < words; i++ {
+			for i := range words {
 				a := addr + uint64(i)*4
 				if i%4 == 0 {
 					if i > 0 {
@@ -548,14 +548,13 @@ func ehciCmd() console.Command {
 				anomalies := ehciSteps(&b, steps)
 
 				b.WriteString("\n--- post-bring-up state ---\n")
-				st := c.Status()
 				ehciState(&b, c, port)
 
 				b.WriteString("\n--- poll root port for a device (up to 5s) ---\n")
 				portsc, connected, waited := c.PollConnect(5 * time.Second)
 				fmt.Fprintf(&b, "  PORTSC %#010x connected=%v after %v %s\n",
 					portsc, connected, waited.Round(time.Millisecond), names2(ehci.DecodePortSC(portsc)))
-				st = c.Status()
+				st := c.Status()
 
 				if connected {
 					b.WriteString("\n--- device present: driving root-port reset ---\n")
@@ -827,12 +826,12 @@ func parseHex(s string) (uint64, error) {
 
 //go:nosplit
 func read32(addr uint64) uint32 {
-	return *(*uint32)(unsafe.Pointer(uintptr(addr)))
+	return reg.Read32(uintptr(addr))
 }
 
 //go:nosplit
 func write32(addr uint64, val uint32) {
-	*(*uint32)(unsafe.Pointer(uintptr(addr))) = val
+	reg.Write32(uintptr(addr), val)
 }
 
 // --- transport ----------------------------------------------------------------

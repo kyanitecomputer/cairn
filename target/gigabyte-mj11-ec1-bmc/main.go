@@ -85,10 +85,9 @@ func main() {
 		panic(err) // the region is a fixed part of the board
 	}
 
-	// Telemetry next, so all subsequent log calls are captured. Its queues
-	// are drained inline until the operator starts the logger as a service.
-	// The console sink writes to the UART directly: the runtime's own output
-	// is what the crash record keeps.
+	// Telemetry comes first so every later log call is captured; its queues
+	// drain inline until the operator runs the logger. The console sink writes
+	// to the UART, whose output is what the crash record keeps.
 	logCfg := telemetry.DefaultConfig()
 	logCfg.ServiceName = "cairn"
 	logCfg.Console = board.Console

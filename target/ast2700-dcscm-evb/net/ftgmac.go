@@ -22,6 +22,7 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/ast2700net"
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
 	"src.kyanite.computer/aspeed-go/hal/mdio"
+	"src.kyanite.computer/aspeed-go/reg"
 	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/dcache"
 )
 
@@ -38,12 +39,10 @@ var fixedMAC = [6]byte{0x02, 0x4b, 0x59, 0x27, 0x00, 0x01}
 func NewNIC() (*ftgmac100.Device, [6]byte, error) {
 	ast2700net.EnableMAC0RGMII()
 
-	// Boot diagnostic: report the RGMII MAC interface delays from SCU1
-	// mac_delay (0x14C02390): MAC0 TX=bits[5:0], RX=bits[17:12]. These are set
-	// by EnableMAC0RGMII; the RGMII reference clock itself is configured by the
-	// BootMCU.
-	macDelay := *(*uint32)(unsafe.Pointer(uintptr(0x14C02390)))
-	chipID1 := *(*uint32)(unsafe.Pointer(uintptr(0x14C02000)))
+	// SCU1 mac_delay: MAC0 TX is bits[5:0], RX bits[17:12]. The BootMCU
+	// configures the RGMII reference clock.
+	macDelay := reg.Read32(0x14C02390)
+	chipID1 := reg.Read32(0x14C02000)
 	fmt.Printf("RGMII: SCU1 mac_delay=0x%08x (MAC0 tx=%d rx=%d) chip_id1=0x%08x rev=%d\n",
 		macDelay, macDelay&0x3f, (macDelay>>12)&0x3f, chipID1, (chipID1>>16)&0xff)
 

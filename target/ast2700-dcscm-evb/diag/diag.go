@@ -131,10 +131,10 @@ func dumpRegisters() {
 	p("  CE_CTRL      (0x004) = %#010x", r32(rCECtrl))
 	p("  IRQ_CTRL     (0x008) = %#010x", r32(rIRQCtrl))
 	p("  CMD_CTRL     (0x00C) = %#010x", r32(rCmdCtrl))
-	for cs := 0; cs < 4; cs++ {
+	for cs := range 4 {
 		p("  CE%d_CTRL     (%#05x) = %#010x", cs, rCE0Ctrl+uintptr(cs*4), r32(rCE0Ctrl+uintptr(cs*4)))
 	}
-	for cs := 0; cs < 4; cs++ {
+	for cs := range 4 {
 		p("  CE%d_RANGE    (%#05x) = %#010x", cs, rCE0Range+uintptr(cs*4), r32(rCE0Range+uintptr(cs*4)))
 	}
 	p("  MISC_CTRL    (0x054) = %#010x  (SAFS mode-select; must be 0 for user PIO)", r32(rMisc))
@@ -154,7 +154,7 @@ func decodeAddrMode() (ce0CmdMode uint32) {
 	addr4b := ce & 0xf
 	auto4b := (ce >> 4) & 0xf
 	p("[Q0.3a] controller CE_CTRL=%#010x: ADDR_4B=%#x AUTO_READ_4B=%#x", ce, addr4b, auto4b)
-	for cs := 0; cs < 4; cs++ {
+	for cs := range 4 {
 		mode := (addr4b >> uint(cs)) & 1
 		auto := (auto4b >> uint(cs)) & 1
 		p("        CE%d: controller address mode = %s, auto-read = %s",
@@ -191,7 +191,7 @@ func cmdModeName(m uint32) string {
 // validates hal/spi/segment.go against live silicon.
 func decodeSegments() {
 	p("[segments] CE address-decoding windows (via spi.SegmentDecode/AST2700):")
-	for cs := 0; cs < 4; cs++ {
+	for cs := range 4 {
 		regVal := r32(rCE0Range + uintptr(cs*4))
 		start, size, ok := spi.SegmentDecode(spi.AST2700, regVal)
 		if !ok {
@@ -212,7 +212,7 @@ func windowProbe() []byte {
 	p("[Q0.2] memory-mapped window read (byte vs 32-bit), first %d bytes:", n)
 
 	byteView := make([]byte, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		byteView[i] = reg.Read8(fmcWin + uintptr(i))
 	}
 	wordView := make([]byte, n)
@@ -272,11 +272,8 @@ func userXfer(s userStrategy, op byte, addr uint32, addrLen, n int, dummyWrite b
 	savedCE := r32(rCE0Ctrl)
 	savedMisc := r32(rMisc)
 	savedCfg := r32(rFlashConfig)
-	// Enable the CE0 controller write path so user-mode opcode/data writes to
-	// the window are actually clocked out. Without this (FLASH_CONFIG
-	// CE_WRITE_ENABLE bit 16 = 0, as left at CA35 entry) the controller drops
-	// window writes and every user-mode command returns zeros. This is a
-	// register write only; RDID/RDSR remain read commands (non-destructive).
+	// FLASH_CONFIG CE_WRITE_ENABLE (bit 16) is clear at CA35 entry; without it
+	// the controller drops window writes and every user-mode command reads zeros.
 	w32(rFlashConfig, savedCfg|ce0WriteEnable)
 	if s.clearMisc {
 		w32(rMisc, 0)
@@ -295,7 +292,7 @@ func userXfer(s userStrategy, op byte, addr uint32, addrLen, n int, dummyWrite b
 	_ = r32(rCE0Ctrl) // read-back flush (vendor does this)
 
 	reg.Write8(port, op)
-	for i := 0; i < addrLen; i++ {
+	for i := range addrLen {
 		reg.Write8(port, byte(addr>>uint(8*(addrLen-1-i))))
 	}
 	out := make([]byte, n)
@@ -390,7 +387,7 @@ func commandPathProbe(ref []byte) {
 	w32(rCE0Ctrl, nr)
 	_ = r32(rCE0Ctrl)
 	got := make([]byte, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		got[i] = reg.Read8(fmcWin + uintptr(i))
 	}
 	w32(rCE0Ctrl, saved)

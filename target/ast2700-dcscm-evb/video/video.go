@@ -68,24 +68,22 @@ var (
 //   - Here on the PSP (CA35) we read EDID, program the CRT clock/timing, build
 //     the framebuffer, and route the GFX raster to the DP output.
 //
+// The BootMCU brings up and releases the DPMCU (loads firmware, releases the
+// core, sets the DP scratch handshake) before the CA35 is released, so the
+// display can be programmed here at boot.
+//
+// Known limitation, intentionally not fixed: a monitor already connected during
+// cold boot does not always get a fully trained DP link, because the DPMCU
+// appears to latch its link state on the HPD rising edge, which has already
+// happened by now. The panel may stay dark until the cable is replugged, which
+// delivers a fresh HPD edge and makes PollHotplug re-run bringUpMode. A real
+// fix would synthesize an HPD re-detect or restart the DPMCU core after the
+// mode is programmed.
+//
 // The GFX scanout is a direct DRAM master, so the framebuffer must be flushed
 // from the CA35 data cache before the controller is enabled and after every
 // console update (see fbConsole.flushRows).
 func Init() {
-	// The BootMCU brings up and releases the DPMCU (loads firmware, releases the
-	// core, sets the DP scratch handshake) before the CA35 is released, so it is
-	// safe to program the display here at boot. This mirrors the original
-	// bring-up harness and drives the framebuffer console (system-log mirror).
-	//
-	// KNOWN LIMITATION (minor, intentionally not fixed): a monitor already
-	// connected during cold boot does not always get a fully (re)trained DP link
-	// from this initial bring-up — the DPMCU appears to latch its link state on
-	// the HPD *rising edge*, which has already occurred (HPD is high) by the time
-	// this runs. In that case the panel may not show full output until the cable
-	// is (re)plugged after boot, which delivers a fresh HPD edge and makes
-	// PollHotplug re-run bringUpMode. Plugging in after boot always works. A real
-	// fix would synthesize an HPD re-detect (or restart the DPMCU core) after the
-	// host has programmed the mode; deferred as it is not blocking.
 	gfxCtl = &aspeedgfx.Controller{Base: aspeedgfx.AST2700GFXBase}
 	bringUpMode(pickMode(), false)
 	lastHPD = aspeedgfx.HPDAsserted()
