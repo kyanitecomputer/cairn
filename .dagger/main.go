@@ -124,6 +124,20 @@ const (
 	// that server answered all three echo requests.
 	smokeLease = "Address:   10.0.2.15/24 (dhcp"
 	smokePing  = "3 sent, 3 received"
+
+	// The Redfish validators run in a Python image: the ones redfish pins in
+	// scripts/validators.txt, with the OCP Baseline Hardware Management profile
+	// at a fixed commit of the OCP repository, and the OCP Server profile for
+	// the report of what a server BMC would still need.
+	validatorImage   = "docker.io/library/python:3.13-slim-trixie"
+	ocpProfiles      = "https://raw.githubusercontent.com/opencomputeproject/HWMgmt-OCP-Profiles/ed8ad669df0c28106ec55c43f3a01abf8f6da29c/"
+	ocpProfileURL    = ocpProfiles + "OCPBaselineHardwareManagement.v1_1_1.json"
+	ocpServerProfile = ocpProfiles + "OCPServerHardwareManagement.v1_0_0.json"
+	// The Server profile requires the Baseline profile in at least 1.0.1.
+	ocpBaseline101 = ocpProfiles + "OCPBaselineHardwareManagement.v1_0_1.json"
+	// redfishPassword is the password of the administrator the validators log
+	// in with, on a host fake and on the emulated BMC alike.
+	redfishPassword = "correct horse battery"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -854,8 +868,8 @@ func (m *Cairn) Smoke(
 		Stdout(ctx)
 }
 
-// Ci runs the full pipeline: build every target's ELF, run the host unit tests
-// and lint.
+// Ci runs the full pipeline: build every target's ELF, run the host unit tests,
+// lint, and the Redfish validators against the host build of the provider set.
 func (m *Cairn) Ci(
 	ctx context.Context,
 	// +defaultPath="."
@@ -899,5 +913,122 @@ func (m *Cairn) Ci(
 	if err != nil {
 		return "", fmt.Errorf("lint: %w", err)
 	}
-	return out + linted, nil
+	out += linted + "\n"
+	status, err := redfishStatus(ctx, m.redfishValidate(s))
+	if err != nil {
+		return "", fmt.Errorf("redfish-validate: %w", err)
+	}
+	if status != "0" {
+		return "", fmt.Errorf("redfish-validate: the validators failed (status %s); run `dagger call redfish-validate export --path ./reports`", status)
+	}
+	return out + "redfish-validate: ok", nil
+}
+
+// validatorBase is a Python container with the validators of the redfish
+// tree installed, and the profiles. Its working directory is the redfish
+// tree, where scripts/validate.sh expects to be.
+func validatorBase(s *sources) *dagger.Container {
+	return dag.Container().
+		From(validatorImage).
+		WithMountedCache("/root/.cache/pip", dag.CacheVolume("cairn-pip")).
+		WithExec([]string{"sh", "-c", "apt-get update -qq && apt-get install -y -qq --no-install-recommends curl openssl ca-certificates >/dev/null"}).
+		WithDirectory("/redfish", s.redfish).
+		WithWorkdir("/redfish").
+		WithExec([]string{"python", "-m", "venv", "third_party/.venv"}).
+		WithExec([]string{"third_party/.venv/bin/python", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", "scripts/validators.txt"}).
+		WithFile("/redfish/profiles/OCPBaselineHardwareManagement.v1_1_1.json", dag.HTTP(ocpProfileURL)).
+		WithFile("/profiles/OCPBaselineHardwareManagement.v1_0_1.json", dag.HTTP(ocpBaseline101)).
+		WithFile("/profiles/OCPServerHardwareManagement.v1_0_0.json", dag.HTTP(ocpServerProfile)).
+		// The profile writes its version "1,0,0", which its own schema refuses.
+		WithExec([]string{"sed", "-i", `s/"1,0,0"/"1.0.0"/`, "/profiles/OCPServerHardwareManagement.v1_0_0.json"})
+}
+
+// runValidators runs scripts/validate.sh in ctr against url, after start,
+// which brings the service up, and the OCP Server profile in the Interop
+// Validator. The reports and the exit status of each land in /reports:
+// validate.log, STATUS (the exit status of validate.sh), server-profile.log
+// (what the OCP Server profile would still need, informational), and the
+// directories the validators write.
+func runValidators(ctr *dagger.Container, protocolBaseline *dagger.File, start, url, caBundle string) *dagger.Directory {
+	script := start + `
+status=0
+REDFISH_URL=` + url + ` REDFISH_USER=admin REDFISH_PASSWORD='` + redfishPassword + `' \
+	REDFISH_CA_BUNDLE=` + caBundle + ` REDFISH_BASELINE=/baseline.txt REDFISH_LOGDIR=/reports \
+	scripts/validate.sh > /reports/validate.log 2>&1 || status=$?
+echo "$status" > /reports/STATUS
+# The OCP Server profile is not a gate: it lists what a server BMC would need.
+REQUESTS_CA_BUNDLE=` + caBundle + ` SSL_CERT_FILE=` + caBundle + ` third_party/.venv/bin/rf_interop_validator \
+	-r ` + url + ` -u admin -p '` + redfishPassword + `' --authtype Basic --logdir /reports/ocp-server \
+	/profiles/OCPServerHardwareManagement.v1_0_0.json > /reports/server-profile.log 2>&1 || true
+tail -n 3 /reports/validate.log
+`
+	return ctr.
+		WithFile("/baseline.txt", protocolBaseline).
+		WithExec([]string{"mkdir", "-p", "/reports"}).
+		WithExec([]string{"bash", "-c", script}).
+		Directory("/reports")
+}
+
+// RedfishValidate runs the DMTF Redfish Service, Interop (OCP Baseline
+// Hardware Management v1.1.1) and Protocol validators against the Redfish
+// resources of the MJ11 on a host: the real handler, the real post-quantum
+// HTTPS service and argon2id accounts, with fake board data
+// (tools/redfishfake). It returns the reports; STATUS in it is 0 when
+// every gate passed. server-profile.log shows what the OCP Server profile
+// would additionally need.
+func (m *Cairn) RedfishValidate(
+	ctx context.Context,
+	// +defaultPath="."
+	src *dagger.Directory,
+	// +optional
+	tamago *dagger.Directory,
+	// +optional
+	core *dagger.Directory,
+	// +optional
+	scree *dagger.Directory,
+	// +optional
+	natsServer *dagger.Directory,
+	// +optional
+	aspeedGo *dagger.Directory,
+	// +optional
+	lneto *dagger.Directory,
+	// +optional
+	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
+) (*dagger.Directory, error) {
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
+	if err != nil {
+		return nil, err
+	}
+	return m.redfishValidate(s), nil
+}
+
+func (m *Cairn) redfishValidate(s *sources) *dagger.Directory {
+	fake := m.base(s).
+		WithEnvVariable("GOOS", "linux").
+		WithEnvVariable("GOARCH", "amd64").
+		WithoutEnvVariable("GOARM").
+		WithExec([]string{"go", "build", "-o", "/out/redfishfake", "./tools/redfishfake"}).
+		File("/out/redfishfake")
+	start := `printf %s '` + redfishPassword + `' > /tmp/pw
+redfishfake -password-file /tmp/pw -listen 127.0.0.1:8443 -ca-out /tmp/ca.pem > /reports-fake.log 2>&1 &
+for i in $(seq 1 60); do curl -fsS --cacert /tmp/ca.pem -o /dev/null https://localhost:8443/redfish/v1 2>/dev/null && break; sleep 0.5; done
+mkdir -p /reports
+# The validators fetch the schemas of dmtf.org with the same trust store.
+cat /etc/ssl/certs/ca-certificates.crt /tmp/ca.pem > /tmp/bundle.pem
+`
+	ctr := validatorBase(s).WithFile("/usr/local/bin/redfishfake", fake)
+	return runValidators(ctr, s.src.File(protocolBaselineFile), start, "https://localhost:8443", "/tmp/bundle.pem")
+}
+
+// protocolBaselineFile lists the Protocol Validator assertions the MJ11
+// service is known to fail: those of redfish's own baseline, which the
+// service shares, less the two that HTTPS fixes.
+const protocolBaselineFile = "tools/redfishfake/protocol-baseline.txt"
+
+// redfishStatus returns the exit status validate.sh wrote to STATUS.
+func redfishStatus(ctx context.Context, reports *dagger.Directory) (string, error) {
+	status, err := reports.File("STATUS").Contents(ctx)
+	return strings.TrimSpace(status), err
 }
