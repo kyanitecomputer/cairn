@@ -29,6 +29,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/configcmd"
+	"src.kyanite.computer/cairn/pkg/pwprompt"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sku"
@@ -75,6 +76,9 @@ type Options struct {
 	EEPROM io.ReaderAt
 	// Net is the management port, nil if it did not start.
 	Net *mjnet.Net
+	// Commands are further commands of the target, such as the one that
+	// manages the accounts.
+	Commands []console.Command
 }
 
 // NewShell builds a cairn BMC console shell from opt. Each call returns an
@@ -83,7 +87,7 @@ func NewShell(opt Options) *console.Shell {
 	return console.New(console.Config{
 		Prompt: "cairn# ",
 		Banner: "Cairn BMC console",
-		Commands: []console.Command{
+		Commands: append([]console.Command{
 			showCmd(opt),
 			configcmd.Command(opt.Cfg.NewEditor(), configcmd.Options{Persistent: opt.Store != nil && opt.Store.KV() != nil}),
 			storeCmd(opt),
@@ -97,9 +101,10 @@ func NewShell(opt Options) *console.Shell {
 			faultCmd(opt),
 			retainCmd(opt),
 			rngCmd(),
+			hashbenchCmd(),
 			irqCmd(),
 			sleepCmd(),
-		},
+		}, opt.Commands...),
 		Reset: opt.Restart,
 	})
 }
@@ -359,4 +364,17 @@ func (uartRW) Read(p []byte) (int, error) {
 func (uartRW) Write(p []byte) (int, error) {
 	tboard.UART5.Write(p)
 	return len(p), nil
+}
+
+// SecretPrompt reads a line from the console without echoing it, for
+// commands that ask for a password. It is called from a command, while the
+// shell is not reading, so that it has the UART to itself.
+func SecretPrompt(prompt string) (string, error) {
+	return pwprompt.Read(uartRW{}, uartRW{}, prompt)
+}
+
+// Say writes a line to the console at once, for a command that wants to show
+// progress before it returns its output.
+func Say(line string) {
+	tboard.UART5.Write([]byte(line + "\r\n"))
 }
