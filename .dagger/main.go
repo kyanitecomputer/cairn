@@ -107,15 +107,18 @@ const (
 	// femu, the emulator the smoke test boots the fstart image in: our fork
 	// with --serial-send, the WDT reset mask fix (ArthurHeymans/femu#80), the
 	// faster VIC sampling (#84) and the ARMv6 exclusive monitor, without which
-	// a GOARM=6 build would pass here but hang on silicon with the MMU off.
+	// a GOARM=6 build would pass here but hang on silicon with the MMU off. The
+	// ref also has the AST2500 FMC write path: the chip's busy time, the CE
+	// write enable and the power cut in a write (kyanitecomputer/femu
+	// feat/ast2500-fmc-write).
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "7106534d9f83a9002478a582f881439004c97d52"
+	femuRef = "0666341506c4aebccb3516173b2e602ad41ee7bc"
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
 	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
-	// smokeBanner is cairn's first banner line; the smoke run ends when it
-	// shows again after the reboot.
-	smokeBanner = "Cairn Baseboard Management Controller"
+	// smokeBanner is what the smoke run ends on: the hostname that was saved
+	// before the reboot, which the second boot reads back from the flash.
+	smokeBanner = "smoke                (saved)"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -764,8 +767,9 @@ func (m *Cairn) Image(
 	return ctr.Directory("/out").Sync(ctx)
 }
 
-// Smoke boots a target's flash image in femu, runs help and reboot on the
-// console and passes once cairn boots again through the watchdog and fstart.
+// Smoke boots a target's flash image in femu, saves a hostname to the flash
+// store, reboots through the watchdog and fstart, and passes once the second
+// boot reads the hostname back.
 // It returns the console output.
 func (m *Cairn) Smoke(
 	ctx context.Context,
@@ -814,8 +818,10 @@ func (m *Cairn) Smoke(
 		femu = dag.Git(femuGit).Commit(femuRef).Tree()
 	}
 	// The access log is off and the console (stderr) is returned. help goes
-	// in at the first prompt, reboot once help listed it; femu exits non-zero
-	// when the banner does not show again within the instruction budget.
+	// in at the first prompt, then a hostname is set and saved to the flash
+	// store, and the reboot comes once that is done. The second boot has to
+	// read the hostname back; femu exits non-zero when it does not within the
+	// instruction budget.
 	return dag.Container().
 		From(fstartImage).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
@@ -824,7 +830,10 @@ func (m *Cairn) Smoke(
 			"femu --machine " + t.femuMachine + " --no-trace" +
 				" --max-instructions " + femuMaxInstructions +
 				` --serial-send '\ncairn#=help\r'` +
-				` --serial-send 'restart the device=reboot\r'` +
+				` --serial-send 'restart the device=config set hostname smoke\r'` +
+				` --serial-send 'staged: hostname=config save\r'` +
+				` --serial-send 'network settings apply=reboot\r'` +
+				` --serial-send 'Type '"'"'help'"'"' for commands.=config get hostname\r'` +
 				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 }
