@@ -4,9 +4,10 @@
 // the Gigabyte MJ11-EC1 (ARM1176JZ-S), booted by fstart, which trains DRAM
 // and enters this ELF. It is console-first: the shared microkernel substrate
 // (core/operator supervision, core/telemetry, core/cfgstore + pkg/config,
-// pkg/bmcdev) with the interactive serial console and the management port
-// (MAC2 with an RTL8211E PHY, DHCP). Persistent storage and the management
-// plane follow.
+// pkg/bmcdev) with the interactive serial console and the management ports:
+// MAC2 with an RTL8211E PHY, and MAC1 on the NC-SI sideband of the host NIC,
+// with DHCP on the one the configuration picks. Persistent storage and the
+// management plane follow.
 //
 // This package is only meant to be used with
 // `GOOS=tamago GOARCH=arm GOARM=6,softfloat` as supported by the TamaGo
@@ -37,8 +38,10 @@ import (
 
 	// Fallback MAC from the chip unique ID.
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chipid"
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sku"
 
-	// Management port: MAC2 and its RTL8211E PHY.
+	// Management ports: MAC2 with its RTL8211E PHY, and MAC1 on the NC-SI
+	// sideband of the host NIC.
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 
 	// Interactive serial console (core/console engine over UART5).
@@ -68,6 +71,8 @@ var mj11Defaults = config.Defaults{
 	Hostname: "mj11-ec1-bmc",
 	MgmtIP:   netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 168, 0, 2}), 24),
 	MgmtMAC:  [6]byte{0x02, 0x00, 0x00, 0x00, 0x00, 0x02},
+
+	MgmtInterface: defaultMgmtInterface,
 }
 
 // supervisorHeartbeat is how often an idle supervisor loop proves that it
@@ -81,11 +86,22 @@ func serviceInterrupts(context.Context) error {
 	return nil
 }
 
-// startNet prepares the management port with the configured station address,
-// or returns nil and logs why the BMC runs without a network.
-func startNet(cfg *config.Manager) *mjnet.Net {
+// startNet prepares the management ports with the configured station
+// addresses and the port that carries the management address, or returns nil
+// and logs why the BMC runs without a network.
+func startNet(cfg *config.Manager, ident sku.Identity) *mjnet.Net {
+	mode, err := mjnet.ParseMode(cfg.MgmtInterface())
+	if err != nil {
+		slog.Warn("net: using the dedicated port", slog.String(keys.Component, "net"), "err", err)
+	}
+	dedicated := cfg.MgmtMAC()
+	shared := mjnet.SharedMAC(dedicated, ident.MAC1)
+
 	netCfg := mjnet.DefaultConfig()
-	netCfg.MAC = cfg.MgmtMAC()
+	netCfg.Mode = mode
+	netCfg.MAC = mode.StackMAC(dedicated, shared)
+	netCfg.DedicatedMAC = dedicated
+	netCfg.SidebandMAC = shared
 	netCfg.Hostname = cfg.Hostname()
 	netCfg.Static = cfg.MgmtIP()
 	netCfg.DMA = board.DMA()
@@ -94,6 +110,11 @@ func startNet(cfg *config.Manager) *mjnet.Net {
 		slog.Error("net: management port unavailable", slog.String(keys.Component, "net"), "err", err)
 		return nil
 	}
+	slog.Info("net: management interface",
+		slog.String(keys.Component, "net"),
+		slog.String("mode", mode.String()),
+		slog.String("mac", sku.FormatMAC(netCfg.MAC)),
+		slog.String("shared_mac", sku.FormatMAC(shared)))
 	return mgmt
 }
 
@@ -175,7 +196,7 @@ func main() {
 	}
 	faults := sercon.NewFaults()
 
-	mgmt := startNet(cfg)
+	mgmt := startNet(cfg, ident)
 
 	svcs := []operator.Service{
 		operator.Permanent(logger),

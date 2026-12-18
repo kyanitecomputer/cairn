@@ -83,6 +83,7 @@ func NewShell(opt Options) *console.Shell {
 			showCmd(opt),
 			eepromCmd(opt),
 			netCmd(opt.Net),
+			ncsiCmd(opt.Net),
 			powerCmd(opt),
 			mdCmd(),
 			mwCmd(),
@@ -112,7 +113,7 @@ func Service(opt Options) func(ctx context.Context) error {
 func showCmd(opt Options) console.Command {
 	return console.Command{
 		Name: "show",
-		Help: "show system|tree|sku|net — system info (hostname, uptime, memory), supervision tree, board identity, management port",
+		Help: "show system|tree|sku|net — system info (hostname, uptime, memory), supervision tree, board identity, management ports",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
 				return []string{"system", "tree", "sku", "net"}
