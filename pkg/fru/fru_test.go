@@ -415,3 +415,38 @@ func TestParseErasedAndGarbage(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentity(t *testing.T) {
+	text := frutest.Text
+	chassis := frutest.Info(fru.Chassis, 0x11, 0, text("CP-1"), text("CS-1"))
+	board := frutest.Info(fru.Board, 0, 0, text("BoardMfg"), text("Board X"), text("BS-1"), text("BP-1"), frutest.Empty)
+	product := frutest.Info(fru.Product, 0, 0, text("ProdMfg"), text("Product Y  "), text("PP-1"), frutest.Empty, text("PS-1"), text("tag"), frutest.Empty)
+	emptyProduct := frutest.Info(fru.Product, 0, 0, frutest.Empty, frutest.Empty, frutest.Empty, frutest.Empty, frutest.Empty)
+	l := frutest.Layout{Chassis: 8, Board: 24, Product: 80}
+	tests := []struct {
+		name                    string
+		chassis, board, product []byte
+		want                    fru.Identity
+	}{
+		{"all areas, the product wins", chassis, board, product,
+			fru.Identity{Manufacturer: "ProdMfg", Model: "Product Y", PartNumber: "PP-1", SerialNumber: "PS-1", AssetTag: "tag"}},
+		{"board and chassis", chassis, board, nil,
+			fru.Identity{Manufacturer: "BoardMfg", Model: "Board X", PartNumber: "BP-1", SerialNumber: "BS-1"}},
+		{"chassis only", chassis, nil, nil,
+			fru.Identity{PartNumber: "CP-1", SerialNumber: "CS-1"}},
+		{"an empty product falls through", chassis, board, emptyProduct,
+			fru.Identity{Manufacturer: "BoardMfg", Model: "Board X", PartNumber: "BP-1", SerialNumber: "BS-1"}},
+		{"no areas", nil, nil, nil, fru.Identity{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			img, err := fru.Parse(frutest.Image(512, l, nil, tt.chassis, tt.board, tt.product, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := img.Identity(); got != tt.want {
+				t.Errorf("Identity = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
