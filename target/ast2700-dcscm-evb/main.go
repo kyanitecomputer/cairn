@@ -178,10 +178,8 @@ func main() {
 
 	banner.System(console, info)
 
-	// Assemble the microkernel declaratively: this platform's service set. The
-	// operator supervises them all (panic recovery + per-service restart), so
-	// no single routine can crash the system. The Services slice is caller-
-	// owned; the operator never appends to it.
+	// The operator restarts a panicking service instead of the system, and
+	// never appends to this caller-owned slice.
 	svcs := []operator.Service{
 		operator.Permanent(logger),
 		operator.PermanentFunc("heartbeat", heartbeatLoop),
@@ -220,14 +218,11 @@ func main() {
 	banner.Services(console, op.Tree())
 	slog.Info("all services started")
 
-	// Probe the BootMCU Root-of-Trust over the hardware mailbox (IPC1) with the
-	// shared protobuf schema — the first inter-core IPC round-trip. Run in the
-	// background so the console/SSH still come up if the IPC1 window is not
-	// mapped for the CA35 (in which case this would fault); bounded + non-fatal.
+	// In the background: if the IPC1 window is not mapped for the CA35 the
+	// probe faults, and that must not keep the console and SSH from coming up.
 	go ipc.Probe()
 
-	// Assemble and run the microkernel. The context is never cancelled on
-	// hardware, so Run blocks forever.
+	// Nothing cancels the context on hardware, so Run blocks forever.
 	_ = op.Run(context.Background())
 }
 

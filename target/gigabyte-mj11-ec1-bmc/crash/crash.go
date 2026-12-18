@@ -69,6 +69,6 @@ func Restart() {
 // Reset resets the SoC through WDT1 within a millisecond and waits for it.
 func Reset() {
 	tboard.WDT1.Reset(wdt.ResetSoC)
-	for {
+	for { //nolint:revive,staticcheck // park the CPU until the watchdog reset lands
 	}
 }

@@ -20,10 +20,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unsafe"
 
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
+	"src.kyanite.computer/aspeed-go/reg"
 	"src.kyanite.computer/core/console"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
@@ -249,7 +249,7 @@ func mdCmd() console.Command {
 				return "range must lie below 4 GiB", nil
 			}
 			var b strings.Builder
-			for i := 0; i < words; i++ {
+			for i := range words {
 				a := addr + uint64(i)*4
 				if i%4 == 0 {
 					if i > 0 {
@@ -313,12 +313,12 @@ func parseHex(s string) (uint64, error) {
 
 //go:nosplit
 func read32(addr uint64) uint32 {
-	return *(*uint32)(unsafe.Pointer(uintptr(addr)))
+	return reg.Read32(uintptr(addr))
 }
 
 //go:nosplit
 func write32(addr uint64, val uint32) {
-	*(*uint32)(unsafe.Pointer(uintptr(addr))) = val
+	reg.Write32(uintptr(addr), val)
 }
 
 // --- transport ----------------------------------------------------------------

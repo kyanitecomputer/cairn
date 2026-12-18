@@ -14,9 +14,11 @@
 
 package board
 
-// Hardware bring-up on import: the upstream board package wires the runtime
-// console and memory layout for the AST2700 DC-SCM via //go:linkname.
-import _ "github.com/usbarmory/tamago/board/aspeed/ast2700dcscm"
+import (
+	// Imported for its side effect: the upstream board package wires the
+	// runtime console and memory layout for the AST2700 DC-SCM via //go:linkname.
+	_ "github.com/usbarmory/tamago/board/aspeed/ast2700dcscm"
+)
 
 // Model returns the human-readable board model identifier.
 func Model() string { return "ASPEED AST2700 DC-SCM EVB (AST2750-A1 DDR4)" }

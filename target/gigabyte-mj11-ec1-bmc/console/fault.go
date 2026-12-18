@@ -99,7 +99,7 @@ func faultCmd(opt Options) console.Command {
 			case "hang":
 				return "the CPU hangs in the child faults, the watchdog expires",
 					opt.Faults.inject(func() {
-						for {
+						for { //nolint:revive,staticcheck // the fault is a CPU that never yields, so the watchdog has to expire
 						}
 					})
 			case "fatal":

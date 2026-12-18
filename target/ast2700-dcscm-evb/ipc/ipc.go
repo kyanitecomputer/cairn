@@ -52,21 +52,28 @@ const (
 func txHalf() uintptr { return ipc1Base + nsCA35*subchanSz + caTxHalf }
 func rxHalf() uintptr { return ipc1Base + nsCA35*subchanSz + caRxHalf }
 
+// word returns the register at the physical address base+off. An address is
+// not a Go pointer, so it is added to a nil base, which go vet's unsafeptr
+// check accepts.
+func word(base uintptr, off int) *uint32 {
+	return (*uint32)(unsafe.Add(unsafe.Pointer(nil), base+uintptr(off)))
+}
+
 // Volatile MMIO via atomic load/store so the compiler never hoists a poll and
 // each access emits a real bus transaction.
 func load(base uintptr, off int) uint32 {
-	return atomic.LoadUint32((*uint32)(unsafe.Pointer(base + uintptr(off))))
+	return atomic.LoadUint32(word(base, off))
 }
 
 func store(base uintptr, off int, v uint32) {
-	atomic.StoreUint32((*uint32)(unsafe.Pointer(base + uintptr(off))), v)
+	atomic.StoreUint32(word(base, off), v)
 }
 
 func dataOff(id int) int { return regData0 + id*0x20 }
 
 func writeSlot(base uintptr, id int, frame *[slotBytes]byte) {
 	off := dataOff(id)
-	for i := 0; i < slotBytes/4; i++ {
+	for i := range slotBytes / 4 {
 		w := uint32(frame[i*4]) | uint32(frame[i*4+1])<<8 |
 			uint32(frame[i*4+2])<<16 | uint32(frame[i*4+3])<<24
 		store(base, off+i*4, w)
@@ -76,7 +83,7 @@ func writeSlot(base uintptr, id int, frame *[slotBytes]byte) {
 func readSlot(base uintptr, id int) [slotBytes]byte {
 	var frame [slotBytes]byte
 	off := dataOff(id)
-	for i := 0; i < slotBytes/4; i++ {
+	for i := range slotBytes / 4 {
 		w := load(base, off+i*4)
 		frame[i*4] = byte(w)
 		frame[i*4+1] = byte(w >> 8)

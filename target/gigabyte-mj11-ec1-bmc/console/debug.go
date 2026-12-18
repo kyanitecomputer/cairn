@@ -89,7 +89,7 @@ func rngCmd() console.Command {
 				return fmt.Sprintf("%x", b), nil
 			case "raw":
 				var b strings.Builder
-				for i := 0; i < min(n, rngMaxRaw); i++ {
+				for range min(n, rngMaxRaw) {
 					fmt.Fprintf(&b, "%08x\n", ast2500.SampleRNG())
 				}
 				return strings.TrimSuffix(b.String(), "\n"), nil
