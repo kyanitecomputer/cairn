@@ -74,7 +74,7 @@ public sources with no local checkouts and no toolchain setup beyond Dagger:
 dagger call build export --path ./bin   # AST2700 DC-SCM EVB ELF → bin/cairn.elf
 dagger call build --target gigabyte-mj11-ec1-bmc export --path ./bin
 dagger call test                        # host unit tests (user_linux tag)
-dagger call ci                          # build all targets + test (what CI runs)
+dagger call ci                          # build all targets + test + lint (what CI runs)
 ```
 
 Pass `--<dir>` (e.g. `--core ../core`, `--tamago ../tamago`) to build against a
