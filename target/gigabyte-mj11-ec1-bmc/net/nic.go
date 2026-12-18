@@ -15,6 +15,7 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
 	"src.kyanite.computer/aspeed-go/hal/mdio"
 	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
+	"src.kyanite.computer/dmtf/ncsi/rbt"
 )
 
 // errLinkDown is returned for a frame sent while the link is down.
@@ -31,13 +32,27 @@ type nic struct {
 	up      bool
 	// tap sees every frame that EthPoll returns.
 	tap func(frame []byte)
+	// control takes the NC-SI control frames, which never reach the stack.
+	control func(frame []byte)
 }
 
-func newNIC(mac [6]byte, dma []byte) *nic {
+// maxPoll bounds the frames one call of EthPoll takes off the ring while it
+// sorts out control frames, so that a flood cannot hold the lock for long.
+const maxPoll = 16
+
+func newNIC(base uint32, mac [6]byte, dma []byte) *nic {
 	return &nic{
-		dev: ftgmac100.Device{Base: ftgmac100.AST2500MAC2, Variant: ftgmac100.VariantAST2500, MAC: mac},
+		dev: ftgmac100.Device{Base: base, Variant: ftgmac100.VariantAST2500, MAC: mac},
 		dma: dma,
 	}
+}
+
+// SetControl installs the function that takes NC-SI control frames, under the
+// lock of the device, so it must not block.
+func (n *nic) SetControl(f func(frame []byte)) {
+	n.mu.Lock()
+	n.control = f
+	n.mu.Unlock()
 }
 
 // SetLink starts the MAC in the mode of the link, which resets it and its
@@ -132,11 +147,33 @@ func (n *nic) EthPoll(buf []byte) (int, int, error) {
 	if !n.up {
 		return 0, 0, nil
 	}
-	off, size, err := n.dev.EthPoll(buf)
-	if size > 0 && n.tap != nil {
-		n.tap(buf[off : off+size])
+	for range maxPoll {
+		off, size, err := n.dev.EthPoll(buf)
+		if size == 0 || err != nil {
+			return off, size, err
+		}
+		frame := buf[off : off+size]
+		if n.control != nil && rbt.IsControl(frame) {
+			n.control(frame)
+			continue
+		}
+		if n.tap != nil {
+			n.tap(frame)
+		}
+		return off, size, nil
 	}
-	return off, size, err
+	return 0, 0, nil
+}
+
+// Discard takes the frames that wait on the ring and drops them, after the
+// control frames went to their handler. A port that is not the management
+// interface still has to be drained.
+func (n *nic) Discard(buf []byte) {
+	for range maxPoll {
+		if _, size, err := n.EthPoll(buf); size == 0 || err != nil {
+			return
+		}
+	}
 }
 
 // MaxFrameSizeAndOffset returns the largest frame and the offset a frame has

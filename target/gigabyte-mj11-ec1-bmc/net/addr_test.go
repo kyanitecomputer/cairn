@@ -22,6 +22,9 @@ type fakeStack struct {
 	attempts  int
 	staticErr error
 	statics   []netip.Prefix
+	releases  int
+	// releasedBefore records the DHCP attempt number each release preceded.
+	releasedBefore []int
 	// answer returns the lease of attempt n (from 1), or an error. A nil
 	// lease and error means the server stayed silent until the attempt ended.
 	answer func(n int) (*netstack.Lease, error)
@@ -50,6 +53,14 @@ func (s *fakeStack) SetStatic(p netip.Prefix) error {
 		return s.staticErr
 	}
 	s.statics = append(s.statics, p)
+	return nil
+}
+
+func (s *fakeStack) Release() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.releases++
+	s.releasedBefore = append(s.releasedBefore, s.attempts+1)
 	return nil
 }
 
@@ -236,6 +247,11 @@ func TestAddresserAsksAgainOnANewLink(t *testing.T) {
 		synctest.Wait()
 		if got := a.State().Prefix; got != netip.MustParsePrefix("172.16.0.9/16") {
 			t.Errorf("address on the new link = %s, want the new lease", got)
+		}
+		// The first link had nothing to release; the second released the
+		// first link's address before its own DHCP attempt (attempt 2).
+		if !slices.Equal(stack.releasedBefore, []int{2}) {
+			t.Errorf("releases before attempts %v, want [2]", stack.releasedBefore)
 		}
 	})
 }

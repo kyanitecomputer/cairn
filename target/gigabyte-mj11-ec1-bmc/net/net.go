@@ -24,10 +24,25 @@ import (
 	"src.kyanite.computer/core/operator"
 )
 
-// macIndex is the MAC of the dedicated management port.
-const macIndex = 2
+// MAC indices of the two ports.
+const (
+	macIndex    = 2 // the dedicated port, RGMII with the RTL8211E
+	sidebandMAC = 1 // the shared port, RMII to the NC-SI sideband of the host NIC
+)
 
-// Net is the network of the management port.
+// macMu serializes the reset sequences of the MACs: each unlocks the SCU, which
+// the other's lock at the end of its own sequence would write-protect again
+// halfway through a sequence that sleeps.
+var macMu sync.Mutex
+
+func enableMAC(index int) error {
+	macMu.Lock()
+	defer macMu.Unlock()
+	return ast2500.EnableMAC(index)
+}
+
+// Net is the network of the management ports: the dedicated one, and the
+// shared one behind the NIC of the host.
 type Net struct {
 	cfg   Config
 	nic   *nic
@@ -35,17 +50,29 @@ type Net struct {
 	stack *netstack.Stack
 	link  *Linker
 	addr  *Addresser
+	sel   *Selector
+	mux   *mux
+
+	// nic1 and side are the shared port, nil without the sideband.
+	nic1 *nic
+	side *Sideband
 
 	pinger *Pinger
 	arp    *ARPProbe
 
-	enable sync.Once
+	enable, enableShared sync.Once
 }
+
+// idleLink is the link of a port that is not there: never up, never changing.
+type idleLink struct{}
+
+func (idleLink) State() LinkState         { return LinkState{} }
+func (idleLink) Changes() <-chan struct{} { return nil }
 
 // Start prepares the network stack, which moves no frames until the operator
 // runs the [Net.Services]. It installs the stack as the socket provider of the
-// Go runtime. The MAC stays in reset until the link service starts it, and
-// idle until the link comes up.
+// Go runtime. The MACs stay in reset until their services start them, and
+// idle until their links come up.
 func Start(cfg Config) (*Net, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
@@ -55,59 +82,109 @@ func Start(cfg Config) (*Net, error) {
 		return nil, err
 	}
 
+	ring := ftgmac100.DMABytes
 	n := &Net{
 		cfg:   cfg,
-		nic:   newNIC(cfg.MAC, cfg.DMA),
+		nic:   newNIC(ftgmac100.AST2500MAC2, cfg.dedicatedMAC(), cfg.DMA[:ring]),
 		bus:   &phyBus{bus: mdio.MACBus{Base: ftgmac100.AST2500MAC2}},
 		stack: stack,
 	}
 	n.link = NewLinker(cfg, n.bus.finder(cfg), n.nic)
-	n.addr = NewAddresser(cfg, stackOps{stack}, n.link)
-	n.pinger = &Pinger{Local: n.local, NextHop: n.nextHop, Send: n.nic.SendOffsetEthFrame}
-	n.arp = &ARPProbe{Local: n.local, Target: n.gateway, Send: n.nic.SendOffsetEthFrame}
-	n.nic.SetTap(func(frame []byte) {
-		n.pinger.Observe(frame)
-		n.arp.Observe(frame)
-	})
+	var shared LinkSource = idleLink{}
+	nics := []*nic{n.nic}
+	devs := []frameDev{n.nic}
+	if cfg.Sideband {
+		n.nic1 = newNIC(ftgmac100.AST2500MAC1, cfg.NCSI.MAC, cfg.DMA[ring:2*ring])
+		if n.side, err = NewSideband(cfg.NCSI, n.nic1.SendOffsetEthFrame); err != nil {
+			return nil, err
+		}
+		n.nic1.SetControl(n.side.Deliver)
+		shared, nics, devs = n.side, append(nics, n.nic1), append(devs, n.nic1)
+	}
+	n.sel = NewSelector(cfg.Mode, n.link, shared)
+	n.mux = newMux(cfg.MAC, n.sel, devs)
+	n.addr = NewAddresser(cfg, stackOps{stack}, n.sel)
+	n.pinger = &Pinger{Local: n.local, NextHop: n.nextHop, Send: n.mux.SendOffsetEthFrame}
+	n.arp = &ARPProbe{Local: n.local, Target: n.gateway, Send: n.mux.SendOffsetEthFrame}
+	for _, c := range nics {
+		c.SetTap(func(frame []byte) {
+			n.pinger.Observe(frame)
+			n.arp.Observe(frame)
+		})
+	}
 	stdnet.SocketFunc = stack.Socket
 	return n, nil
 }
 
-// Services returns the services that run the port: the link, the frame
-// runner, which the MAC needs polled, and the address service.
+// Services returns the services that run the ports: the link of the dedicated
+// port, the sideband of the shared one, the port selection, the frame runner,
+// which the MACs need polled, and the address service.
 func (n *Net) Services() []operator.Service {
-	return []operator.Service{
+	svcs := []operator.Service{
 		operator.PermanentFunc("link", n.runLink),
 		operator.PermanentFunc("net", func(ctx context.Context) error {
-			return n.stack.Run(ctx, n.nic)
+			return n.stack.Run(ctx, n.mux)
 		}),
 		operator.PermanentFunc("addr", n.addr.Run),
+		operator.PermanentFunc("uplink", n.sel.Run),
 	}
+	if n.side != nil {
+		svcs = append(svcs, operator.PermanentFunc("ncsi", n.runSideband))
+	}
+	return svcs
 }
 
 // runLink releases MAC2 from reset, then serves the link. The reset sequence
 // sleeps, which needs the interrupt service of the operator to be running.
 func (n *Net) runLink(ctx context.Context) error {
 	var err error
-	n.enable.Do(func() { err = ast2500.EnableMAC(macIndex) })
+	n.enable.Do(func() { err = enableMAC(macIndex) })
 	if err != nil {
 		return fmt.Errorf("net: start MAC%d: %w", macIndex, err)
 	}
 	return n.link.Run(ctx)
 }
 
-// Status returns the state of the port.
+// runSideband releases MAC1 from reset and starts it for the fixed link of
+// the sideband, which RMII fixes at 100 Mbit/s full duplex, then serves the
+// NC-SI manager.
+func (n *Net) runSideband(ctx context.Context) error {
+	var err error
+	n.enableShared.Do(func() {
+		if err = enableMAC(sidebandMAC); err == nil {
+			err = n.nic1.SetLink(Link{SpeedMbps: 100, FullDuplex: true})
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("net: start MAC%d: %w", sidebandMAC, err)
+	}
+	return n.side.Run(ctx)
+}
+
+// Status returns the state of the ports.
 func (n *Net) Status() Status {
 	frames, started := n.nic.Stats()
-	return Status{
-		MAC:        n.cfg.MAC,
+	st := Status{
+		Mode:       n.cfg.Mode,
+		Active:     n.sel.Active(),
+		MAC:        n.cfg.dedicatedMAC(),
 		Link:       n.link.State(),
 		Addr:       n.addr.State(),
 		Frames:     frames,
 		MACRunning: started,
 		Now:        time.Now(),
 	}
+	if n.side != nil {
+		sh := &SharedStatus{MAC: n.cfg.NCSI.MAC, Link: n.side.State(), Sideband: n.side.Status()}
+		sh.Frames, sh.MACRunning = n.nic1.Stats()
+		st.Shared = sh
+	}
+	return st
 }
+
+// Sideband returns the NC-SI sideband of the shared port, nil if there is
+// none.
+func (n *Net) Sideband() *Sideband { return n.side }
 
 // WaitReady blocks until the stack has an address or ctx ends, and returns
 // the address, the zero address after ctx ended.
@@ -223,6 +300,10 @@ func (s stackOps) DHCP(ctx context.Context) (Lease, error) {
 		out.DNS = slices.Clone(res.DNSServers)
 	}
 	return out, nil
+}
+
+func (s stackOps) Release() error {
+	return s.Netstack().StackAsync().SetAddr4([4]byte{})
 }
 
 func (s stackOps) SetStatic(prefix netip.Prefix) error {
