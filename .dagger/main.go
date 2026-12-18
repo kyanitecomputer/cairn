@@ -129,6 +129,9 @@ const (
 	// smokeSaved is what config get prints on the second boot of the dedicated
 	// run for the hostname that was saved to the flash store before the reboot.
 	smokeSaved = "smoke                (saved)"
+	// smokeNoAdmin is what user list prints while no administrator exists,
+	// and the HTTPS service therefore listens for nothing.
+	smokeNoAdmin = "Network management: waiting for an administrator account"
 
 	// The Redfish validators run in a Python image: the ones redfish pins in
 	// scripts/validators.txt, with the OCP Baseline Hardware Management profile
@@ -884,9 +887,10 @@ func (m *Cairn) Smoke(
 	// The access log is off and the console (stderr) is returned. help goes
 	// in at the first prompt, show net once the DHCP server of femu leased
 	// an address, net ping to its gateway when show net lists it, ncsi when
-	// all three requests were answered, a hostname is set and saved to the
-	// flash store once the NC-SI sideband of the emulated host NIC is active
-	// and show net lists its link, and the reboot follows: a BMC without a
+	// all three requests were answered, show net once the NC-SI sideband of
+	// the emulated host NIC is active and lists its link, user list, which
+	// must say that Redfish waits for an administrator, a hostname set and
+	// saved to the flash store, and the reboot follows: a BMC without a
 	// lease, a working ping or an NC-SI channel never gets that far, and one
 	// that does not read the hostname back from the flash on the second boot
 	// never prints it, so femu exits non-zero within the instruction budget.
@@ -900,7 +904,8 @@ func (m *Cairn) Smoke(
 			` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
 			` --serial-send '` + smokePing + `=ncsi\r'` +
 			` --serial-send '` + smokeNCSI + `=show net\r'` +
-			` --serial-send '` + smokeNCSILink + `=config set hostname smoke\r'` +
+			` --serial-send '` + smokeNCSILink + `=user list\r'` +
+			` --serial-send '` + smokeNoAdmin + `=config set hostname smoke\r'` +
 			` --serial-send 'staged: hostname=config save\r'` +
 			` --serial-send 'network settings apply=reboot\r'` +
 			` --serial-send 'Type '"'"'help'"'"' for commands.=config get hostname\r'` +
