@@ -11,10 +11,31 @@ import (
 
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
 	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
+	"src.kyanite.computer/dmtf/ncsi"
 )
 
-// Status is everything the console shows about the port.
+// SharedStatus is the state of the shared port, MAC1 behind the NIC of the
+// host.
+type SharedStatus struct {
+	MAC [6]byte
+	// Link is the LAN link of the NIC, as its NC-SI channel reports it.
+	Link     LinkState
+	Sideband SidebandStatus
+	Frames   ftgmac100.Stats
+	// MACRunning is set once the MAC has frame rings.
+	MACRunning bool
+}
+
+// Status is everything the console shows about the ports. The fields that
+// are not Shared describe the dedicated port.
 type Status struct {
+	// Mode is the management interface mode, and Active the port that
+	// carries the address.
+	Mode   Mode
+	Active int
+
+	Shared *SharedStatus
+
 	MAC    [6]byte
 	Link   LinkState
 	Addr   AddrState
@@ -28,6 +49,7 @@ type Status struct {
 // Format renders the status for a console, one fact per line.
 func (s Status) Format() string {
 	var b strings.Builder
+	fmt.Fprintf(&b, "Mode:      %s, the management address is on the %s port\n", s.Mode, PortName(s.Active))
 	fmt.Fprintf(&b, "Link:      %s\n", s.linkLine())
 	fmt.Fprintf(&b, "PHY:       %s\n", s.phyLine())
 	fmt.Fprintf(&b, "MAC:       %s (MAC2, RGMII)\n", stdnet.HardwareAddr(s.MAC[:]))
@@ -56,7 +78,48 @@ func (s Status) Format() string {
 	} else {
 		b.WriteString("Counters:  MAC not started (no link yet)\n")
 	}
+	if s.Shared != nil {
+		s.Shared.format(&b, s.Now)
+	}
 	return b.String()
+}
+
+// format appends the lines of the shared port.
+func (sh *SharedStatus) format(b *strings.Builder, now time.Time) {
+	fmt.Fprintf(b, "Shared:    %s\n", sh.linkLine(now))
+	for _, ci := range sh.Sideband.Channels {
+		if ci.Active && ci.HaveVersion {
+			fmt.Fprintf(b, "NIC:       %s\n", FormatChannel(ci))
+		}
+	}
+	fmt.Fprintf(b, "MAC:       %s (MAC1, RMII, NC-SI)\n", stdnet.HardwareAddr(sh.MAC[:]))
+	if sh.MACRunning {
+		f := sh.Frames
+		fmt.Fprintf(b, "TX:        %d frames, %d bytes, %d refused (ring full)\n", f.TxFrames, f.TxBytes, f.TxBusy)
+		fmt.Fprintf(b, "RX:        %d frames, %d bytes, %d bad, %d split, %d trimmed\n", f.RxFrames, f.RxBytes, f.RxErrors, f.RxSplit, f.RxTrimmed)
+	} else {
+		b.WriteString("Counters:  MAC1 not started\n")
+	}
+}
+
+func (sh *SharedStatus) linkLine(now time.Time) string {
+	st := sh.Sideband.Status
+	switch {
+	case sh.Link.Up:
+		duplex := "half"
+		if sh.Link.Link.FullDuplex {
+			duplex = "full"
+		}
+		return fmt.Sprintf("up, %d Mbit/s %s duplex on NC-SI package %d channel %d, for %s",
+			sh.Link.Link.SpeedMbps, duplex, st.Package, st.Channel, now.Sub(sh.Link.Since).Round(time.Second))
+	case st.State == ncsi.StateActive:
+		return fmt.Sprintf("down (NC-SI package %d channel %d is enabled, the NIC port has no link)", st.Package, st.Channel)
+	}
+	line := "down (NC-SI " + st.State.String()
+	if st.Err != nil {
+		line += ": " + st.Err.Error()
+	}
+	return line + ")"
 }
 
 func (s Status) linkLine() string {
