@@ -31,7 +31,7 @@
 //	dagger call build --target gigabyte-mj11-ec1-bmc export --path ./bin
 //	dagger call test                                   # host unit tests
 //	dagger call lint                                   # golangci-lint + commentcheck
-//	dagger call ci                                     # build all targets + test
+//	dagger call ci                                     # build all targets + test + lint
 //	dagger call image --bmc-pb ../bmc-pb --silicon a1 export --path ./out
 //	dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 //	dagger call smoke                                  # boot the MJ11 image in femu
@@ -829,7 +829,8 @@ func (m *Cairn) Smoke(
 		Stdout(ctx)
 }
 
-// Ci runs the full pipeline: build every target's ELF and run host unit tests.
+// Ci runs the full pipeline: build every target's ELF, run the host unit tests
+// and lint.
 func (m *Cairn) Ci(
 	ctx context.Context,
 	// +defaultPath="."
@@ -866,5 +867,10 @@ func (m *Cairn) Ci(
 	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema); err != nil {
 		return "", fmt.Errorf("test: %w", err)
 	}
-	return out + "test: ok", nil
+	out += "test: ok\n"
+	linted, err := m.lint(ctx, s)
+	if err != nil {
+		return "", fmt.Errorf("lint: %w", err)
+	}
+	return out + linted, nil
 }
