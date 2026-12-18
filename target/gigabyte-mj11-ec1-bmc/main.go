@@ -47,10 +47,9 @@ import (
 	// Interactive serial console (core/console engine over UART5).
 	sercon "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/console"
 
-	// Configuration management (RAM-backed KV store for now).
+	// Configuration management (Scree-backed KV store on the boot flash).
 	"src.kyanite.computer/cairn/pkg/banner"
 	"src.kyanite.computer/cairn/pkg/config"
-	"src.kyanite.computer/core/cfgstore"
 
 	// slog/telemetry.
 	"src.kyanite.computer/core/telemetry"
@@ -82,6 +81,7 @@ const supervisorHeartbeat = time.Second
 // serviceInterrupts runs the goroutine that handles the VIC interrupts, it
 // does not return.
 func serviceInterrupts(context.Context) error {
+	irqUp.Store(true)
 	board.ARM.ServiceInterrupts(board.VIC.Service)
 	return nil
 }
@@ -159,10 +159,7 @@ func main() {
 	slog.Info("telemetry ready")
 	crashStore.Report(context.Background(), slog.Default(), console, prevCrash)
 
-	store, err := cfgstore.OpenRAM(2 * 1024 * 1024)
-	if err != nil {
-		slog.Error("cfg: RAM store unavailable", "err", err)
-	}
+	flashStore, store := openStore(wdTimer)
 	ident, eeprom := loadIdentity(fallbackMAC())
 	defaults := mj11Defaults
 	defaults.MgmtMAC = ident.Mgmt
@@ -205,6 +202,7 @@ func main() {
 		operator.Permanent(faults),
 		operator.PermanentFunc("console", sercon.Service(sercon.Options{
 			Cfg:      cfg,
+			Store:    flashStore,
 			Chassis:  chassisDrv,
 			Start:    start,
 			Watchdog: wdTimer,
@@ -222,6 +220,8 @@ func main() {
 	if mgmt != nil {
 		svcs = append(svcs, mgmt.Services()...)
 	}
+
+	svcs = append(svcs, storeServices(flashStore)...)
 
 	// Assemble the microkernel. The context is never cancelled on hardware,
 	// so Run blocks forever.
