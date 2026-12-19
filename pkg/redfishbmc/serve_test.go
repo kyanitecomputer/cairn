@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -152,6 +153,39 @@ func TestNoListenerWithoutAdmin(t *testing.T) {
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Errorf("Run = %v, want context.Canceled", err)
 		}
+	})
+}
+
+// TestOptOut: an administrator and an address do not open a socket while the
+// configuration opts out, and turning Redfish on opens it without a restart.
+func TestOptOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var on atomic.Bool
+		certsAsked := false
+		r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, r *svcRig) {
+			c.Enabled = on.Load
+			c.Certificates = func() ([]tls.Certificate, error) { certsAsked = true; return r.certs, nil }
+		})
+		r.addAdmin(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := r.run(ctx)
+		for range 2 {
+			time.Sleep(time.Hour)
+			r.svc.Notify()
+		}
+		synctest.Wait()
+		if len(r.listens) != 0 || certsAsked || r.state() != redfishbmc.StateDisabled {
+			t.Fatalf("listens %v, certificates asked %v, state %q", r.listens, certsAsked, r.state())
+		}
+
+		on.Store(true)
+		r.svc.Notify()
+		synctest.Wait()
+		if len(r.listens) != 1 || r.state() != redfishbmc.StateListening {
+			t.Fatalf("listens %v, state %q after opting in", r.listens, r.state())
+		}
+		cancel()
+		<-done
 	})
 }
 

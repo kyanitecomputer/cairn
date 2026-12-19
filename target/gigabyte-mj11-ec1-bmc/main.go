@@ -224,7 +224,7 @@ func main() {
 			Identity: ident,
 			EEPROM:   eeprom,
 			Net:      mgmt,
-			Commands: []ccon.Command{redfish.users},
+			Commands: []ccon.Command{redfish.users, redfish.toggle},
 		})),
 	}
 	if mgmt != nil {

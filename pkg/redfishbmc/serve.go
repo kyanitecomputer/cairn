@@ -24,6 +24,9 @@ type State string
 
 // The states of the service, in the order it goes through them.
 const (
+	// StateDisabled means the configuration opts out of Redfish, so no
+	// listener is open whatever accounts exist.
+	StateDisabled State = "disabled by configuration"
 	// StateNoAdmin means no listener is open because no enabled
 	// Administrator account exists.
 	StateNoAdmin State = "waiting for an administrator account"
@@ -45,6 +48,10 @@ const IdleTimeout = 30 * time.Second
 type ServiceConfig struct {
 	// Handler is the Redfish API.
 	Handler http.Handler
+	// Enabled tells whether Redfish is on, the opt-out of a deployment that
+	// does not want it. It is asked before the listener opens; a service
+	// that already listens is not stopped by it. Default: always on.
+	Enabled func() bool
 	// Accounts is the account database. The listener opens only while it
 	// holds an enabled Administrator.
 	Accounts *auth.Accounts
@@ -99,6 +106,9 @@ func (c *ServiceConfig) Normalize() error {
 	if c.MaxConns == 0 {
 		c.MaxConns = 32
 	}
+	if c.Enabled == nil {
+		c.Enabled = func() bool { return true }
+	}
 	if c.Listen == nil {
 		c.Listen = func(port int) (net.Listener, error) { return net.Listen("tcp", fmt.Sprintf(":%d", port)) }
 	}
@@ -119,7 +129,8 @@ func (c *ServiceConfig) Normalize() error {
 }
 
 // Service listens for HTTPS once the BMC may be managed over the network:
-// after an administrator account exists and the network has an address. Until
+// when Redfish is enabled, an administrator account exists and the network
+// has an address. Until
 // then it opens no socket at all, so that a BMC that was never set up offers
 // nothing to the network.
 type Service struct {
@@ -175,13 +186,17 @@ func HasAdministrator(a *auth.Accounts) bool {
 	return false
 }
 
-// Run waits for an administrator and an address, opens the listener and
+// Run waits for the opt-in, an administrator and an address, opens the listener and
 // serves until ctx ends. It fails when the certificates or the listener
 // cannot be had.
 func (s *Service) Run(ctx context.Context) error {
 	log := slog.With(slog.String(keys.Component, "redfish"))
-	for !HasAdministrator(s.cfg.Accounts) {
-		s.set(StateNoAdmin, nil)
+	for {
+		st, wait := s.waitingFor()
+		if !wait {
+			break
+		}
+		s.set(st, nil)
 		t := time.NewTimer(s.cfg.Poll)
 		select {
 		case <-ctx.Done():
@@ -230,6 +245,18 @@ func (s *Service) Run(ctx context.Context) error {
 		return s.fail(log, "server stopped", err)
 	}
 	return ctx.Err()
+}
+
+// waitingFor returns what the service waits for before it may listen, and
+// whether it waits at all.
+func (s *Service) waitingFor() (State, bool) {
+	switch {
+	case !s.cfg.Enabled():
+		return StateDisabled, true
+	case !HasAdministrator(s.cfg.Accounts):
+		return StateNoAdmin, true
+	}
+	return "", false
 }
 
 func (s *Service) fail(log *slog.Logger, msg string, err error) error {

@@ -32,17 +32,27 @@ import (
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/auth"
+	"src.kyanite.computer/redfish/gen"
 )
+
+// mj11ChassisType is what the board says of its enclosure to Redfish. The
+// vendor FRU of the unit has chassis type 0x17, a rack-mount chassis, but
+// RackMount makes the OCP Baseline profile require of Chassis what this
+// target cannot yet give (PowerState from a real chassis driver, Health, an
+// indicator LED), so it stays Other until it can. A board in a known
+// enclosure sets its own.
+const mj11ChassisType = gen.ChassisTypeOther
 
 // accountsKey is where the account database is kept in the store.
 const accountsKey = "redfish.accounts"
 
 // redfishUnit is what main needs of the Redfish service: the service to
 // supervise, nil without a network, and the console command that manages the
-// accounts it authenticates with.
+// accounts it authenticates with and the one that opts out of the service.
 type redfishUnit struct {
-	svc   *redfishbmc.Service
-	users console.Command
+	svc    *redfishbmc.Service
+	users  console.Command
+	toggle console.Command
 }
 
 // startRedfish builds the Redfish service and the user command. It runs no
@@ -82,6 +92,7 @@ func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *m
 		}
 		scfg := redfishbmc.DefaultServiceConfig()
 		scfg.Handler, scfg.Accounts = h, accounts
+		scfg.Enabled = cfg.RedfishEnabled
 		scfg.WaitAddress = func(ctx context.Context) bool { return mgmt.WaitReady(ctx).IsValid() }
 		scfg.Certificates = func() ([]tls.Certificate, error) {
 			start := time.Now()
@@ -116,7 +127,56 @@ func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *m
 		Persistent: persistent,
 		Status:     status,
 	})
+	u.toggle = redfishCommand(cfg, notify, persistent, status)
 	return u
+}
+
+// redfishCommand shows or sets whether Redfish is offered, the opt-out for a
+// BMC that is not to be managed over the network. It takes effect for a
+// listener that is not open yet.
+func redfishCommand(cfg *config.Manager, notify func(), persistent bool, status func() string) console.Command {
+	const usage = "usage: redfish [on|off]"
+	return console.Command{
+		Name: "redfish",
+		Help: "redfish [on|off] — show or set whether Redfish over HTTPS is offered (on once an administrator exists and the network has an address)",
+		Complete: func(prev []string, _ string) []string {
+			if len(prev) == 0 {
+				return []string{"on", "off"}
+			}
+			return nil
+		},
+		Run: func(args []string) (string, error) {
+			if len(args) > 1 {
+				return usage, nil
+			}
+			if len(args) == 1 {
+				on := args[0] == "on"
+				if !on && args[0] != "off" {
+					return usage, nil
+				}
+				if err := cfg.SetRedfishEnabled(on); err != nil {
+					return "", err
+				}
+				if notify != nil {
+					notify()
+				}
+			}
+			out := "Redfish: off"
+			if cfg.RedfishEnabled() {
+				out = "Redfish: on"
+			}
+			if len(args) == 0 {
+				out += "\nNetwork management: " + status()
+			}
+			if len(args) == 1 && !persistent {
+				out += "\nThe setting is not kept over a restart: the factory default applies again"
+			}
+			if len(args) == 1 && args[0] == "off" {
+				out += "\nA listener that is already open stays until the BMC restarts"
+			}
+			return out, nil
+		},
+	}
 }
 
 // openAccounts opens the account database in blobs, or in RAM when there is
@@ -181,6 +241,7 @@ func platform(cfg *config.Manager, mgmt *mjnet.Net, eep io.ReaderAt, logs *redfi
 		AssetTag:     id.AssetTag,
 		UUID:         redfishbmc.UUID("gigabyte-mj11-ec1-bmc", fmt.Sprintf("%x", mac)),
 	}
+	c.ChassisType = mj11ChassisType
 	c.Firmware = firmware()
 	c.Network = netView{cfg: cfg, mgmt: mgmt}
 	c.Logs = logs
