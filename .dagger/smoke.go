@@ -20,7 +20,8 @@ type faultStep struct{ after, send string }
 
 // faultSteps is the fault-injection matrix of the resilience gate. Boot 1
 // injects the faults the supervisor contains, then restarts the BMC; the
-// following boots each end in a reset the supervisor cannot prevent.
+// following boots each end in a reset the supervisor cannot prevent; the last
+// one trips its restart limit, which the contained faults stay under.
 var faultSteps = []faultStep{
 	// Boot 1.
 	{smokeBoot, `help\r`},
@@ -40,10 +41,13 @@ var faultSteps = []faultStep{
 	{smokeBoot, `fault panic-unguarded\r`},
 	// Boot 5, after a panic outside the supervisor's guard.
 	{smokeBoot, `show system\r`},
+	{`reset by crash (wdt1)`, `fault storm\r`},
+	// Boot 6, after the child exceeded the restart limit.
+	{smokeBoot, `show system\r`},
 }
 
 // faultFinal ends the run: the last boot's reset as show system reports it.
-const faultFinal = "reset by crash (wdt1)"
+const faultFinal = "Boot:        #6, reset by crash (wdt1)"
 
 // faultWant is what the console output must show, in this order.
 var faultWant = []string{
@@ -73,6 +77,13 @@ var faultWant = []string{
 	"reset reason: crash",
 	"previous boot crashed",
 	"panic: injected panic in a goroutine of the runtime timer",
+	"Boot:        #5, reset by crash (wdt1)",
+	// The restart limit: the tree fails and the next boot shows why.
+	`child "faults" panicked: injected storm`,
+	"exceeded 5 restarts within 1m0s",
+	"reset reason: crash",
+	"previous boot crashed",
+	`supervisor failed: supervise: child "faults" exceeded 5 restarts within 1m0s`,
 	faultFinal,
 }
 

@@ -75,13 +75,27 @@ func (f *Faults) inject(fault func()) error {
 	}
 }
 
-const faultUsage = "usage: fault panic-child|goexit-child|nilderef|stall-root [seconds]|hang|fatal|exit|panic-unguarded"
+// stormMax bounds the failures of fault storm, which stops at the supervisor's
+// restart limit long before.
+const stormMax = 20
+
+// storm fails the child again each time it is back, until the supervisor
+// gives up on it or stormMax is reached.
+func (f *Faults) storm() {
+	for range stormMax {
+		_ = f.inject(func() { panic("injected storm") }) // a refused injection means the child is in backoff: try again
+	}
+}
+
+const faultUsage = "usage: fault panic-child|goexit-child|nilderef|storm|stall-root [seconds]|hang|fatal|exit|panic-unguarded"
 
 // faultCmd implements fault: the fault injection of the resilience tests. What
 // each fault should do:
 //
 //	panic-child, goexit-child, nilderef: the supervisor contains it and
 //	             restarts the child
+//	storm:       the child fails until the supervisor's restart limit trips,
+//	             the supervision tree fails, the crash is recorded and the BMC resets
 //	stall-root:  the watchdog resets the BMC, the record shows no crash
 //	hang:        the same, for a CPU that never yields
 //	fatal, exit, panic-unguarded: the runtime cannot recover, the crash is
@@ -92,10 +106,10 @@ func faultCmd(opt Options, lab *LabOptions) console.Command {
 	}
 	return console.Command{
 		Name: "fault",
-		Help: "fault panic-child|goexit-child|nilderef|stall-root|hang|fatal|exit|panic-unguarded — inject a fault",
+		Help: "fault panic-child|goexit-child|nilderef|storm|stall-root|hang|fatal|exit|panic-unguarded — inject a fault",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
-				return []string{"panic-child", "goexit-child", "nilderef", "stall-root", "hang", "fatal", "exit", "panic-unguarded"}
+				return []string{"panic-child", "goexit-child", "nilderef", "storm", "stall-root", "hang", "fatal", "exit", "panic-unguarded"}
 			}
 			return nil
 		},
@@ -125,6 +139,9 @@ func faultCmd(opt Options, lab *LabOptions) console.Command {
 			case "nilderef":
 				return "nil dereference injected in the child faults",
 					lab.Faults.inject(func() { _ = *nilByte })
+			case "storm":
+				go lab.Faults.storm() // the console has to answer meanwhile, and the child restarts slowly
+				return "the child faults fails repeatedly until the restart limit of the supervisor trips", nil
 			case "hang":
 				return "the CPU hangs in the child faults, the watchdog expires",
 					lab.Faults.inject(func() {
