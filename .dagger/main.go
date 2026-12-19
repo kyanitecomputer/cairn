@@ -75,9 +75,12 @@ const (
 	// it is fetched from the kyanitecomputer GitHub org so the whole flow builds
 	// from public sources with no local checkouts. Override any --<dir> for
 	// local development.
-	orgGit        = "https://github.com/kyanitecomputer/"
-	branchMain    = "main"
-	tamagoRef     = "aspeed-next"  // tamago fork branch carrying the ASPEED SoCs and boards
+	orgGit     = "https://github.com/kyanitecomputer/"
+	branchMain = "main"
+	// tamago fork branch carrying the ASPEED SoCs and boards, here the one that
+	// makes recovered aborts a runtime.Error and keeps them off the console.
+	// Back to aspeed-next once it is fast-forwarded there.
+	tamagoRef     = "arm/exception-runtime-error"
 	natsServerRef = "fs-interface" // nats-server fork branch (custom storage provider)
 	lnetoRepo     = "https://github.com/soypat/lneto"
 	lnetoRef      = "33562eac7dea9fdc72d1a4208ac3d885ca1f58cc" // upstream main
@@ -98,9 +101,10 @@ const (
 
 	// fstart, the boot firmware of the AST2500 targets. rustup installs the
 	// nightly its rust-toolchain.toml pins. SOURCE_DATE_EPOCH matches fstart's
-	// own CI so images are comparable.
+	// own CI so images are comparable. The ref is the fstart branch that keeps
+	// the DRAM over a watchdog reset (back to master once it merges there).
 	fstartGit       = "https://github.com/fstart-io/fstart"
-	fstartRef       = "master"
+	fstartRef       = "aspeed/keep-dram-on-warm-boot"
 	fstartImage     = "docker.io/library/rust:slim-trixie"
 	sourceDateEpoch = "1735689600"
 
@@ -110,11 +114,11 @@ const (
 	// port forwarding). Point it back at upstream once those are merged.
 	femuGit = "https://github.com/kyanitecomputer/femu"
 	femuRef = "2bbfa8889e5db5330f292ab834ea57cce8a61d3f"
-	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
-	// instructions and again after the reboot at ~650M.
-	femuMaxInstructions = "2000000000"
-	// smokeBanner is cairn's first banner line; the smoke run ends when it
-	// shows again after the reboot.
+	// femuMaxInstructions bounds the smoke run: cairn# comes up after ~320M
+	// instructions, and the fault matrix of smokeSteps boots five times.
+	femuMaxInstructions = "4000000000"
+	// smokeBanner is cairn's first banner line, the first thing the smoke run
+	// looks for.
 	smokeBanner = "Cairn Baseboard Management Controller"
 )
 
@@ -764,9 +768,11 @@ func (m *Cairn) Image(
 	return ctr.Directory("/out").Sync(ctx)
 }
 
-// Smoke boots a target's flash image in femu, runs help and reboot on the
-// console and passes once cairn boots again through the watchdog and fstart.
-// It returns the console output.
+// Smoke boots a target's flash image in femu and plays the fault-injection
+// matrix on the console (smokeSteps): faults the supervisor contains, a
+// restart, a stalled supervisor loop that the watchdog resets, and runtime
+// crashes that leave a crash record. It passes when the console output shows
+// what smokeWant lists. It returns the console output.
 func (m *Cairn) Smoke(
 	ctx context.Context,
 	// +defaultPath="."
@@ -813,20 +819,27 @@ func (m *Cairn) Smoke(
 	if femu == nil {
 		femu = dag.Git(femuGit).Commit(femuRef).Tree()
 	}
-	// The access log is off and the console (stderr) is returned. help goes
-	// in at the first prompt, reboot once help listed it; femu exits non-zero
-	// when the banner does not show again within the instruction budget.
-	return dag.Container().
+	// The access log is off and the console is femu's stderr. femu exits
+	// non-zero when the run does not end in smokeFinal within the instruction
+	// budget; the console is checked either way, so a failure shows it.
+	run := dag.Container().
 		From(fstartImage).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
 		WithDirectory("/image", out).
-		WithExec([]string{"sh", "-c",
-			"femu --machine " + t.femuMachine + " --no-trace" +
-				" --max-instructions " + femuMaxInstructions +
-				` --serial-send '\ncairn#=help\r'` +
-				` --serial-send 'restart the device=reboot\r'` +
-				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
-		Stdout(ctx)
+		WithExec(append([]string{"sh", "-c", `exec "$@" /image/*.pflash`, "sh"},
+			femuArgs(t.femuMachine, femuMaxInstructions)...),
+			dagger.ContainerWithExecOpts{Expect: dagger.ReturnTypeAny})
+	console, err := run.Stderr(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := checkSmoke(console); err != nil {
+		return console, fmt.Errorf("%w\n%s", err, console)
+	}
+	if code, err := run.ExitCode(ctx); err != nil || code != 0 {
+		return console, fmt.Errorf("smoke: femu exited with %d (%v)\n%s", code, err, console)
+	}
+	return console, nil
 }
 
 // Ci runs the full pipeline: build every target's ELF, run the host unit tests
