@@ -76,9 +76,13 @@ var faultWant = []string{
 	faultFinal,
 }
 
-// faultNoCrash are the lines between which the console must not report a
-// crash: the boot after a watchdog reset has no crash record.
-var faultNoCrash = [2]string{"reset reason: watchdog", "fatal error: sync: unlock"}
+// faultNoCrash are pairs of lines between which the console must not report
+// a crash: the boots after a restart and after a watchdog reset have no crash
+// record, and neither do the faults the supervisor contained before them.
+var faultNoCrash = [][2]string{
+	{"reset reason: software", "the supervisor loop is blocked"},
+	{"reset reason: watchdog", "fatal error: sync: unlock"},
+}
 
 // playFaults runs the image of runner with faultSteps and returns the console
 // output. femu exits non-zero when the run does not end in faultFinal within
@@ -122,11 +126,14 @@ func checkFaults(console string) error {
 		}
 		rest = rest[i+len(w):]
 	}
-	i := strings.Index(console, faultNoCrash[0])
-	if i >= 0 {
+	for _, p := range faultNoCrash {
+		i := strings.Index(console, p[0])
+		if i < 0 {
+			continue
+		}
 		seg := console[i:]
-		if j := strings.Index(seg, faultNoCrash[1]); j >= 0 && strings.Contains(seg[:j], "previous boot crashed") {
-			return fmt.Errorf("smoke: a crash was reported after the watchdog reset")
+		if j := strings.Index(seg, p[1]); j >= 0 && strings.Contains(seg[:j], "previous boot crashed") {
+			return fmt.Errorf("smoke: a crash was reported after %q", p[0])
 		}
 	}
 	return nil
