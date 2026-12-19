@@ -114,8 +114,7 @@ const (
 	// instructions, the certificates of an administrator's first login take
 	// another ~1G, and the second boot comes after the reboot.
 	femuMaxInstructions = "4000000000"
-	// smokeBanner is cairn's first banner line; the smoke run ends when it
-	// shows again after the reboot.
+	// smokeBanner is cairn's first banner line.
 	smokeBanner = "Cairn Baseboard Management Controller"
 	// smokeSharedSaved is what the shared run ends on: the interface that was
 	// saved before the reboot, which the second boot reads back from the flash.
@@ -125,6 +124,9 @@ const (
 	// panic-child there.
 	smokeDelay = "RGMII clock delay (SCU48)"
 	smokeFault = `panicked: injected fault`
+	// faultMaxInstructions bounds the run of faultSteps, which boots six
+	// times.
+	faultMaxInstructions = "6000000000"
 	// smokeLease is what show net prints once femu's DHCP server (10.0.2.2
 	// leases 10.0.2.15/24) answered, and smokePing what net ping prints when
 	// that server answered all three echo requests.
@@ -914,7 +916,11 @@ func (m *Cairn) Image(
 
 // Smoke boots a target's flash image in femu, saves a hostname to the flash
 // store, reboots through the watchdog and fstart, and passes once the second
-// boot reads the hostname back and answers HTTPS requests from outside.
+// boot reads the hostname back and answers HTTPS requests from outside. A
+// second run does the reboot over the shared port, and for the lab image a
+// third plays the fault-injection matrix (faultSteps): faults the supervisor
+// contains, a restart, a stalled supervisor loop that the watchdog resets, and
+// runtime crashes that leave a crash record.
 // It returns the console output.
 func (m *Cairn) Smoke(
 	ctx context.Context,
@@ -1059,7 +1065,16 @@ func (m *Cairn) Smoke(
 	if err != nil {
 		return "", err
 	}
-	return dedicated + "\n--- shared ---\n" + sharedOut, nil
+	report := dedicated + "\n--- shared ---\n" + sharedOut
+	if !lab {
+		return report, nil
+	}
+
+	faults, err := playFaults(ctx, runner, t.femuMachine)
+	if err != nil {
+		return "", err
+	}
+	return report + "\n--- faults ---\n" + faults, nil
 }
 
 // labHelp are the parts of the output of help that belong to the lab build:

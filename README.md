@@ -125,8 +125,10 @@ dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 # campaigns; production images do not carry them.
 dagger call image --target gigabyte-mj11-ec1-bmc --lab export --path ./out-lab
 
-# Boot that image in femu (kyanitecomputer/femu), run help and reboot, and
-# wait for the next boot.
+# Boot that image in femu (ArthurHeymans/femu) and check the network and the
+# store over a reboot. With --lab it is the lab image, which also gets faults
+# from the console: contained panics, a stalled supervisor and runtime crashes,
+# with a reset after each; the checks of these are in .dagger/smoke.go.
 dagger call smoke
 ```
 
