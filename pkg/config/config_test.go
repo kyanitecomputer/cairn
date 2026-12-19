@@ -38,3 +38,33 @@ func TestLogAttrs(t *testing.T) {
 		t.Errorf("attrs %q differ from summary %q", got, m.SystemSummary())
 	}
 }
+
+func TestRedfishEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		def  Defaults
+		set  func(*Manager) error
+		want bool
+	}{
+		{"on by default", Defaults{}, nil, true},
+		{"factory opt-out", Defaults{RedfishOff: true}, nil, false},
+		{"opted out", Defaults{}, func(m *Manager) error { return m.SetRedfishEnabled(false) }, false},
+		{"opted in over the factory opt-out", Defaults{RedfishOff: true}, func(m *Manager) error { return m.SetRedfishEnabled(true) }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := cfgstore.OpenRAM(1 << 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := New(store, tc.def)
+			if tc.set != nil {
+				if err := tc.set(m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := m.RedfishEnabled(); got != tc.want {
+				t.Errorf("RedfishEnabled = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

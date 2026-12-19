@@ -77,8 +77,9 @@ const (
 	// local development.
 	orgGit        = "https://github.com/kyanitecomputer/"
 	branchMain    = "main"
-	tamagoRef     = "aspeed-next"  // tamago fork branch carrying the ASPEED SoCs and boards
-	natsServerRef = "fs-interface" // nats-server fork branch (custom storage provider)
+	tamagoRef     = "aspeed-next"           // tamago fork branch carrying the ASPEED SoCs and boards
+	redfishRef    = "fix/session-token-hex" // redfish branch with the pluggable hasher and hex session tokens; main once merged
+	natsServerRef = "fs-interface"          // nats-server fork branch (custom storage provider)
 	lnetoRepo     = "https://github.com/soypat/lneto"
 	lnetoRef      = "33562eac7dea9fdc72d1a4208ac3d885ca1f58cc" // upstream main
 
@@ -109,9 +110,11 @@ const (
 	// faster VIC sampling (#84), the ARMv6 exclusive monitor, without which
 	// a GOARM=6 build would pass here but hang on silicon with the MMU off,
 	// the AST2500 Ethernet MAC with an RTL8211E, cabled by default to a DHCP
-	// server, and the ICMP echo of that server.
+	// server, the ICMP echo of that server, and --bmc-hostfwd, which forwards
+	// host TCP ports to the BMC. The ref is feat/ast2500-combined, upstream
+	// femu main with those.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "724ee4d37c9bf542c8d4531bc548b501ec9e52cd"
+	femuRef = "2bbfa8889e5db5330f292ab834ea57cce8a61d3f"
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
 	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
@@ -123,6 +126,28 @@ const (
 	// that server answered all three echo requests.
 	smokeLease = "Address:   10.0.2.15/24 (dhcp"
 	smokePing  = "3 sent, 3 received"
+	// smokeNoAdmin is what user list prints while no administrator exists,
+	// and the HTTPS service therefore listens for nothing.
+	smokeNoAdmin = "Network management: waiting for an administrator account"
+	// smokeOptOut is what redfish off prints, and smokeDisabled what user list
+	// prints when an administrator exists, the network has an address and
+	// Redfish is opted out: the service stays closed.
+	smokeOptOut   = "Redfish: off"
+	smokeDisabled = "Network management: disabled by configuration"
+
+	// The Redfish validators run in a Python image: the ones redfish pins in
+	// scripts/validators.txt, with the OCP Baseline Hardware Management profile
+	// at a fixed commit of the OCP repository, and the OCP Server profile for
+	// the report of what a server BMC would still need.
+	validatorImage   = "docker.io/library/python:3.13-slim-trixie"
+	ocpProfiles      = "https://raw.githubusercontent.com/opencomputeproject/HWMgmt-OCP-Profiles/ed8ad669df0c28106ec55c43f3a01abf8f6da29c/"
+	ocpProfileURL    = ocpProfiles + "OCPBaselineHardwareManagement.v1_1_1.json"
+	ocpServerProfile = ocpProfiles + "OCPServerHardwareManagement.v1_0_0.json"
+	// The Server profile requires the Baseline profile in at least 1.0.1.
+	ocpBaseline101 = ocpProfiles + "OCPBaselineHardwareManagement.v1_0_1.json"
+	// redfishPassword is the password of the administrator the validators log
+	// in with, on a host fake and on the emulated BMC alike.
+	redfishPassword = "correct horse battery"
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -154,9 +179,12 @@ var targets = map[string]buildTarget{
 	},
 	// The ARM1176JZ-S is ARMv6 and has no VFP unit.
 	"gigabyte-mj11-ec1-bmc": {
-		pkg:         "./target/gigabyte-mj11-ec1-bmc",
-		goarch:      "arm",
-		goarm:       "6,softfloat",
+		pkg:    "./target/gigabyte-mj11-ec1-bmc",
+		goarch: "arm",
+		goarm:  "6,softfloat",
+		// nethttpomithttp2 leaves HTTP/2 out of net/http: Redfish clients
+		// speak HTTP/1.1, and the bundle is 0.35 MiB of the image.
+		tags:        "nethttpomithttp2",
 		text:        "0x80010000",
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
 		femuMachine: "ast2500",
@@ -206,13 +234,13 @@ type srcRevision struct {
 // sources are the trees a cairn build compiles, with their revisions. A
 // source passed on the command line reads "local".
 type sources struct {
-	src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory
-	revisions                                                     []srcRevision
+	src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish *dagger.Directory
+	revisions                                                              []srcRevision
 }
 
 // resolveSources fills every source not supplied by the caller from public
 // GitHub, pinned to a commit. revision is cairn's own, when known.
-func resolveSources(ctx context.Context, revision string, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema *dagger.Directory) (*sources, error) {
+func resolveSources(ctx context.Context, revision string, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish *dagger.Directory) (*sources, error) {
 	if revision == "" {
 		revision = "local"
 	}
@@ -228,6 +256,7 @@ func resolveSources(ctx context.Context, revision string, src, tamago, core, scr
 		{"lneto", "lnetoRev", "", "", lneto, &s.lneto},
 		{"scree", "screeRev", orgGit + "scree", branchMain, scree, &s.scree},
 		{"schema", "schemaRev", orgGit + "schema", branchMain, schema, &s.schema},
+		{"redfish", "redfishRev", orgGit + "redfish", redfishRef, redfish, &s.redfish},
 		{"nats-server", "natsServerRev", orgGit + "nats-server", natsServerRef, natsServer, &s.natsServer},
 	} {
 		rev := "local"
@@ -280,9 +309,9 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 
 	// In-container workspace: cairn + the shared core module + the tamago fork
 	// (AST2700 support) + scree + nats-server + aspeed-go (FTGMAC/SPI HAL) +
-	// lneto (userspace TCP/IP) + schema/gen/go (generated protobuf module,
+	// lneto (userspace TCP/IP) + redfish (the Redfish library) + schema/gen/go (generated protobuf module,
 	// vanity import src.kyanite.computer/schema/gen/go).
-	goWork := "go 1.27.2\n\nuse (\n\t./cairn\n\t./core\n\t./tamago\n\t./scree\n\t./nats-server\n\t./aspeed-go\n\t./lneto\n\t./schema/gen/go\n)\n"
+	goWork := "go 1.27.2\n\nuse (\n\t./cairn\n\t./core\n\t./tamago\n\t./scree\n\t./nats-server\n\t./aspeed-go\n\t./lneto\n\t./redfish\n\t./schema/gen/go\n)\n"
 
 	return dag.Container().
 		From(stagexPallet).
@@ -300,6 +329,7 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 		WithDirectory("/build/aspeed-go", s.aspeedGo).
 		WithDirectory("/build/lneto", s.lneto).
 		WithDirectory("/build/schema", s.schema).
+		WithDirectory("/build/redfish", s.redfish).
 		WithNewFile("/build/go.work", goWork).
 		WithEnvVariable("GOWORK", "/build/go.work").
 		WithEnvVariable("GOTOOLCHAIN", "local").
@@ -361,12 +391,14 @@ func (m *Cairn) Build(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
 ) (*dagger.File, error) {
 	t, err := lookupTarget(target)
 	if err != nil {
 		return nil, err
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return nil, err
 	}
@@ -392,8 +424,10 @@ func (m *Cairn) Test(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return "", err
 	}
@@ -427,8 +461,10 @@ func (m *Cairn) Lint(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return "", err
 	}
@@ -675,6 +711,8 @@ func (m *Cairn) Image(
 	// +optional
 	schema *dagger.Directory,
 	// +optional
+	redfish *dagger.Directory,
+	// +optional
 	bootMcuFmc *dagger.File,
 	// +optional
 	mcuRuntime *dagger.Directory,
@@ -699,7 +737,7 @@ func (m *Cairn) Image(
 	if err != nil {
 		return nil, err
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return nil, err
 	}
@@ -798,6 +836,8 @@ func (m *Cairn) Smoke(
 	// +optional
 	schema *dagger.Directory,
 	// +optional
+	redfish *dagger.Directory,
+	// +optional
 	fstart *dagger.Directory,
 	// +optional
 	femu *dagger.Directory,
@@ -809,7 +849,7 @@ func (m *Cairn) Smoke(
 	if t.femuMachine == "" {
 		return "", fmt.Errorf("smoke: no femu machine for %s", target)
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return "", err
 	}
@@ -822,8 +862,11 @@ func (m *Cairn) Smoke(
 	}
 	// The access log is off and the console (stderr) is returned. help goes
 	// in at the first prompt, show net once the DHCP server of femu leased
-	// an address, net ping to its gateway when show net lists it and reboot
-	// when all three requests were answered: a BMC without a lease or a
+	// an address, net ping to its gateway when show net lists it, user list
+	// when all three requests were answered, which must say that Redfish waits
+	// for an administrator. Then Redfish is opted out and an administrator
+	// made, and user list must say that the service stays closed. Reboot after
+	// that: a BMC without a lease or a
 	// working ping never reboots, so the banner does not show again and femu
 	// exits non-zero within the instruction budget.
 	return dag.Container().
@@ -836,13 +879,19 @@ func (m *Cairn) Smoke(
 				` --serial-send '\ncairn#=help\r'` +
 				` --serial-send 'DHCP lease=show net\r'` +
 				` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
-				` --serial-send '` + smokePing + `=reboot\r'` +
+				` --serial-send '` + smokePing + `=user list\r'` +
+				` --serial-send '` + smokeNoAdmin + `=redfish off\r'` +
+				` --serial-send '` + smokeOptOut + `=user add admin Administrator\r'` +
+				` --serial-send 'New password for admin: =` + redfishPassword + `\r'` +
+				` --serial-send 'Repeat the password: =` + redfishPassword + `\r'` +
+				` --serial-send 'user list shows its state=user list\r'` +
+				` --serial-send '` + smokeDisabled + `=reboot\r'` +
 				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 }
 
-// Ci runs the full pipeline: build every target's ELF, run the host unit tests
-// and lint.
+// Ci runs the full pipeline: build every target's ELF, run the host unit tests,
+// lint, and the Redfish validators against the host build of the provider set.
 func (m *Cairn) Ci(
 	ctx context.Context,
 	// +defaultPath="."
@@ -864,8 +913,10 @@ func (m *Cairn) Ci(
 	lneto *dagger.Directory,
 	// +optional
 	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
 	if err != nil {
 		return "", err
 	}
@@ -876,7 +927,7 @@ func (m *Cairn) Ci(
 		}
 		out += "build " + name + ": ok\n"
 	}
-	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema); err != nil {
+	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish); err != nil {
 		return "", fmt.Errorf("test: %w", err)
 	}
 	out += "test: ok\n"
@@ -884,5 +935,222 @@ func (m *Cairn) Ci(
 	if err != nil {
 		return "", fmt.Errorf("lint: %w", err)
 	}
-	return out + linted, nil
+	out += linted + "\n"
+	status, err := redfishStatus(ctx, m.redfishValidate(s))
+	if err != nil {
+		return "", fmt.Errorf("redfish-validate: %w", err)
+	}
+	if status != "0" {
+		return "", fmt.Errorf("redfish-validate: the validators failed (status %s); run `dagger call redfish-validate export --path ./reports`", status)
+	}
+	return out + "redfish-validate: ok", nil
+}
+
+// sitecustomize makes the name of the BMC resolve to the host in Python, for
+// the requests library and for the sockets that the Protocol Validator opens
+// itself.
+const sitecustomize = `import socket
+
+_getaddrinfo = socket.getaddrinfo
+
+
+def getaddrinfo(host, *args, **kwargs):
+    return _getaddrinfo("127.0.0.1" if host == "mj11-ec1-bmc" else host, *args, **kwargs)
+
+
+socket.getaddrinfo = getaddrinfo
+
+_connect = socket.socket.connect
+
+
+def connect(self, address):
+    if isinstance(address, tuple) and address and address[0] == "mj11-ec1-bmc":
+        address = ("127.0.0.1",) + tuple(address[1:])
+    return _connect(self, address)
+
+
+socket.socket.connect = connect
+`
+
+// validatorBase is a Python container with the validators of the redfish
+// tree installed, and the profiles. Its working directory is the redfish
+// tree, where scripts/validate.sh expects to be.
+func validatorBase(s *sources) *dagger.Container {
+	return dag.Container().
+		From(validatorImage).
+		WithMountedCache("/root/.cache/pip", dag.CacheVolume("cairn-pip")).
+		WithExec([]string{"sh", "-c", "apt-get update -qq && apt-get install -y -qq --no-install-recommends curl openssl ca-certificates >/dev/null"}).
+		WithDirectory("/redfish", s.redfish).
+		WithWorkdir("/redfish").
+		WithExec([]string{"python", "-m", "venv", "third_party/.venv"}).
+		WithExec([]string{"third_party/.venv/bin/python", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", "scripts/validators.txt"}).
+		// /etc/hosts is read-only in a container, so the validators get the name
+		// the certificate of the emulated BMC carries from Python itself.
+		WithNewFile("/tmp/sitecustomize.py", sitecustomize).
+		WithExec([]string{"sh", "-c", "cp /tmp/sitecustomize.py $(third_party/.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')/"}).
+		WithFile("/redfish/profiles/OCPBaselineHardwareManagement.v1_1_1.json", dag.HTTP(ocpProfileURL)).
+		WithFile("/profiles/OCPBaselineHardwareManagement.v1_0_1.json", dag.HTTP(ocpBaseline101)).
+		WithFile("/profiles/OCPServerHardwareManagement.v1_0_0.json", dag.HTTP(ocpServerProfile)).
+		// The profile writes its version "1,0,0", which its own schema refuses.
+		WithExec([]string{"sed", "-i", `s/"1,0,0"/"1.0.0"/`, "/profiles/OCPServerHardwareManagement.v1_0_0.json"})
+}
+
+// runValidators runs scripts/validate.sh in ctr against url, after start,
+// which brings the service up, and the OCP Server profile in the Interop
+// Validator. The reports and the exit status of each land in /reports:
+// validate.log, STATUS (the exit status of validate.sh), server-profile.log
+// (what the OCP Server profile would still need, informational), and the
+// directories the validators write.
+func runValidators(ctr *dagger.Container, protocolBaseline *dagger.File, start, url, caBundle string) *dagger.Directory {
+	script := start + `
+status=0
+REDFISH_URL=` + url + ` REDFISH_USER=admin REDFISH_PASSWORD='` + redfishPassword + `' \
+	REDFISH_CA_BUNDLE=` + caBundle + ` REDFISH_BASELINE=/baseline.txt REDFISH_LOGDIR=/reports \
+	scripts/validate.sh > /reports/validate.log 2>&1 || status=$?
+echo "$status" > /reports/STATUS
+# The OCP Server profile is not a gate: it lists what a server BMC would need.
+REQUESTS_CA_BUNDLE=` + caBundle + ` SSL_CERT_FILE=` + caBundle + ` third_party/.venv/bin/rf_interop_validator \
+	-r ` + url + ` -u admin -p '` + redfishPassword + `' --authtype Basic --logdir /reports/ocp-server \
+	/profiles/OCPServerHardwareManagement.v1_0_0.json > /reports/server-profile.log 2>&1 || true
+tail -n 3 /reports/validate.log
+`
+	return ctr.
+		WithFile("/baseline.txt", protocolBaseline).
+		WithExec([]string{"mkdir", "-p", "/reports"}).
+		WithExec([]string{"bash", "-c", script}).
+		Directory("/reports")
+}
+
+// RedfishValidate runs the DMTF Redfish Service, Interop (OCP Baseline
+// Hardware Management v1.1.1) and Protocol validators against the Redfish
+// resources of the MJ11 on a host: the real handler, the real post-quantum
+// HTTPS service and argon2id accounts, with fake board data
+// (tools/redfishfake). It returns the reports; STATUS in it is 0 when
+// every gate passed. server-profile.log shows what the OCP Server profile
+// would additionally need.
+func (m *Cairn) RedfishValidate(
+	ctx context.Context,
+	// +defaultPath="."
+	src *dagger.Directory,
+	// +optional
+	tamago *dagger.Directory,
+	// +optional
+	core *dagger.Directory,
+	// +optional
+	scree *dagger.Directory,
+	// +optional
+	natsServer *dagger.Directory,
+	// +optional
+	aspeedGo *dagger.Directory,
+	// +optional
+	lneto *dagger.Directory,
+	// +optional
+	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
+) (*dagger.Directory, error) {
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
+	if err != nil {
+		return nil, err
+	}
+	return m.redfishValidate(s), nil
+}
+
+func (m *Cairn) redfishValidate(s *sources) *dagger.Directory {
+	fake := m.base(s).
+		WithEnvVariable("GOOS", "linux").
+		WithEnvVariable("GOARCH", "amd64").
+		WithoutEnvVariable("GOARM").
+		WithExec([]string{"go", "build", "-o", "/out/redfishfake", "./tools/redfishfake"}).
+		File("/out/redfishfake")
+	start := `printf %s '` + redfishPassword + `' > /tmp/pw
+redfishfake -password-file /tmp/pw -listen 127.0.0.1:8443 -ca-out /tmp/ca.pem > /reports-fake.log 2>&1 &
+for i in $(seq 1 60); do curl -fsS --cacert /tmp/ca.pem -o /dev/null https://localhost:8443/redfish/v1 2>/dev/null && break; sleep 0.5; done
+mkdir -p /reports
+# The validators fetch the schemas of dmtf.org with the same trust store.
+cat /etc/ssl/certs/ca-certificates.crt /tmp/ca.pem > /tmp/bundle.pem
+`
+	ctr := validatorBase(s).WithFile("/usr/local/bin/redfishfake", fake)
+	return runValidators(ctr, s.src.File(protocolBaselineFile), start, "https://localhost:8443", "/tmp/bundle.pem")
+}
+
+// protocolBaselineFile lists the Protocol Validator assertions the MJ11
+// service is known to fail: those of redfish's own baseline, which the
+// service shares, less the two that HTTPS fixes.
+const protocolBaselineFile = "tools/redfishfake/protocol-baseline.txt"
+
+// redfishStatus returns the exit status validate.sh wrote to STATUS.
+func redfishStatus(ctx context.Context, reports *dagger.Directory) (string, error) {
+	status, err := reports.File("STATUS").Contents(ctx)
+	return strings.TrimSpace(status), err
+}
+
+// RedfishValidateFemu runs the same validators as RedfishValidate against
+// the cairn image of the MJ11 booted in femu, over a TCP port that femu
+// forwards from the host to the BMC. It creates the administrator on the
+// serial console like a person would, waits for the HTTPS service, takes the
+// certificates from the handshake and validates. The emulated core is slower
+// than the board, so this takes long. It returns the reports, with femu.log,
+// the console of the BMC.
+func (m *Cairn) RedfishValidateFemu(
+	ctx context.Context,
+	// +defaultPath="."
+	src *dagger.Directory,
+	// +optional
+	revision string,
+	// +optional
+	tamago *dagger.Directory,
+	// +optional
+	core *dagger.Directory,
+	// +optional
+	scree *dagger.Directory,
+	// +optional
+	natsServer *dagger.Directory,
+	// +optional
+	aspeedGo *dagger.Directory,
+	// +optional
+	lneto *dagger.Directory,
+	// +optional
+	schema *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
+	// +optional
+	fstart *dagger.Directory,
+	// +optional
+	femu *dagger.Directory,
+) (*dagger.Directory, error) {
+	t := targets["gigabyte-mj11-ec1-bmc"]
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, redfish)
+	if err != nil {
+		return nil, err
+	}
+	out, err := m.fstartOut(ctx, s, t, "", fstart)
+	if err != nil {
+		return nil, err
+	}
+	if femu == nil {
+		femu = dag.Git(femuGit).Commit(femuRef).Tree()
+	}
+	// The administrator is made on the console as a person does; the
+	// certificates of the handshake, one per signature algorithm the client
+	// can ask for, are what the validators trust, together with the usual CAs
+	// for the schemas of dmtf.org.
+	start := `mkdir -p /reports
+femu --machine ast2500 --no-trace --max-instructions 2000000000000 --bmc-hostfwd tcp::8443-:443 \
+	--serial-send '\ncairn#=user add admin Administrator\r' \
+	--serial-send 'New password for admin: =` + redfishPassword + `\r' \
+	--serial-send 'Repeat the password: =` + redfishPassword + `\r' \
+	/image/*.pflash > /reports/femu.log 2>&1 &
+for i in $(seq 1 1800); do grep -q 'serving Redfish over HTTPS' /reports/femu.log && break; sleep 1; done
+grep -q 'serving Redfish over HTTPS' /reports/femu.log || { echo 'the BMC never served' > /reports/STATUS; exit 0; }
+: > /tmp/ca.pem
+for alg in "" "-sigalgs ECDSA+SHA384"; do
+	openssl s_client -connect 127.0.0.1:8443 -servername mj11-ec1-bmc $alg </dev/null 2>/dev/null | openssl x509 >> /tmp/ca.pem
+done
+cat /etc/ssl/certs/ca-certificates.crt /tmp/ca.pem > /tmp/bundle.pem
+`
+	ctr := validatorBase(s).
+		WithFile("/usr/local/bin/femu", femuBinary(femu)).
+		WithDirectory("/image", out)
+	return runValidators(ctr, s.src.File(protocolBaselineFile), start, "https://mj11-ec1-bmc:8443", "/tmp/bundle.pem"), nil
 }

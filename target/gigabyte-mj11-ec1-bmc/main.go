@@ -5,8 +5,9 @@
 // and enters this ELF. It is console-first: the shared microkernel substrate
 // (core/operator supervision, core/telemetry, core/cfgstore + pkg/config,
 // pkg/bmcdev) with the interactive serial console and the management port
-// (MAC2 with an RTL8211E PHY, DHCP). Persistent storage and the management
-// plane follow.
+// (MAC2 with an RTL8211E PHY, DHCP), and Redfish over post-quantum HTTPS,
+// which listens only once an administrator exists (user add on the console).
+// Persistent storage follows.
 //
 // This package is only meant to be used with
 // `GOOS=tamago GOARCH=arm GOARM=6,softfloat` as supported by the TamaGo
@@ -44,10 +45,14 @@ import (
 	// Interactive serial console (core/console engine over UART5).
 	sercon "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/console"
 
+	// Redfish over HTTPS, and the local accounts it needs.
+	"src.kyanite.computer/cairn/pkg/redfishbmc"
+
 	// Configuration management (RAM-backed KV store for now).
 	"src.kyanite.computer/cairn/pkg/banner"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/core/cfgstore"
+	ccon "src.kyanite.computer/core/console"
 
 	// slog/telemetry.
 	"src.kyanite.computer/core/telemetry"
@@ -126,6 +131,9 @@ func main() {
 	// to the UART, whose output is what the crash record keeps.
 	logCfg := telemetry.DefaultConfig()
 	logCfg.ServiceName = "cairn"
+	// The Redfish log is the last records in RAM until there is a stored journal.
+	logbook := redfishbmc.NewLogbook(0)
+	logCfg.Journal = logbook
 	logCfg.Console = board.Console
 	logger, err := telemetry.Init(logCfg)
 	if err != nil {
@@ -176,6 +184,7 @@ func main() {
 	faults := sercon.NewFaults()
 
 	mgmt := startNet(cfg)
+	redfish := startRedfish(cfg, store, mgmt, eeprom, logbook)
 
 	svcs := []operator.Service{
 		operator.Permanent(logger),
@@ -196,10 +205,12 @@ func main() {
 			Identity: ident,
 			EEPROM:   eeprom,
 			Net:      mgmt,
+			Commands: []ccon.Command{redfish.users, redfish.toggle},
 		})),
 	}
 	if mgmt != nil {
 		svcs = append(svcs, mgmt.Services()...)
+		svcs = append(svcs, operator.PermanentFunc("redfish", redfish.svc.Run))
 	}
 
 	// Assemble the microkernel. The context is never cancelled on hardware,

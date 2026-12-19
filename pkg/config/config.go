@@ -12,6 +12,7 @@
 //	sys.hostname          string
 //	sys.mgmt_ip           CIDR string, e.g. "192.168.0.2/24"
 //	sys.mgmt_mac          hex string, e.g. "02:00:00:00:00:02"
+//	sys.redfish           "on" or "off": Redfish over HTTPS, on by default
 //
 // # Defaults
 //
@@ -46,6 +47,10 @@ type Defaults struct {
 	MgmtIP netip.Prefix
 	// MgmtMAC is the factory-default management-port MAC address.
 	MgmtMAC [6]byte
+	// RedfishOff is the factory opt-out of Redfish: the zero value leaves it
+	// on, which opens HTTPS once an administrator exists and the network has
+	// an address.
+	RedfishOff bool
 }
 
 // DefaultDefaults returns the generic, platform-neutral factory defaults used
@@ -130,6 +135,24 @@ func (m *Manager) MgmtMAC() [6]byte {
 // SetMgmtMAC stores the management MAC address.
 func (m *Manager) SetMgmtMAC(mac [6]byte) error {
 	return m.setString("sys.mgmt_mac", macString(mac))
+}
+
+// RedfishEnabled tells whether Redfish over HTTPS may be offered. It is on
+// unless the platform's defaults or the store say "off".
+func (m *Manager) RedfishEnabled() bool {
+	def := "on"
+	if m.def.RedfishOff {
+		def = "off"
+	}
+	return m.getString("sys.redfish", def) != "off"
+}
+
+// SetRedfishEnabled stores the choice to offer Redfish or not.
+func (m *Manager) SetRedfishEnabled(on bool) error {
+	if on {
+		return m.setString("sys.redfish", "on")
+	}
+	return m.setString("sys.redfish", "off")
 }
 
 // SystemSummary returns a printable summary of the system configuration.
