@@ -177,9 +177,12 @@ var targets = map[string]buildTarget{
 	},
 	// The ARM1176JZ-S is ARMv6 and has no VFP unit.
 	"gigabyte-mj11-ec1-bmc": {
-		pkg:         "./target/gigabyte-mj11-ec1-bmc",
-		goarch:      "arm",
-		goarm:       "6,softfloat",
+		pkg:    "./target/gigabyte-mj11-ec1-bmc",
+		goarch: "arm",
+		goarm:  "6,softfloat",
+		// nethttpomithttp2 leaves HTTP/2 out of net/http: Redfish clients
+		// speak HTTP/1.1, and the bundle is 0.35 MiB of the image.
+		tags:        "nethttpomithttp2",
 		text:        "0x80010000",
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
 		femuMachine: "ast2500",
