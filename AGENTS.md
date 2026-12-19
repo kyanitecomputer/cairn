@@ -33,7 +33,7 @@ dagger call build --target gigabyte-mj11-ec1-bmc export --path ./bin
 dagger call test                        # host unit tests (user_linux tag)
 dagger call lint                        # golangci-lint (host and tamago builds) + commentcheck
 dagger call ci                          # build all targets + test + lint (what CI runs)
-dagger call smoke                       # MJ11 image in femu: boot, help, reboot
+dagger call smoke                       # MJ11 image in femu: boot, fault injection, resets
 ```
 
 Each target sets its own GOARCH/GOARM, tags and link address (`targets` in

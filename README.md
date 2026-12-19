@@ -116,8 +116,9 @@ CPTRA_IMGTOOL=../cptra_imgtool PREBUILT=/path/to/a2-prebuilts \
 # whole 64 MiB CE0 flash. Signed with an ephemeral key: development only.
 dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 
-# Boot that image in femu (kyanitecomputer/femu), run help and reboot, and
-# wait for the next boot.
+# Boot that image in femu (kyanitecomputer/femu) and inject faults from the
+# console: contained panics, a stalled supervisor, runtime crashes, with a
+# reboot after each; the checks are in .dagger/smoke.go.
 dagger call smoke
 ```
 
