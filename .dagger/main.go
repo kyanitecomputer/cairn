@@ -77,9 +77,9 @@ const (
 	// local development.
 	orgGit        = "https://github.com/kyanitecomputer/"
 	branchMain    = "main"
-	tamagoRef     = "aspeed-next"            // tamago fork branch carrying the ASPEED SoCs and boards
-	redfishRef    = "feat/validate-external" // redfish branch with the pluggable hasher; main once merged
-	natsServerRef = "fs-interface"           // nats-server fork branch (custom storage provider)
+	tamagoRef     = "aspeed-next"           // tamago fork branch carrying the ASPEED SoCs and boards
+	redfishRef    = "fix/session-token-hex" // redfish branch with the pluggable hasher and hex session tokens; main once merged
+	natsServerRef = "fs-interface"          // nats-server fork branch (custom storage provider)
 	lnetoRepo     = "https://github.com/soypat/lneto"
 	lnetoRef      = "33562eac7dea9fdc72d1a4208ac3d885ca1f58cc" // upstream main
 
@@ -111,9 +111,10 @@ const (
 	// a GOARM=6 build would pass here but hang on silicon with the MMU off,
 	// the AST2500 Ethernet MAC with an RTL8211E, cabled by default to a DHCP
 	// server, the ICMP echo of that server, and --bmc-hostfwd, which forwards
-	// host TCP ports to the BMC.
+	// host TCP ports to the BMC. The ref is feat/ast2500-combined, upstream
+	// femu main with those.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "bd6ccc4f4636f924b0a18badf000cb8646835934"
+	femuRef = "2bbfa8889e5db5330f292ab834ea57cce8a61d3f"
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
 	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
@@ -173,9 +174,12 @@ var targets = map[string]buildTarget{
 	},
 	// The ARM1176JZ-S is ARMv6 and has no VFP unit.
 	"gigabyte-mj11-ec1-bmc": {
-		pkg:         "./target/gigabyte-mj11-ec1-bmc",
-		goarch:      "arm",
-		goarm:       "6,softfloat",
+		pkg:    "./target/gigabyte-mj11-ec1-bmc",
+		goarch: "arm",
+		goarm:  "6,softfloat",
+		// nethttpomithttp2 leaves HTTP/2 out of net/http: Redfish clients
+		// speak HTTP/1.1, and the bundle is 0.35 MiB of the image.
+		tags:        "nethttpomithttp2",
 		text:        "0x80010000",
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
 		femuMachine: "ast2500",
