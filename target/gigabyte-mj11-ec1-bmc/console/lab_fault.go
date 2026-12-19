@@ -38,6 +38,9 @@ type LabOptions struct {
 // than the watchdog timeout, so that the BMC resets.
 const stallDefault = 60 * time.Second
 
+// nilByte is a nil pointer that the compiler cannot see through.
+var nilByte *byte
+
 // Faults is the supervised service in which the console injects faults, so
 // that they hit a child the supervisor watches and name it in the traceback.
 type Faults struct {
@@ -72,12 +75,13 @@ func (f *Faults) inject(fault func()) error {
 	}
 }
 
-const faultUsage = "usage: fault panic-child|goexit-child|stall-root [seconds]|hang|fatal|exit|panic-unguarded"
+const faultUsage = "usage: fault panic-child|goexit-child|nilderef|stall-root [seconds]|hang|fatal|exit|panic-unguarded"
 
 // faultCmd implements fault: the fault injection of the resilience tests. What
 // each fault should do:
 //
-//	panic-child, goexit-child: the supervisor contains it and restarts the child
+//	panic-child, goexit-child, nilderef: the supervisor contains it and
+//	             restarts the child
 //	stall-root:  the watchdog resets the BMC, the record shows no crash
 //	hang:        the same, for a CPU that never yields
 //	fatal, exit, panic-unguarded: the runtime cannot recover, the crash is
@@ -88,10 +92,10 @@ func faultCmd(opt Options, lab *LabOptions) console.Command {
 	}
 	return console.Command{
 		Name: "fault",
-		Help: "fault panic-child|goexit-child|stall-root|hang|fatal|exit|panic-unguarded — inject a fault",
+		Help: "fault panic-child|goexit-child|nilderef|stall-root|hang|fatal|exit|panic-unguarded — inject a fault",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
-				return []string{"panic-child", "goexit-child", "stall-root", "hang", "fatal", "exit", "panic-unguarded"}
+				return []string{"panic-child", "goexit-child", "nilderef", "stall-root", "hang", "fatal", "exit", "panic-unguarded"}
 			}
 			return nil
 		},
@@ -118,6 +122,9 @@ func faultCmd(opt Options, lab *LabOptions) console.Command {
 				}
 				return fmt.Sprintf("the supervisor loop is blocked for %s, the watchdog expires in %s",
 					d, opt.Watchdog.Remaining().Round(time.Second)), nil
+			case "nilderef":
+				return "nil dereference injected in the child faults",
+					lab.Faults.inject(func() { _ = *nilByte })
 			case "hang":
 				return "the CPU hangs in the child faults, the watchdog expires",
 					lab.Faults.inject(func() {
