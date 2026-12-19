@@ -98,9 +98,10 @@ const (
 
 	// fstart, the boot firmware of the AST2500 targets. rustup installs the
 	// nightly its rust-toolchain.toml pins. SOURCE_DATE_EPOCH matches fstart's
-	// own CI so images are comparable.
+	// own CI so images are comparable. The ref is the fstart branch that keeps
+	// the DRAM over a watchdog reset (back to master once it merges there).
 	fstartGit       = "https://github.com/fstart-io/fstart"
-	fstartRef       = "master"
+	fstartRef       = "aspeed/keep-dram-on-warm-boot"
 	fstartImage     = "docker.io/library/rust:slim-trixie"
 	sourceDateEpoch = "1735689600"
 
