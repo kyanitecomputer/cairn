@@ -143,7 +143,8 @@ func main() {
 		operator.Permanent(logger),
 		operator.PermanentFunc("irq", serviceInterrupts),
 		operator.Permanent(feeder),
-		operator.Permanent(faults),
+		// Memory faults in the fault service are panics the supervisor contains.
+		{Service: faults, Restart: supervise.Permanent, PanicOnFault: true},
 		operator.PermanentFunc("console", sercon.Service(sercon.Options{
 			Cfg:      cfg,
 			Chassis:  chassisDrv,
