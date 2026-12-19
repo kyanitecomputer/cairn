@@ -75,9 +75,12 @@ const (
 	// it is fetched from the kyanitecomputer GitHub org so the whole flow builds
 	// from public sources with no local checkouts. Override any --<dir> for
 	// local development.
-	orgGit        = "https://github.com/kyanitecomputer/"
-	branchMain    = "main"
-	tamagoRef     = "aspeed-next"  // tamago fork branch carrying the ASPEED SoCs and boards
+	orgGit     = "https://github.com/kyanitecomputer/"
+	branchMain = "main"
+	// tamago fork branch carrying the ASPEED SoCs and boards, here the one that
+	// makes recovered aborts a runtime.Error and keeps them off the console.
+	// Back to aspeed-next once it is fast-forwarded there.
+	tamagoRef     = "arm/exception-runtime-error"
 	natsServerRef = "fs-interface" // nats-server fork branch (custom storage provider)
 	lnetoRepo     = "https://github.com/soypat/lneto"
 	lnetoRef      = "33562eac7dea9fdc72d1a4208ac3d885ca1f58cc" // upstream main
