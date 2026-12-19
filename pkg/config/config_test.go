@@ -5,6 +5,7 @@ package config
 
 import (
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,5 +62,59 @@ func TestMgmtInterface(t *testing.T) {
 	store, _ = cfgstore.OpenRAM(1 << 20)
 	if got := New(store, Defaults{MgmtInterface: "failover"}).MgmtInterface(); got != "failover" {
 		t.Errorf("platform default = %q", got)
+	}
+}
+
+func TestRedfishEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		def  Defaults
+		set  func(*Manager) error
+		want bool
+	}{
+		{"on by default", Defaults{}, nil, true},
+		{"factory opt-out", Defaults{RedfishOff: true}, nil, false},
+		{"opted out", Defaults{}, func(m *Manager) error { return m.SetRedfishEnabled(false) }, false},
+		{"opted in over the factory opt-out", Defaults{RedfishOff: true}, func(m *Manager) error { return m.SetRedfishEnabled(true) }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := cfgstore.OpenRAM(1 << 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := New(store, tc.def)
+			if tc.set != nil {
+				if err := tc.set(m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := m.RedfishEnabled(); got != tc.want {
+				t.Errorf("RedfishEnabled = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRedfishChoiceNotStored: a store that takes no writes does not keep Redfish
+// on, until the restart that the choice does not survive.
+func TestRedfishChoiceNotStored(t *testing.T) {
+	store, err := cfgstore.OpenRAM(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, val := 0, make([]byte, 1024); len(val) > 0; i++ {
+		if store.Set("fill."+strconv.Itoa(i), val) != nil {
+			val = val[:len(val)/2]
+		}
+	}
+	m := New(store, Defaults{})
+	if err := m.SetRedfishEnabled(false); err == nil {
+		t.Fatal("the full store took the setting")
+	}
+	if m.RedfishEnabled() {
+		t.Error("Redfish is still on")
+	}
+	if !m.RedfishAtBoot(true) || !m.RedfishAtBoot(false) {
+		t.Error("Redfish is not on again after a restart")
 	}
 }

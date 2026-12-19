@@ -14,6 +14,7 @@
 //	sys.mgmt_mac          hex string, e.g. "02:00:00:00:00:02"
 //	sys.mgmt_iface        port carrying the management address, a name the
 //	                      platform defines, e.g. "dedicated"
+//	sys.redfish           "on" or "off": Redfish over HTTPS, on by default
 //
 // # Defaults
 //
@@ -33,6 +34,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"src.kyanite.computer/core/cfgstore"
 )
@@ -51,6 +53,10 @@ type Defaults struct {
 	// MgmtInterface names the port that carries the management address. The
 	// platform defines the names; "dedicated" is the default.
 	MgmtInterface string
+	// RedfishOff is the factory opt-out of Redfish: the zero value leaves it
+	// on, which opens HTTPS once an administrator exists and the network has
+	// an address.
+	RedfishOff bool
 }
 
 // DefaultDefaults returns the generic, platform-neutral factory defaults used
@@ -89,6 +95,8 @@ func (d *Defaults) Normalize() {
 type Manager struct {
 	store *cfgstore.Store
 	def   Defaults
+	// redfish is a choice the store refused, which holds until a restart.
+	redfish atomic.Pointer[bool]
 }
 
 // New creates a Config Manager backed by the given cfgstore Store, using def as
@@ -152,6 +160,45 @@ func (m *Manager) MgmtInterface() string {
 // address. The caller checks that the platform knows the name.
 func (m *Manager) SetMgmtInterface(name string) error {
 	return m.setString("sys.mgmt_iface", name)
+}
+
+// RedfishEnabled tells whether Redfish over HTTPS may be offered. It is on
+// unless the platform's defaults, the store or a choice that could not be
+// stored say "off".
+func (m *Manager) RedfishEnabled() bool {
+	if on := m.redfish.Load(); on != nil {
+		return *on
+	}
+	return m.RedfishAtBoot(true)
+}
+
+// RedfishAtBoot tells whether Redfish may be offered after a restart. kept says
+// whether the store survives one; the platform's default applies otherwise.
+func (m *Manager) RedfishAtBoot(kept bool) bool {
+	if !kept {
+		return !m.def.RedfishOff
+	}
+	def := "on"
+	if m.def.RedfishOff {
+		def = "off"
+	}
+	return m.getString("sys.redfish", def) != "off"
+}
+
+// SetRedfishEnabled stores the choice to offer Redfish or not. The choice holds
+// until the next restart even when the store refuses it, which the error says:
+// a flash that cannot be written must not keep an operator from closing a port.
+func (m *Manager) SetRedfishEnabled(on bool) error {
+	val := "off"
+	if on {
+		val = "on"
+	}
+	if err := m.setString("sys.redfish", val); err != nil {
+		m.redfish.Store(&on)
+		return err
+	}
+	m.redfish.Store(nil)
+	return nil
 }
 
 // SystemSummary returns a printable summary of the system configuration.

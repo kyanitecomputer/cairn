@@ -109,8 +109,9 @@ const (
 	femuGit = "https://github.com/ArthurHeymans/femu"
 	femuRef = "0c80880b7f23f937c9f29be64d6b61ac4eccfebb" // main
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
-	// instructions and again after the reboot at ~650M.
-	femuMaxInstructions = "2000000000"
+	// instructions, the certificates of an administrator's first login take
+	// another ~1G, and the second boot comes after the reboot.
+	femuMaxInstructions = "4000000000"
 	// smokeBanner is cairn's first banner line; the smoke run ends when it
 	// shows again after the reboot.
 	smokeBanner = "Cairn Baseboard Management Controller"
@@ -132,6 +133,15 @@ const (
 	// smokeNoAdmin is what user list prints while no administrator exists,
 	// and the HTTPS service therefore listens for nothing.
 	smokeNoAdmin = "Network management: waiting for an administrator account"
+	// smokeOptOut is what redfish off prints, and smokeDisabled what user list
+	// prints when an administrator exists, the network has an address and
+	// Redfish is opted out: the service stays closed.
+	smokeOptOut   = "Redfish: off"
+	smokeDisabled = "Network management: disabled by configuration"
+	// smokeServing is the log line of the HTTPS listener coming up, and
+	// smokeListening what user list prints from then on.
+	smokeServing   = "serving Redfish over HTTPS"
+	smokeListening = "Network management: listening"
 
 	// The Redfish validators run in a Python image: the ones redfish pins in
 	// scripts/validators.txt, with the OCP Baseline Hardware Management profile
@@ -891,12 +901,14 @@ func (m *Cairn) Smoke(
 	// in at the first prompt, show net once the DHCP server of femu leased
 	// an address, net ping to its gateway when show net lists it, ncsi when
 	// all three requests were answered, show net once the NC-SI sideband of
-	// the emulated host NIC is active and lists its link, user list, which
-	// must say that Redfish waits for an administrator, a hostname set and
-	// saved to the flash store, and the reboot follows: a BMC without a
-	// lease, a working ping or an NC-SI channel never gets that far, and one
-	// that does not read the hostname back from the flash on the second boot
-	// never prints it, so femu exits non-zero within the instruction budget.
+	// the emulated host NIC is active and lists its link, and user list,
+	// which must say that Redfish waits for an administrator. An
+	// administrator is made and the HTTPS listener has to come up, then
+	// Redfish is opted out, a hostname set and everything saved, and the
+	// reboot comes. The second boot has to read the hostname back and report
+	// Redfish disabled with the account still there: a BMC without a lease, a
+	// working ping or an NC-SI channel never gets that far, and femu exits
+	// non-zero within the instruction budget when it stops short.
 	femuArgs := "femu --machine " + t.femuMachine + " --no-trace" +
 		" --max-instructions " + femuMaxInstructions +
 		" --bmc-ncsi dhcp --bmc-eeprom 7:51=/sku.bin"
@@ -908,11 +920,18 @@ func (m *Cairn) Smoke(
 			` --serial-send '` + smokePing + `=ncsi\r'` +
 			` --serial-send '` + smokeNCSI + `=show net\r'` +
 			` --serial-send '` + smokeNCSILink + `=user list\r'` +
-			` --serial-send '` + smokeNoAdmin + `=config set hostname smoke\r'` +
+			` --serial-send '` + smokeNoAdmin + `=user add admin Administrator\r'` +
+			` --serial-send 'New password for admin: =` + redfishPassword + `\r'` +
+			` --serial-send 'Repeat the password: =` + redfishPassword + `\r'` +
+			` --serial-send '` + smokeServing + `=user list\r'` +
+			` --serial-send '` + smokeListening + `=redfish off\r'` +
+			` --serial-send '` + smokeOptOut + `=config set hostname smoke\r'` +
 			` --serial-send 'staged: hostname=config save\r'` +
 			` --serial-send 'network settings apply=reboot\r'` +
 			` --serial-send 'Type '"'"'help'"'"' for commands.=config get hostname\r'` +
-			" --expect-serial '" + smokeSaved + "' /image/*.pflash 2>&1"}).
+			` --serial-send '` + smokeSaved + `=\r'` +
+			` --serial-send 'INF network: DHCP lease=user list\r'` +
+			" --expect-serial '" + smokeDisabled + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 	if err != nil {
 		return "", err
