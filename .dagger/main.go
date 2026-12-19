@@ -104,12 +104,12 @@ const (
 	fstartImage     = "docker.io/library/rust:slim-trixie"
 	sourceDateEpoch = "1735689600"
 
-	// femu, the emulator the smoke test boots the fstart image in: our fork
-	// with --serial-send, the WDT reset mask fix (ArthurHeymans/femu#80), the
-	// faster VIC sampling (#84) and the ARMv6 exclusive monitor, without which
-	// a GOARM=6 build would pass here but hang on silicon with the MMU off.
+	// femu, the emulator the smoke test boots the fstart image in: upstream
+	// main with the AST2500 models that are still in review on top
+	// (ArthurHeymans/femu#95 NC-SI, #124 watchdog reset state, #125 host
+	// port forwarding). Point it back at upstream once those are merged.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "7106534d9f83a9002478a582f881439004c97d52"
+	femuRef = "2bbfa8889e5db5330f292ab834ea57cce8a61d3f"
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
 	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
