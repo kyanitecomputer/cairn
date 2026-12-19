@@ -129,6 +129,11 @@ const (
 	// smokeNoAdmin is what user list prints while no administrator exists,
 	// and the HTTPS service therefore listens for nothing.
 	smokeNoAdmin = "Network management: waiting for an administrator account"
+	// smokeOptOut is what redfish off prints, and smokeDisabled what user list
+	// prints when an administrator exists, the network has an address and
+	// Redfish is opted out: the service stays closed.
+	smokeOptOut   = "Redfish: off"
+	smokeDisabled = "Network management: disabled by configuration"
 
 	// The Redfish validators run in a Python image: the ones redfish pins in
 	// scripts/validators.txt, with the OCP Baseline Hardware Management profile
@@ -859,7 +864,9 @@ func (m *Cairn) Smoke(
 	// in at the first prompt, show net once the DHCP server of femu leased
 	// an address, net ping to its gateway when show net lists it, user list
 	// when all three requests were answered, which must say that Redfish waits
-	// for an administrator, and reboot after that: a BMC without a lease or a
+	// for an administrator. Then Redfish is opted out and an administrator
+	// made, and user list must say that the service stays closed. Reboot after
+	// that: a BMC without a lease or a
 	// working ping never reboots, so the banner does not show again and femu
 	// exits non-zero within the instruction budget.
 	return dag.Container().
@@ -873,7 +880,12 @@ func (m *Cairn) Smoke(
 				` --serial-send 'DHCP lease=show net\r'` +
 				` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
 				` --serial-send '` + smokePing + `=user list\r'` +
-				` --serial-send '` + smokeNoAdmin + `=reboot\r'` +
+				` --serial-send '` + smokeNoAdmin + `=redfish off\r'` +
+				` --serial-send '` + smokeOptOut + `=user add admin Administrator\r'` +
+				` --serial-send 'New password for admin: =` + redfishPassword + `\r'` +
+				` --serial-send 'Repeat the password: =` + redfishPassword + `\r'` +
+				` --serial-send 'user list shows its state=user list\r'` +
+				` --serial-send '` + smokeDisabled + `=reboot\r'` +
 				" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 }
