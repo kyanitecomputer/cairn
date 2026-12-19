@@ -22,10 +22,10 @@ import (
 	"os/signal"
 	"strings"
 
-	"src.kyanite.computer/cairn/pkg/devcert"
 	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
+	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/redfish/auth"
 )
 
@@ -62,7 +62,7 @@ func run(listen, user, pwFile, caOut string, classical bool) error {
 	if err != nil {
 		return err
 	}
-	certs, _, err := devcert.Provision(devcert.Config{Hosts: []string{"localhost"}})
+	certs, _, err := pqtls.Provision(pqtls.DefaultDeviceConfig("localhost"))
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,9 @@ func run(listen, user, pwFile, caOut string, classical bool) error {
 	}
 	cfg := redfishbmc.DefaultServiceConfig()
 	cfg.Handler, cfg.Accounts = h, accounts
-	cfg.TLS.AllowClassical = classical
+	if classical {
+		cfg.TLSLevel = 1
+	}
 	cfg.Certificates = func() ([]tls.Certificate, error) { return certs, nil }
 	cfg.Listen = func(int) (net.Listener, error) { return net.Listen("tcp", listen) }
 	svc, err := redfishbmc.NewService(cfg)

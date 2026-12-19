@@ -19,7 +19,6 @@ import (
 	"src.kyanite.computer/cairn/pkg/blobkv"
 	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/config"
-	"src.kyanite.computer/cairn/pkg/devcert"
 	"src.kyanite.computer/cairn/pkg/fru"
 	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
@@ -30,6 +29,7 @@ import (
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
+	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/auth"
 	"src.kyanite.computer/redfish/gen"
@@ -96,11 +96,7 @@ func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *m
 		scfg.WaitAddress = func(ctx context.Context) bool { return mgmt.WaitReady(ctx).IsValid() }
 		scfg.Certificates = func() ([]tls.Certificate, error) {
 			start := time.Now()
-			certs, res, err := devcert.Provision(devcert.Config{
-				Store:   blobs,
-				Hosts:   []string{cfg.Hostname()},
-				Entropy: ast2500.RNGError,
-			})
+			certs, res, err := pqtls.Provision(certConfig(cfg.Hostname(), blobs))
 			if err != nil {
 				return nil, err
 			}
@@ -127,14 +123,15 @@ func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *m
 		Persistent: persistent,
 		Status:     status,
 	})
-	u.toggle = redfishCommand(cfg, notify, persistent, status)
+	u.toggle = redfishCommand(cfg, notify, kept, status)
 	return u
 }
 
 // redfishCommand shows or sets whether Redfish is offered, the opt-out for a
-// BMC that is not to be managed over the network. It takes effect for a
-// listener that is not open yet.
-func redfishCommand(cfg *config.Manager, notify func(), persistent bool, status func() string) console.Command {
+// BMC that is not to be managed over the network. It takes effect at once, also
+// when the setting cannot be stored. kept says whether the configuration
+// survives a restart.
+func redfishCommand(cfg *config.Manager, notify func(), kept bool, status func() string) console.Command {
 	const usage = "usage: redfish [on|off]"
 	return console.Command{
 		Name: "redfish",
@@ -149,34 +146,34 @@ func redfishCommand(cfg *config.Manager, notify func(), persistent bool, status 
 			if len(args) > 1 {
 				return usage, nil
 			}
-			if len(args) == 1 {
-				on := args[0] == "on"
-				if !on && args[0] != "off" {
-					return usage, nil
-				}
-				if err := cfg.SetRedfishEnabled(on); err != nil {
-					return "", err
-				}
-				if notify != nil {
-					notify()
-				}
-			}
-			out := "Redfish: off"
-			if cfg.RedfishEnabled() {
-				out = "Redfish: on"
-			}
 			if len(args) == 0 {
-				out += "\nNetwork management: " + status()
+				return "Redfish: " + onOff(cfg.RedfishEnabled()) + "\nNetwork management: " + status(), nil
 			}
-			if len(args) == 1 && !persistent {
-				out += "\nThe setting is not kept over a restart: the factory default applies again"
+			on := args[0] == "on"
+			if !on && args[0] != "off" {
+				return usage, nil
 			}
-			if len(args) == 1 && args[0] == "off" {
-				out += "\nA listener that is already open stays until the BMC restarts"
+			err := cfg.SetRedfishEnabled(on)
+			if notify != nil {
+				notify()
+			}
+			out := "Redfish: " + onOff(on)
+			if err != nil {
+				out += fmt.Sprintf("\nThe setting could not be stored: %v", err)
+			}
+			if next := cfg.RedfishAtBoot(kept); next != on {
+				out += "\nIt is not kept: Redfish is " + onOff(next) + " again after a restart"
 			}
 			return out, nil
 		},
 	}
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 // openAccounts opens the account database in blobs, or in RAM when there is
@@ -199,7 +196,25 @@ func openAccounts(log *slog.Logger, blobs *blobkv.Store, hasher *passhash.Argon2
 	return a
 }
 
-func logCerts(log *slog.Logger, res devcert.Result, took time.Duration) {
+// certConfig is the certificate set of the BMC: the pqtls defaults, kept in
+// blobs under the names of the first releases, valid from a fixed date because
+// the BMC has no clock at boot, and for long enough that a client may pin them.
+func certConfig(host string, blobs *blobkv.Store) pqtls.DeviceConfig {
+	c := pqtls.DefaultDeviceConfig(host)
+	c.Certs = []pqtls.DeviceCert{
+		{Type: pqtls.MLDSA65, Slot: pqtls.Slot{Cert: "dev.tls.mldsa65"}},
+		{Type: pqtls.ECDSAP384, Slot: pqtls.Slot{Cert: "dev.tls.p384"}},
+	}
+	c.NotBefore = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	c.Validity = 25 * 365 * 24 * time.Hour
+	c.Entropy = ast2500.RNGError
+	if blobs != nil {
+		c.Store = blobkv.Certs{Store: blobs}
+	}
+	return c
+}
+
+func logCerts(log *slog.Logger, res pqtls.Result, took time.Duration) {
 	switch {
 	case res.Generated == 0:
 		log.Info("TLS certificates loaded from the store")

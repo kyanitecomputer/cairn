@@ -4,6 +4,7 @@
 package redfishbmc_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -11,18 +12,24 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"src.kyanite.computer/cairn/pkg/devcert"
 	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
+	"src.kyanite.computer/core/cryptopolicy"
+	"src.kyanite.computer/core/operator"
+	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/redfish/auth"
 )
+
+// certsFrom is when the certificates of the tests start to be valid.
+var certsFrom = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 
 // pipeListener is a net.Listener whose connections the test makes.
 type pipeListener struct {
@@ -78,7 +85,9 @@ func newSvcRig(t *testing.T, edit func(*redfishbmc.ServiceConfig, *svcRig)) *svc
 	if err != nil {
 		t.Fatal(err)
 	}
-	certs, _, err := devcert.Provision(devcert.Config{Hosts: []string{"bmc"}})
+	certCfg := pqtls.DefaultDeviceConfig("bmc")
+	certCfg.NotBefore = certsFrom
+	certs, _, err := pqtls.Provision(certCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +235,32 @@ func TestDisabledAdminDoesNotCount(t *testing.T) {
 	if err := r.accounts.Update("admin2", nil, &off); err == nil {
 		t.Fatal("the last enabled administrator was disabled")
 	}
+
+	// The database never disables the last one, but a stored one may say so.
+	mem := &auth.Memory{}
+	hasher, err := passhash.New(fast)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() *auth.Accounts {
+		a, err := auth.NewAccountsWith(mem, hasher)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	if err := open().Create("admin", password, auth.Administrator); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := mem.Load()
+	disabled := bytes.Replace(data, []byte(" enabled "), []byte(" disabled "), 1)
+	if bytes.Equal(data, disabled) {
+		t.Fatalf("no enabled account in %q", data)
+	}
+	_ = mem.Save(disabled)
+	if redfishbmc.HasAdministrator(open()) {
+		t.Error("a disabled administrator counts")
+	}
 }
 
 func TestWaitsForAddress(t *testing.T) {
@@ -271,54 +306,293 @@ func TestWaitsForAddress(t *testing.T) {
 	})
 }
 
+// TestFailures: what keeps the service from listening is in its status, Run
+// tries again with growing pauses, and serves once the reason is gone.
 func TestFailures(t *testing.T) {
 	bad := errors.New("no entropy")
+	type rig struct {
+		broken atomic.Bool
+		tries  atomic.Int32
+	}
 	tests := []struct {
 		name string
-		edit func(*redfishbmc.ServiceConfig, *svcRig)
+		fail func(*rig, *redfishbmc.ServiceConfig, *svcRig)
+		want string
 	}{
-		{"certificates", func(_ *redfishbmc.ServiceConfig, r *svcRig) { r.certsErr = bad }},
-		{"listen", func(c *redfishbmc.ServiceConfig, _ *svcRig) {
-			c.Listen = func(int) (net.Listener, error) { return nil, bad }
-		}},
-		{"no certificate for the tls config", func(_ *redfishbmc.ServiceConfig, r *svcRig) { r.certs = nil }},
+		{"certificates", func(f *rig, c *redfishbmc.ServiceConfig, r *svcRig) {
+			c.Certificates = func() ([]tls.Certificate, error) {
+				f.tries.Add(1)
+				if f.broken.Load() {
+					return nil, bad
+				}
+				return r.certs, nil
+			}
+		}, "no entropy"},
+		{"listen", func(f *rig, c *redfishbmc.ServiceConfig, r *svcRig) {
+			c.Listen = func(int) (net.Listener, error) {
+				f.tries.Add(1)
+				if f.broken.Load() {
+					return nil, bad
+				}
+				return r.ln, nil
+			}
+		}, "no entropy"},
+		{"no certificate for the tls config", func(f *rig, c *redfishbmc.ServiceConfig, r *svcRig) {
+			c.Certificates = func() ([]tls.Certificate, error) {
+				f.tries.Add(1)
+				if f.broken.Load() {
+					return nil, nil
+				}
+				return r.certs, nil
+			}
+		}, "TLS configuration"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				r := newSvcRig(t, tt.edit)
+				var f rig
+				f.broken.Store(true)
+				r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, r *svcRig) { tt.fail(&f, c, r) })
 				r.addAdmin(t)
-				err := r.svc.Run(t.Context())
-				if err == nil {
-					t.Fatal("Run succeeded")
+				ctx, cancel := context.WithCancel(t.Context())
+				done := r.run(ctx)
+				time.Sleep(time.Hour)
+				if st, err := r.svc.Status(); st != redfishbmc.StateFailed || err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Errorf("status %q, %v", st, err)
 				}
-				if st, serr := r.svc.Status(); st != redfishbmc.StateFailed || serr == nil {
-					t.Errorf("status %q, %v", st, serr)
+				if n := f.tries.Load(); n < 12 || n > 20 {
+					t.Errorf("%d tries in an hour, want pauses that grow to five minutes", n)
+				}
+				f.broken.Store(false)
+				time.Sleep(5 * time.Minute)
+				synctest.Wait()
+				if st, err := r.svc.Status(); st != redfishbmc.StateListening || err != nil {
+					t.Errorf("status %q, %v after the failure was gone", st, err)
+				}
+				cancel()
+				if err := <-done; !errors.Is(err, context.Canceled) {
+					t.Errorf("Run = %v", err)
 				}
 			})
 		})
 	}
 }
 
+// TestFailureKeepsTheBMC: a service that can never serve does not use up the
+// restarts of the supervisor, which would end the console with it.
+func TestFailureKeepsTheBMC(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newSvcRig(t, func(_ *redfishbmc.ServiceConfig, r *svcRig) { r.certsErr = errors.New("no entropy") })
+		r.addAdmin(t)
+		var consoleStarts atomic.Int32
+		cfg := operator.DefaultConfig()
+		cfg.Services = []operator.Service{
+			operator.PermanentFunc("redfish", r.svc.Run),
+			operator.PermanentFunc("console", func(ctx context.Context) error {
+				consoleStarts.Add(1)
+				<-ctx.Done()
+				return ctx.Err()
+			}),
+		}
+		op, err := operator.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- op.Run(ctx) }()
+		time.Sleep(time.Hour)
+		select {
+		case err := <-done:
+			t.Fatalf("the supervisor gave up: %v", err)
+		default:
+		}
+		if n := consoleStarts.Load(); n != 1 {
+			t.Errorf("the console was started %d times", n)
+		}
+		cancel()
+		<-done
+	})
+}
+
+// TestTurnedOff: turning Redfish off closes the listener and the connections
+// that are open, and turning it on serves again.
+func TestTurnedOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var on atomic.Bool
+		on.Store(true)
+		var lns []*pipeListener
+		r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, _ *svcRig) {
+			c.Enabled = on.Load
+			c.Listen = func(int) (net.Listener, error) {
+				lns = append(lns, newPipeListener())
+				return lns[len(lns)-1], nil
+			}
+		})
+		r.addAdmin(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := r.run(ctx)
+		synctest.Wait()
+		r.ln = lns[0]
+		c := r.handshake(t)
+
+		r.svc.Notify() // another change, such as a new account, closes nothing
+		synctest.Wait()
+		if r.state() != redfishbmc.StateListening {
+			t.Fatalf("state %q after a notice", r.state())
+		}
+		closed := make(chan struct{})
+		go func() {
+			_, _ = io.Copy(io.Discard, c)
+			close(closed)
+		}()
+		on.Store(false)
+		r.svc.Notify()
+		synctest.Wait()
+		if r.state() != redfishbmc.StateDisabled {
+			t.Errorf("state %q", r.state())
+		}
+		if _, err := lns[0].Accept(); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("Accept = %v, want the listener closed", err)
+		}
+		select {
+		case <-closed:
+		default:
+			t.Error("the open connection was kept")
+		}
+
+		on.Store(true)
+		r.svc.Notify()
+		synctest.Wait()
+		if len(lns) != 2 || r.state() != redfishbmc.StateListening {
+			t.Errorf("%d listeners, state %q after turning it on", len(lns), r.state())
+		}
+		cancel()
+		<-done
+	})
+}
+
+// handshake returns a new connection after its TLS handshake.
+func (r *svcRig) handshake(t *testing.T) *tls.Conn {
+	t.Helper()
+	c := tls.Client(r.ln.dial(), &tls.Config{
+		ServerName: "bmc", RootCAs: r.roots, MinVersion: tls.VersionTLS13, NextProtos: []string{"http/1.1"},
+		// synctest's clock starts in 2000, before the certificate.
+		Time: func() time.Time { return certsFrom.Add(24 * time.Hour) },
+	})
+	if err := c.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// serving runs f with a service that listens, and stops it afterwards.
+func serving(t *testing.T, f func(*testing.T, *svcRig)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		r := newSvcRig(t, nil)
+		r.addAdmin(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := r.run(ctx)
+		synctest.Wait()
+		f(t, r)
+		time.Sleep(time.Second) // net/http lingers on a connection it refused
+		cancel()
+		<-done
+	})
+}
+
+// TestSlowClients: how long a client may hold a connection without a request,
+// or with one that it does not finish.
+func TestSlowClients(t *testing.T) {
+	const get = "GET /redfish/v1/ HTTP/1.1\r\nHost: bmc\r\n"
+	send := func(text string) func(*testing.T, *svcRig) net.Conn {
+		return func(t *testing.T, r *svcRig) net.Conn {
+			c := r.handshake(t)
+			if _, err := io.WriteString(c, text); err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}
+	}
+	tests := []struct {
+		name string
+		do   func(*testing.T, *svcRig) net.Conn
+		want time.Duration
+	}{
+		{"no handshake", func(_ *testing.T, r *svcRig) net.Conn { return r.ln.dial() }, redfishbmc.HeaderTimeout},
+		{"no request", send(""), redfishbmc.HeaderTimeout},
+		{"unfinished header", send(get), redfishbmc.HeaderTimeout},
+		{"unfinished body", send("POST /redfish/v1/SessionService/Sessions HTTP/1.1\r\nHost: bmc\r\nContent-Length: 100\r\n\r\n{"), 30 * time.Second},
+		{"idle after a request", send(get + "\r\n"), redfishbmc.IdleTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serving(t, func(t *testing.T, r *svcRig) {
+				start := time.Now()
+				c := tt.do(t, r)
+				defer c.Close()
+				_, _ = io.Copy(io.Discard, c) // until the server closes it
+				if took := time.Since(start); took < tt.want || took > tt.want+time.Second {
+					t.Errorf("closed after %s, want %s", took, tt.want)
+				}
+			})
+		})
+	}
+}
+
+func TestHeaderLimit(t *testing.T) {
+	serving(t, func(t *testing.T, r *svcRig) {
+		for size, want := range map[int]string{8 << 10: "200", 24 << 10: "431"} {
+			c := r.handshake(t)
+			go func() {
+				_, _ = io.WriteString(c, "GET /redfish/v1/ HTTP/1.1\r\nHost: bmc\r\nX-Fill: "+strings.Repeat("x", size)+"\r\n\r\n")
+			}()
+			status := make([]byte, len("HTTP/1.1 200"))
+			if _, err := io.ReadFull(c, status); err != nil || !strings.HasSuffix(string(status), want) {
+				t.Errorf("header of %d bytes: %q, %v, want %s", size, status, err, want)
+			}
+			c.NetConn().Close()
+		}
+	})
+}
+
+// TestSilentClients: as many silent connections as the service takes keep a
+// client waiting, but no longer than their handshake may take.
+func TestSilentClients(t *testing.T) {
+	serving(t, func(t *testing.T, r *svcRig) {
+		for range redfishbmc.DefaultServiceConfig().MaxConns {
+			c := r.ln.dial()
+			defer c.Close()
+		}
+		start := time.Now()
+		c := r.handshake(t)
+		defer c.NetConn().Close()
+		if took := time.Since(start); took != redfishbmc.HeaderTimeout {
+			t.Errorf("a client was served after %s, want %s", took, redfishbmc.HeaderTimeout)
+		}
+	})
+}
+
 // TestHandshake serves a request over a real TLS handshake: the strict
 // configuration refuses a client without a hybrid group, accepts one with it,
-// and AllowClassical accepts the first too.
+// and policy level 1 accepts the first too.
 func TestHandshake(t *testing.T) {
 	tests := []struct {
-		name      string
-		classical bool
-		curves    []tls.CurveID
-		ok        bool
+		name   string
+		level  cryptopolicy.Level
+		curves []tls.CurveID
+		ok     bool
 	}{
-		{"hybrid client", false, []tls.CurveID{tls.X25519MLKEM768}, true},
-		{"P-384 hybrid client", false, []tls.CurveID{tls.SecP384r1MLKEM1024}, true},
-		{"classical client, strict", false, []tls.CurveID{tls.X25519}, false},
-		{"classical client, allowed", true, []tls.CurveID{tls.X25519}, true},
+		{"hybrid client", 0, []tls.CurveID{tls.X25519MLKEM768}, true},
+		{"P-384 hybrid client", 0, []tls.CurveID{tls.SecP384r1MLKEM1024}, true},
+		{"classical client, strict", 0, []tls.CurveID{tls.X25519}, false},
+		{"classical client, allowed", 1, []tls.CurveID{tls.X25519}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, _ *svcRig) { c.TLS.AllowClassical = tt.classical })
+				r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, _ *svcRig) { c.TLSLevel = tt.level })
 				r.addAdmin(t)
 				ctx, cancel := context.WithCancel(t.Context())
 				done := r.run(ctx)
@@ -329,7 +603,7 @@ func TestHandshake(t *testing.T) {
 						c := tls.Client(r.ln.dial(), &tls.Config{
 							ServerName: "bmc", RootCAs: r.roots, MinVersion: tls.VersionTLS13, CurvePreferences: tt.curves,
 							// synctest's clock starts in 2000, before the certificate.
-							Time: func() time.Time { return devcert.NotBefore.Add(24 * time.Hour) },
+							Time: func() time.Time { return certsFrom.Add(24 * time.Hour) },
 						})
 						return c, c.Handshake()
 					},
