@@ -73,9 +73,13 @@ var smokeWant = []string{
 	smokeFinal,
 }
 
-// smokeNoCrash are the lines between which the console must not report a
-// crash: the boot after a watchdog reset has no crash record.
-var smokeNoCrash = [2]string{"reset reason: watchdog", "fatal error: sync: unlock"}
+// smokeNoCrash are pairs of lines between which the console must not report
+// a crash: the boots after a restart and after a watchdog reset have no crash
+// record, and neither do the faults the supervisor contained before them.
+var smokeNoCrash = [][2]string{
+	{"reset reason: software", "the supervisor loop is blocked"},
+	{"reset reason: watchdog", "fatal error: sync: unlock"},
+}
 
 // femuArgs returns the femu arguments that play smokeSteps and end the run
 // once smokeFinal shows; the image goes last.
@@ -98,11 +102,14 @@ func checkSmoke(console string) error {
 		}
 		rest = rest[i+len(w):]
 	}
-	i := strings.Index(console, smokeNoCrash[0])
-	if i >= 0 {
+	for _, p := range smokeNoCrash {
+		i := strings.Index(console, p[0])
+		if i < 0 {
+			continue
+		}
 		seg := console[i:]
-		if j := strings.Index(seg, smokeNoCrash[1]); j >= 0 && strings.Contains(seg[:j], "previous boot crashed") {
-			return fmt.Errorf("smoke: a crash was reported after the watchdog reset")
+		if j := strings.Index(seg, p[1]); j >= 0 && strings.Contains(seg[:j], "previous boot crashed") {
+			return fmt.Errorf("smoke: a crash was reported after %q", p[0])
 		}
 	}
 	return nil
