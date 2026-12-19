@@ -17,12 +17,16 @@ import (
 	"testing/synctest"
 	"time"
 
-	"src.kyanite.computer/cairn/pkg/devcert"
 	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
+	"src.kyanite.computer/core/cryptopolicy"
+	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/redfish/auth"
 )
+
+// certsFrom is when the certificates of the tests start to be valid.
+var certsFrom = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 
 // pipeListener is a net.Listener whose connections the test makes.
 type pipeListener struct {
@@ -78,7 +82,9 @@ func newSvcRig(t *testing.T, edit func(*redfishbmc.ServiceConfig, *svcRig)) *svc
 	if err != nil {
 		t.Fatal(err)
 	}
-	certs, _, err := devcert.Provision(devcert.Config{Hosts: []string{"bmc"}})
+	certCfg := pqtls.DefaultDeviceConfig("bmc")
+	certCfg.NotBefore = certsFrom
+	certs, _, err := pqtls.Provision(certCfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,23 +308,23 @@ func TestFailures(t *testing.T) {
 
 // TestHandshake serves a request over a real TLS handshake: the strict
 // configuration refuses a client without a hybrid group, accepts one with it,
-// and AllowClassical accepts the first too.
+// and policy level 1 accepts the first too.
 func TestHandshake(t *testing.T) {
 	tests := []struct {
-		name      string
-		classical bool
-		curves    []tls.CurveID
-		ok        bool
+		name   string
+		level  cryptopolicy.Level
+		curves []tls.CurveID
+		ok     bool
 	}{
-		{"hybrid client", false, []tls.CurveID{tls.X25519MLKEM768}, true},
-		{"P-384 hybrid client", false, []tls.CurveID{tls.SecP384r1MLKEM1024}, true},
-		{"classical client, strict", false, []tls.CurveID{tls.X25519}, false},
-		{"classical client, allowed", true, []tls.CurveID{tls.X25519}, true},
+		{"hybrid client", 0, []tls.CurveID{tls.X25519MLKEM768}, true},
+		{"P-384 hybrid client", 0, []tls.CurveID{tls.SecP384r1MLKEM1024}, true},
+		{"classical client, strict", 0, []tls.CurveID{tls.X25519}, false},
+		{"classical client, allowed", 1, []tls.CurveID{tls.X25519}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, _ *svcRig) { c.TLS.AllowClassical = tt.classical })
+				r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, _ *svcRig) { c.TLSLevel = tt.level })
 				r.addAdmin(t)
 				ctx, cancel := context.WithCancel(t.Context())
 				done := r.run(ctx)
@@ -329,7 +335,7 @@ func TestHandshake(t *testing.T) {
 						c := tls.Client(r.ln.dial(), &tls.Config{
 							ServerName: "bmc", RootCAs: r.roots, MinVersion: tls.VersionTLS13, CurvePreferences: tt.curves,
 							// synctest's clock starts in 2000, before the certificate.
-							Time: func() time.Time { return devcert.NotBefore.Add(24 * time.Hour) },
+							Time: func() time.Time { return certsFrom.Add(24 * time.Hour) },
 						})
 						return c, c.Handshake()
 					},

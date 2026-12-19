@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"src.kyanite.computer/core/cryptopolicy"
 	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/auth"
@@ -66,9 +67,13 @@ type ServiceConfig struct {
 	Listen func(port int) (net.Listener, error)
 	// Port is the TCP port. Default 443.
 	Port int
-	// TLS selects the key exchange groups; the strict defaults of pqtls
-	// when zero.
+	// TLS selects the key exchange groups and the key types; the defaults
+	// of pqtls when zero.
 	TLS pqtls.Config
+	// TLSLevel is the pqtls policy level the listener starts at: 0, the
+	// default, is the strictest, and a higher one also admits the classical
+	// groups of the later tiers of TLS.
+	TLSLevel cryptopolicy.Level
 	// Poll is how often the service looks for an administrator, in case
 	// nobody told it with Notify. Default 2 s.
 	Poll time.Duration
@@ -216,7 +221,10 @@ func (s *Service) Run(ctx context.Context) error {
 	if err != nil {
 		return s.fail(log, "TLS certificates unavailable, not listening", err)
 	}
-	tlsCfg, err := s.cfg.TLS.Server(certs...)
+	tlsSrv, err := pqtls.New(s.cfg.TLS, certs...)
+	if err == nil {
+		err = tlsSrv.SetLevel(s.cfg.TLSLevel)
+	}
 	if err != nil {
 		return s.fail(log, "TLS configuration refused, not listening", err)
 	}
@@ -227,7 +235,7 @@ func (s *Service) Run(ctx context.Context) error {
 	ln = limit(ln, s.cfg.MaxConns)
 	srv := &http.Server{
 		Handler:           s.cfg.Handler,
-		TLSConfig:         tlsCfg,
+		TLSConfig:         tlsSrv.Config(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      time.Minute,

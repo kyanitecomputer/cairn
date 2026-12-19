@@ -19,7 +19,6 @@ import (
 	"src.kyanite.computer/cairn/pkg/blobkv"
 	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/config"
-	"src.kyanite.computer/cairn/pkg/devcert"
 	"src.kyanite.computer/cairn/pkg/fru"
 	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
@@ -30,6 +29,7 @@ import (
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
+	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/auth"
 	"src.kyanite.computer/redfish/gen"
@@ -98,11 +98,7 @@ func startRedfish(cfg *config.Manager, store *cfgstore.Store, mgmt *mjnet.Net, e
 		scfg.WaitAddress = func(ctx context.Context) bool { return mgmt.WaitReady(ctx).IsValid() }
 		scfg.Certificates = func() ([]tls.Certificate, error) {
 			start := time.Now()
-			certs, res, err := devcert.Provision(devcert.Config{
-				Store:   blobs,
-				Hosts:   []string{cfg.Hostname()},
-				Entropy: ast2500.RNGError,
-			})
+			certs, res, err := pqtls.Provision(certConfig(cfg.Hostname(), blobs))
 			if err != nil {
 				return nil, err
 			}
@@ -201,7 +197,25 @@ func openAccounts(log *slog.Logger, blobs *blobkv.Store, hasher *passhash.Argon2
 	return a
 }
 
-func logCerts(log *slog.Logger, res devcert.Result, took time.Duration) {
+// certConfig is the certificate set of the BMC: the pqtls defaults, kept in
+// blobs under the names of the first releases, valid from a fixed date because
+// the BMC has no clock at boot, and for long enough that a client may pin them.
+func certConfig(host string, blobs *blobkv.Store) pqtls.DeviceConfig {
+	c := pqtls.DefaultDeviceConfig(host)
+	c.Certs = []pqtls.DeviceCert{
+		{Type: pqtls.MLDSA65, Slot: pqtls.Slot{Cert: "dev.tls.mldsa65"}},
+		{Type: pqtls.ECDSAP384, Slot: pqtls.Slot{Cert: "dev.tls.p384"}},
+	}
+	c.NotBefore = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	c.Validity = 25 * 365 * 24 * time.Hour
+	c.Entropy = ast2500.RNGError
+	if blobs != nil {
+		c.Store = blobkv.Certs{Store: blobs}
+	}
+	return c
+}
+
+func logCerts(log *slog.Logger, res pqtls.Result, took time.Duration) {
 	switch {
 	case res.Generated == 0:
 		log.Info("TLS certificates loaded from the store")
