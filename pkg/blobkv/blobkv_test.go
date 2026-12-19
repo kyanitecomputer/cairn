@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"src.kyanite.computer/core/pqtls"
 )
 
 var errNotFound = errors.New("not found")
@@ -378,4 +380,53 @@ func FuzzParseHead(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestCerts(t *testing.T) {
+	kv := newMemKV()
+	c := Certs{Store: newStore(t, kv)}
+	long := bytes.Repeat([]byte("c"), 1000)
+	if err := c.Set("cert", long); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Get("cert"); err != nil || !bytes.Equal(got, long) {
+		t.Fatalf("Get = %d bytes, %v", len(got), err)
+	}
+	if got, err := c.Get("absent"); err != nil || got != nil {
+		t.Errorf("Get of an absent key = %v, %v, want nil, nil", got, err)
+	}
+	kv.m["cert"] = []byte("garbage")
+	if _, err := c.Get("cert"); !errors.Is(err, pqtls.ErrCorrupt) || !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Get of a damaged value = %v, want pqtls.ErrCorrupt and ErrCorrupt", err)
+	}
+	if err := c.Set("cert", long); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set("cert", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Get("cert"); err != nil || got != nil {
+		t.Errorf("Get after clearing = %v, %v", got, err)
+	}
+}
+
+// TestCertsProvision: pqtls keeps its certificates in the store, loads them at
+// the next start and replaces a damaged one.
+func TestCertsProvision(t *testing.T) {
+	kv := newMemKV()
+	cfg := pqtls.DefaultDeviceConfig("bmc")
+	cfg.Store = Certs{Store: newStore(t, kv)}
+	first, res, err := pqtls.Provision(cfg)
+	if err != nil || res.Generated != 2 || !res.Persisted || res.Corrupt {
+		t.Fatalf("first start: %d certificates, %+v, %v", len(first), res, err)
+	}
+	again, res, err := pqtls.Provision(cfg)
+	if err != nil || res.Generated != 0 || !bytes.Equal(again[0].Certificate[0], first[0].Certificate[0]) {
+		t.Fatalf("second start: %+v, %v", res, err)
+	}
+	kv.m["pqtls.cert.p384"] = []byte("garbage")
+	_, res, err = pqtls.Provision(cfg)
+	if err != nil || res.Generated != 1 || !res.Corrupt || !res.Persisted {
+		t.Fatalf("after damage: %+v, %v", res, err)
+	}
 }
