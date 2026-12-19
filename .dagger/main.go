@@ -206,9 +206,17 @@ var targets = map[string]buildTarget{
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
 		femuMachine: "ast2500",
 	},
+	// Checks the resilience primitives of the runtime on the same hardware.
+	"gigabyte-mj11-ec1-bmc-r11probe": {
+		pkg:         "./target/gigabyte-mj11-ec1-bmc/r11probe",
+		goarch:      "arm",
+		goarm:       "6,softfloat",
+		text:        "0x80010000",
+		fstartBoard: "gigabyte-mj11-ec1-bmc",
+	},
 }
 
-var targetNames = []string{"ast2700-dcscm-evb", "gigabyte-mj11-ec1-bmc"}
+var targetNames = []string{"ast2700-dcscm-evb", "gigabyte-mj11-ec1-bmc", "gigabyte-mj11-ec1-bmc-r11probe"}
 
 func lookupTarget(name string) (buildTarget, error) {
 	if name == "" {
