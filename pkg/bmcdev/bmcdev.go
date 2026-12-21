@@ -14,6 +14,15 @@
 // enablement.
 package bmcdev
 
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrPowerUnsupported is what [Chassis.SetPower] returns while the driver has
+// no way to switch the host, so that a request never reads as done.
+var ErrPowerUnsupported = fmt.Errorf("host power control is not implemented: %w", errors.ErrUnsupported)
+
 // PowerState enumerates the managed host's chassis power condition.
 type PowerState uint8
 
@@ -47,6 +56,7 @@ type Chassis interface {
 	// Power reports the current host chassis power state.
 	Power() PowerState
 	// SetPower requests a host power transition (on powers up, off powers
-	// down). It returns an error if the transition cannot be initiated.
+	// down). It returns an error if the transition cannot be initiated, and
+	// [ErrPowerUnsupported] while the driver cannot switch the host at all.
 	SetPower(on bool) error
 }

@@ -29,17 +29,10 @@ func New(model string) *Driver {
 // Model returns the board/chassis model identifier.
 func (d *Driver) Model() string { return d.model }
 
-// Power reports the last known host power state. The stub never observes
-// hardware, so this reflects only prior SetPower calls.
+// Power reports the host power state, which the stub cannot observe: it is
+// always unknown until a driver reads it from the hardware.
 func (d *Driver) Power() bmcdev.PowerState { return d.power }
 
-// SetPower records the requested power state. The stub performs no hardware
-// sequencing; it always succeeds.
-func (d *Driver) SetPower(on bool) error {
-	if on {
-		d.power = bmcdev.PowerOn
-	} else {
-		d.power = bmcdev.PowerOff
-	}
-	return nil
-}
+// SetPower refuses: the stub has no way to switch the host, and pretending
+// otherwise would make Power report a state nobody checked.
+func (d *Driver) SetPower(bool) error { return bmcdev.ErrPowerUnsupported }
