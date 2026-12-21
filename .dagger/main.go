@@ -133,15 +133,19 @@ const (
 	// smokeNoAdmin is what user list prints while no administrator exists,
 	// and the HTTPS service therefore listens for nothing.
 	smokeNoAdmin = "Network management: waiting for an administrator account"
-	// smokeOptOut is what redfish off prints, and smokeDisabled what user list
-	// prints when an administrator exists, the network has an address and
-	// Redfish is opted out: the service stays closed.
-	smokeOptOut   = "Redfish: off"
+	// smokeOptOut is the log line of redfish off closing the listener, and
+	// smokeDisabled what user list prints when an administrator exists, the
+	// network has an address and Redfish is opted out: the service stays
+	// closed.
+	smokeOptOut   = "Redfish was disabled, closing the listener"
 	smokeDisabled = "Network management: disabled by configuration"
 	// smokeServing is the log line of the HTTPS listener coming up, and
 	// smokeListening what user list prints from then on.
 	smokeServing   = "serving Redfish over HTTPS"
 	smokeListening = "Network management: listening"
+	// smokeCertsKept is the log line of the second boot that finds the
+	// certificates of the first in the store.
+	smokeCertsKept = "TLS certificates loaded from the store"
 
 	// The Redfish validators run in a Python image: the ones redfish pins in
 	// scripts/validators.txt, with the OCP Baseline Hardware Management profile
@@ -833,7 +837,7 @@ func (m *Cairn) Image(
 
 // Smoke boots a target's flash image in femu, saves a hostname to the flash
 // store, reboots through the watchdog and fstart, and passes once the second
-// boot reads the hostname back.
+// boot reads the hostname back and answers HTTPS requests from outside.
 // It returns the console output.
 func (m *Cairn) Smoke(
 	ctx context.Context,
@@ -896,6 +900,7 @@ func (m *Cairn) Smoke(
 		File("/out/sku.bin")
 	runner := dag.Container().
 		From(fstartImage).
+		WithExec([]string{"sh", "-c", "apt-get update -qq && apt-get install -y -qq --no-install-recommends curl >/dev/null"}).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
 		WithFile("/sku.bin", sku).
 		WithDirectory("/image", out)
@@ -909,14 +914,16 @@ func (m *Cairn) Smoke(
 	// administrator is made and the HTTPS listener has to come up, then
 	// Redfish is opted out, a hostname set and everything saved, and the
 	// reboot comes. The second boot has to read the hostname back and report
-	// Redfish disabled with the account still there: a BMC without a lease, a
-	// working ping or an NC-SI channel never gets that far, and femu exits
-	// non-zero within the instruction budget when it stops short.
+	// Redfish disabled with the account still there, and serve again, with the
+	// certificates of the first boot, once it is turned on. Then smokeHTTPS
+	// asks it over the network. A BMC without a lease, a working ping or an
+	// NC-SI channel never gets that far, and femu exits within the instruction
+	// budget when it stops short, which smokeHTTPS takes for a failure.
 	femuArgs := "femu --machine " + t.femuMachine + " --no-trace" +
 		" --max-instructions " + femuMaxInstructions +
 		" --bmc-ncsi dhcp --bmc-eeprom 7:51=/sku.bin"
 	dedicated, err := runner.WithExec([]string{"sh", "-c",
-		femuArgs +
+		femuArgs + " --bmc-hostfwd tcp::8443-:443" +
 			` --serial-send '\ncairn#=help\r'` +
 			` --serial-send 'DHCP lease=show net\r'` +
 			` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
@@ -934,7 +941,8 @@ func (m *Cairn) Smoke(
 			` --serial-send 'Type '"'"'help'"'"' for commands.=config get hostname\r'` +
 			` --serial-send '` + smokeSaved + `=\r'` +
 			` --serial-send 'INF network: DHCP lease=user list\r'` +
-			" --expect-serial '" + smokeDisabled + "' /image/*.pflash 2>&1"}).
+			` --serial-send '` + smokeDisabled + `=redfish on\r'` +
+			" /image/*.pflash > /tmp/femu.log 2>&1 &\n" + smokeHTTPS}).
 		Stdout(ctx)
 	if err != nil {
 		return "", err
@@ -960,6 +968,30 @@ func (m *Cairn) Smoke(
 	}
 	return dedicated + "\n--- shared ---\n" + sharedOut, nil
 }
+
+// smokeHTTPS is the shell script that waits for the second boot of the femu in
+// the background to serve Redfish, and then asks it for the service root, which
+// needs no login, and for a resource that does. curl offers h2, which a listener
+// that advertises it without serving it leaves hanging. The certificates are
+// self-signed and not checked here, the validators do that.
+const smokeHTTPS = `femu=$!
+fail() { cat /tmp/femu.log; echo "smoke: $1"; kill $femu 2>/dev/null; exit 1; }
+until [ "$(grep -c '` + smokeServing + `' /tmp/femu.log)" -ge 2 ]; do
+	kill -0 $femu 2>/dev/null || fail "femu ended before the second boot served Redfish"
+	sleep 0.2
+done
+grep -q '` + smokeCertsKept + `' /tmp/femu.log || fail "the second boot did not find the certificates of the first"
+get() {
+	start=$(date +%s)
+	got=$(curl -ksS --max-time 120 -o /dev/null -w '%{http_code} HTTP/%{http_version}' "https://127.0.0.1:8443$1" 2>&1)
+	echo "smoke: GET $1: $got after $(($(date +%s) - start)) s" >> /tmp/femu.log
+	[ "$got" = "$2 HTTP/1.1" ] || fail "GET $1 gave $got, want $2 over HTTP/1.1"
+}
+get /redfish/v1/ 200
+get /redfish/v1/Systems 401
+kill $femu
+cat /tmp/femu.log
+`
 
 // Ci runs the full pipeline: build every target's ELF, run the host unit tests,
 // lint, and the Redfish validators against the host build of the provider set.
@@ -1009,12 +1041,8 @@ func (m *Cairn) Ci(
 		return "", fmt.Errorf("lint: %w", err)
 	}
 	out += linted + "\n"
-	status, err := redfishStatus(ctx, m.redfishValidate(s))
-	if err != nil {
+	if _, err := checkReports(ctx, m.redfishValidate(s), false); err != nil {
 		return "", fmt.Errorf("redfish-validate: %w", err)
-	}
-	if status != "0" {
-		return "", fmt.Errorf("redfish-validate: the validators failed (status %s); run `dagger call redfish-validate export --path ./reports`", status)
 	}
 	return out + "redfish-validate: ok", nil
 }
@@ -1098,8 +1126,8 @@ tail -n 3 /reports/validate.log
 // Hardware Management v1.1.1) and Protocol validators against the Redfish
 // resources of the MJ11 on a host: the real handler, the real post-quantum
 // HTTPS service and argon2id accounts, with fake board data
-// (tools/redfishfake). It returns the reports; STATUS in it is 0 when
-// every gate passed. server-profile.log shows what the OCP Server profile
+// (tools/redfishfake). It returns the reports, and fails when a gate did,
+// unless keepReports is set. server-profile.log shows what the OCP Server profile
 // would additionally need.
 func (m *Cairn) RedfishValidate(
 	ctx context.Context,
@@ -1123,12 +1151,15 @@ func (m *Cairn) RedfishValidate(
 	dmtf *dagger.Directory,
 	// +optional
 	redfish *dagger.Directory,
+	// keepReports returns the reports of a failed validation instead of an error.
+	// +optional
+	keepReports bool,
 ) (*dagger.Directory, error) {
 	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
 	if err != nil {
 		return nil, err
 	}
-	return m.redfishValidate(s), nil
+	return checkReports(ctx, m.redfishValidate(s), keepReports)
 }
 
 func (m *Cairn) redfishValidate(s *sources) *dagger.Directory {
@@ -1154,10 +1185,26 @@ cat /etc/ssl/certs/ca-certificates.crt /tmp/ca.pem > /tmp/bundle.pem
 // service shares, less the two that HTTPS fixes.
 const protocolBaselineFile = "tools/redfishfake/protocol-baseline.txt"
 
-// redfishStatus returns the exit status validate.sh wrote to STATUS.
-func redfishStatus(ctx context.Context, reports *dagger.Directory) (string, error) {
+// checkReports returns the reports, or an error if STATUS in them, which is the
+// exit status of validate.sh or what went wrong before it ran, is not 0. keep
+// returns them in that case too.
+func checkReports(ctx context.Context, reports *dagger.Directory, keep bool) (*dagger.Directory, error) {
 	status, err := reports.File("STATUS").Contents(ctx)
-	return strings.TrimSpace(status), err
+	if err != nil {
+		return nil, err
+	}
+	status = strings.TrimSpace(status)
+	if status == "0" || keep {
+		return reports, nil
+	}
+	logs := ""
+	for _, name := range []string{"femu.log", "validate.log"} {
+		// Which of them there are depends on the validation and how far it got.
+		if text, err := reports.File(name).Contents(ctx); err == nil {
+			logs += "\n--- " + name + "\n" + text[max(0, len(text)-4096):]
+		}
+	}
+	return nil, fmt.Errorf("the validation failed (status %s); export the reports with --keep-reports%s", status, logs)
 }
 
 // RedfishValidateFemu runs the same validators as RedfishValidate against
@@ -1166,7 +1213,7 @@ func redfishStatus(ctx context.Context, reports *dagger.Directory) (string, erro
 // serial console like a person would, waits for the HTTPS service, takes the
 // certificates from the handshake and validates. The emulated core is slower
 // than the board, so this takes long. It returns the reports, with femu.log,
-// the console of the BMC.
+// the console of the BMC, and fails when a gate did, unless keepReports is set.
 func (m *Cairn) RedfishValidateFemu(
 	ctx context.Context,
 	// +defaultPath="."
@@ -1195,6 +1242,9 @@ func (m *Cairn) RedfishValidateFemu(
 	fstart *dagger.Directory,
 	// +optional
 	femu *dagger.Directory,
+	// keepReports returns the reports of a failed validation instead of an error.
+	// +optional
+	keepReports bool,
 ) (*dagger.Directory, error) {
 	t := targets["gigabyte-mj11-ec1-bmc"]
 	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
@@ -1218,16 +1268,22 @@ femu --machine ast2500 --no-trace --max-instructions 2000000000000 --bmc-hostfwd
 	--serial-send 'New password for admin: =` + redfishPassword + `\r' \
 	--serial-send 'Repeat the password: =` + redfishPassword + `\r' \
 	/image/*.pflash > /reports/femu.log 2>&1 &
-for i in $(seq 1 1800); do grep -q 'serving Redfish over HTTPS' /reports/femu.log && break; sleep 1; done
+for i in $(seq 1 600); do grep -q 'serving Redfish over HTTPS' /reports/femu.log && break; kill -0 $! || break; sleep 1; done
 grep -q 'serving Redfish over HTTPS' /reports/femu.log || { echo 'the BMC never served' > /reports/STATUS; exit 0; }
 : > /tmp/ca.pem
 for alg in "" "-sigalgs ECDSA+SHA384"; do
 	openssl s_client -connect 127.0.0.1:8443 -servername mj11-ec1-bmc $alg </dev/null 2>/dev/null | openssl x509 >> /tmp/ca.pem
 done
 cat /etc/ssl/certs/ca-certificates.crt /tmp/ca.pem > /tmp/bundle.pem
+# curl offers h2 first: a listener that advertises it without serving it hangs
+# here, where the validators, which speak HTTP/1.1, would not notice.
+curl -sS --max-time 300 --cacert /tmp/bundle.pem --resolve mj11-ec1-bmc:8443:127.0.0.1 \
+	-o /dev/null -w '%{http_code} HTTP/%{http_version}\n' https://mj11-ec1-bmc:8443/redfish/v1/ > /reports/curl.log 2>&1 \
+	&& grep -qx '200 HTTP/1.1' /reports/curl.log || { echo 'curl did not get 200 over HTTP/1.1' > /reports/STATUS; exit 0; }
 `
 	ctr := validatorBase(s).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
 		WithDirectory("/image", out)
-	return runValidators(ctr, s.src.File(protocolBaselineFile), start, "https://mj11-ec1-bmc:8443", "/tmp/bundle.pem"), nil
+	reports := runValidators(ctr, s.src.File(protocolBaselineFile), start, "https://mj11-ec1-bmc:8443", "/tmp/bundle.pem")
+	return checkReports(ctx, reports, keepReports)
 }
