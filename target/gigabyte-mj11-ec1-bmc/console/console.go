@@ -26,9 +26,9 @@ import (
 	"src.kyanite.computer/aspeed-go/reg"
 	"src.kyanite.computer/core/console"
 
+	"src.kyanite.computer/cairn/pkg/bmccmd"
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
-	"src.kyanite.computer/cairn/pkg/configcmd"
 	"src.kyanite.computer/cairn/pkg/pwprompt"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
@@ -84,29 +84,37 @@ type Options struct {
 // NewShell builds a cairn BMC console shell from opt. Each call returns an
 // independent shell instance carrying its own line-editing and history state.
 func NewShell(opt Options) *console.Shell {
-	return console.New(console.Config{
-		Prompt: "cairn# ",
-		Banner: "Cairn BMC console",
-		Commands: append([]console.Command{
-			showCmd(opt),
-			configcmd.Command(opt.Cfg.NewEditor(), configcmd.Options{Persistent: opt.Store != nil && opt.Store.KV() != nil}),
-			storeCmd(opt),
-			eepromCmd(opt),
-			netCmd(opt.Net),
-			ncsiCmd(opt.Net),
-			powerCmd(opt),
-			mdCmd(),
-			mwCmd(),
-			wdtCmd(opt),
-			faultCmd(opt),
-			retainCmd(opt),
-			rngCmd(),
-			hashbenchCmd(),
-			irqCmd(),
-			sleepCmd(),
-		}, opt.Commands...),
-		Reset: opt.Restart,
-	})
+	cfg := bmccmd.DefaultConfig()
+	cfg.Cfg = opt.Cfg
+	cfg.Persistent = opt.Store != nil && opt.Store.KV() != nil
+	cfg.Chassis = opt.Chassis
+	cfg.Sections = []bmccmd.Section{
+		bmccmd.System(func() bmccmd.SystemInfo { return systemInfo(opt) }),
+		bmccmd.Tree(opt.Tree),
+		{Name: "sku", Help: "board identity", Text: func() string { return showSKU(opt.Identity) }},
+		{Name: "net", Help: "management ports", Text: func() string { return netText(opt.Net) }},
+	}
+	cfg.Commands = append([]console.Command{
+		storeCmd(opt),
+		eepromCmd(opt),
+		netCmd(opt.Net),
+		ncsiCmd(opt.Net),
+		mdCmd(),
+		mwCmd(),
+		wdtCmd(opt),
+		faultCmd(opt),
+		retainCmd(opt),
+		rngCmd(),
+		hashbenchCmd(),
+		irqCmd(),
+		sleepCmd(),
+	}, opt.Commands...)
+	cfg.Reset = opt.Restart
+	sh, err := bmccmd.NewShell(cfg)
+	if err != nil {
+		panic(err) // the options are filled in by main; only a code change can break them
+	}
+	return sh
 }
 
 // Service returns a supervised service function that runs the interactive
@@ -121,41 +129,14 @@ func Service(opt Options) func(ctx context.Context) error {
 
 // --- commands ----------------------------------------------------------------
 
-func showCmd(opt Options) console.Command {
-	return console.Command{
-		Name: "show",
-		Help: "show system|tree|sku|net — system info (hostname, uptime, memory), supervision tree, board identity, management ports",
-		Complete: func(prev []string, _ string) []string {
-			if len(prev) == 0 {
-				return []string{"system", "tree", "sku", "net"}
-			}
-			return nil
-		},
-		Run: func(args []string) (string, error) {
-			if len(args) == 1 && args[0] == "tree" {
-				return showTree(opt.Tree()), nil
-			}
-			if len(args) == 1 && args[0] == "sku" {
-				return showSKU(opt.Identity), nil
-			}
-			if len(args) == 1 && args[0] == "net" {
-				return netText(opt.Net), nil
-			}
-			if len(args) == 0 || args[0] != "system" && args[0] != "sys" {
-				return "usage: show system|tree|sku|net", nil
-			}
-			var ms runtime.MemStats
-			runtime.ReadMemStats(&ms)
-			var b strings.Builder
-			fmt.Fprintf(&b, "Hostname:    %s\n", opt.Cfg.Hostname())
-			fmt.Fprintf(&b, "Chassis:     %s (power %s)\n", opt.Chassis.Model(), opt.Chassis.Power())
-			fmt.Fprintf(&b, "Boot:        #%d, reset by %s\n", opt.Crash.Boot(), resetWords(opt.Crash.Reset()))
-			fmt.Fprintf(&b, "Uptime:      %s\n", time.Since(opt.Start).Round(time.Second))
-			fmt.Fprintf(&b, "CPU idle:    %s of %s\n", time.Duration(ast2500.IdleTime()).Round(time.Millisecond), time.Since(opt.Start).Round(time.Millisecond))
-			fmt.Fprintf(&b, "Heap:        %d KiB in use, %d KiB from the system\n", ms.HeapInuse>>10, ms.Sys>>10)
-			fmt.Fprintf(&b, "Runtime:     %s/%s %s\n", runtime.GOOS, runtime.GOARCH, runtime.Version())
-			return b.String(), nil
-		},
+// systemInfo is what the system section of show tells.
+func systemInfo(opt Options) bmccmd.SystemInfo {
+	return bmccmd.SystemInfo{
+		Hostname: opt.Cfg.Hostname(),
+		Chassis:  opt.Chassis,
+		Boot:     fmt.Sprintf("#%d, reset by %s", opt.Crash.Boot(), resetWords(opt.Crash.Reset())),
+		Start:    opt.Start,
+		CPUIdle:  func() time.Duration { return time.Duration(ast2500.IdleTime()) },
 	}
 }
 
@@ -165,16 +146,6 @@ func resetWords(r crashrec.Reset) string {
 		return r.Reason.String()
 	}
 	return fmt.Sprintf("%s (%s)", r.Reason, r.Source)
-}
-
-// showTree lists the supervised children with their state and starts.
-func showTree(t supervise.Tree) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s (%s)", t.Name, t.Strategy)
-	for _, c := range t.Children {
-		fmt.Fprintf(&b, "\n  %-10s %-9s %-9s starts %d", c.Name, c.State, c.Restart, c.Starts)
-	}
-	return b.String()
 }
 
 func showSKU(id sku.Identity) string {
@@ -202,40 +173,6 @@ func eepromCmd(opt Options) console.Command {
 			var b strings.Builder
 			eeprom.Report(&b, opt.EEPROM)
 			return strings.TrimRight(b.String(), "\n"), nil
-		},
-	}
-}
-
-func powerCmd(opt Options) console.Command {
-	return console.Command{
-		Name: "power",
-		Help: "power on|off|status — host chassis power control",
-		Complete: func(prev []string, _ string) []string {
-			if len(prev) == 0 {
-				return []string{"on", "off", "status"}
-			}
-			return nil
-		},
-		Run: func(args []string) (string, error) {
-			if len(args) != 1 {
-				return "usage: power on|off|status", nil
-			}
-			switch args[0] {
-			case "status":
-				return fmt.Sprintf("chassis power: %s", opt.Chassis.Power()), nil
-			case "on":
-				if err := opt.Chassis.SetPower(true); err != nil {
-					return "", err
-				}
-				return "chassis power on requested", nil
-			case "off":
-				if err := opt.Chassis.SetPower(false); err != nil {
-					return "", err
-				}
-				return "chassis power off requested", nil
-			default:
-				return "usage: power on|off|status", nil
-			}
 		},
 	}
 }
