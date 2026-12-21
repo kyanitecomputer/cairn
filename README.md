@@ -121,6 +121,10 @@ CPTRA_IMGTOOL=../cptra_imgtool PREBUILT=/path/to/a2-prebuilts \
 # whole 64 MiB CE0 flash. Signed with an ephemeral key: development only.
 dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 
+# The same with the lab diagnostics (net delay, ...) for the silicon test
+# campaigns; production images do not carry them.
+dagger call image --target gigabyte-mj11-ec1-bmc --lab export --path ./out-lab
+
 # Boot that image in femu (kyanitecomputer/femu), run help and reboot, and
 # wait for the next boot.
 dagger call smoke
