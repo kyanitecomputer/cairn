@@ -41,7 +41,7 @@ func TestConfigSetSaveGet(t *testing.T) {
 		t.Error("set reached the configuration before save")
 	}
 	out, err := run("save")
-	if err != nil || !strings.Contains(out, "saved: hostname") || strings.Contains(out, "volatile") {
+	if err != nil || !strings.Contains(out, "saved: hostname") || !strings.Contains(out, "apply at the next boot") || strings.Contains(out, "volatile") {
 		t.Fatalf("save = %q, %v", out, err)
 	}
 	if m.Hostname() != "x" || len(saved) != 1 || saved[0] != "hostname" {
@@ -58,7 +58,7 @@ func TestConfigSetSaveGet(t *testing.T) {
 func TestConfigVolatileStoreSaysSo(t *testing.T) {
 	run, _ := setup(t, Options{})
 	_, _ = run("set", "hostname", "x")
-	if out, _ := run("save"); !strings.Contains(out, "volatile") {
+	if out, _ := run("save"); !strings.Contains(out, "volatile") || strings.Contains(out, "apply") {
 		t.Errorf("save = %q", out)
 	}
 }
