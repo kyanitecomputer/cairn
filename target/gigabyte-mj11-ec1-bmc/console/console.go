@@ -109,6 +109,7 @@ func NewShell(opt Options) *console.Shell {
 		irqCmd(),
 		sleepCmd(),
 	}, opt.Commands...)
+	cfg.Commands = append(cfg.Commands, labCmds(opt)...)
 	cfg.Reset = opt.Restart
 	sh, err := bmccmd.NewShell(cfg)
 	if err != nil {

@@ -3,7 +3,10 @@
 
 package net
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Mode says which of the two ports carries the management address.
 //
@@ -31,6 +34,9 @@ const (
 )
 
 var modeNames = [...]string{ModeDedicated: "dedicated", ModeShared: "shared", ModeFailover: "failover"}
+
+// ModeNames returns the names of the modes, the values ParseMode takes.
+func ModeNames() []string { return slices.Clone(modeNames[:]) }
 
 func (m Mode) String() string {
 	if int(m) < len(modeNames) {
