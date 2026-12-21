@@ -160,7 +160,7 @@ const (
 	// The Server profile requires the Baseline profile in at least 1.0.1.
 	ocpBaseline101 = ocpProfiles + "OCPBaselineHardwareManagement.v1_0_1.json"
 	// redfishPassword is the password of the administrator the validators log
-	// in with, on a host fake and on the emulated BMC alike.
+	// in with, on the host simulator and on the emulated BMC alike.
 	redfishPassword = "correct horse battery"
 
 	// simPort is the port the host simulator serves HTTPS on in its container.
@@ -1008,8 +1008,8 @@ cat /tmp/femu.log
 `
 
 // Ci runs the full pipeline: build every target's ELF and the host simulator,
-// run the host unit tests, lint, and the Redfish validators against the host
-// build of the provider set.
+// run the host unit tests, lint, and the Redfish validators against the
+// simulator.
 func (m *Cairn) Ci(
 	ctx context.Context,
 	// +defaultPath="."
@@ -1210,9 +1210,9 @@ func (m *Cairn) Sim(
 
 // RedfishValidate runs the DMTF Redfish Service, Interop (OCP Baseline
 // Hardware Management v1.1.1) and Protocol validators against the Redfish
-// resources of the MJ11 on a host: the real handler, the real post-quantum
-// HTTPS service and argon2id accounts, with fake board data
-// (tools/redfishfake). It returns the reports, and fails when a gate did,
+// resources of the MJ11 on a host, served by the simulator (target/sim): the
+// real handler, the real post-quantum HTTPS service and argon2id accounts,
+// with fake board data. It returns the reports, and fails when a gate did,
 // unless keepReports is set. server-profile.log shows what the OCP Server profile
 // would additionally need.
 func (m *Cairn) RedfishValidate(
@@ -1249,27 +1249,21 @@ func (m *Cairn) RedfishValidate(
 }
 
 func (m *Cairn) redfishValidate(s *sources) *dagger.Directory {
-	fake := m.base(s).
-		WithEnvVariable("GOOS", "linux").
-		WithEnvVariable("GOARCH", "amd64").
-		WithoutEnvVariable("GOARM").
-		WithExec([]string{"go", "build", "-o", "/out/redfishfake", "./tools/redfishfake"}).
-		File("/out/redfishfake")
-	start := `printf %s '` + redfishPassword + `' > /tmp/pw
-redfishfake -password-file /tmp/pw -listen 127.0.0.1:8443 -ca-out /tmp/ca.pem > /reports-fake.log 2>&1 &
+	start := `CAIRN_SIM_ADMIN_PASSWORD='` + redfishPassword + `' XDG_CACHE_HOME=/tmp/cache \
+	cairn-sim -admin admin -listen 127.0.0.1:8443 -ca-out /tmp/ca.pem > /reports-sim.log 2>&1 &
 for i in $(seq 1 60); do curl -fsS --cacert /tmp/ca.pem -o /dev/null https://localhost:8443/redfish/v1 2>/dev/null && break; sleep 0.5; done
 mkdir -p /reports
 # The validators fetch the schemas of dmtf.org with the same trust store.
 cat /etc/ssl/certs/ca-certificates.crt /tmp/ca.pem > /tmp/bundle.pem
 `
-	ctr := validatorBase(s).WithFile("/usr/local/bin/redfishfake", fake)
+	ctr := validatorBase(s).WithFile("/usr/local/bin/cairn-sim", m.simBinary(s))
 	return runValidators(ctr, s.src.File(protocolBaselineFile), start, "https://localhost:8443", "/tmp/bundle.pem")
 }
 
 // protocolBaselineFile lists the Protocol Validator assertions the MJ11
 // service is known to fail: those of redfish's own baseline, which the
 // service shares, less the two that HTTPS fixes.
-const protocolBaselineFile = "tools/redfishfake/protocol-baseline.txt"
+const protocolBaselineFile = "tools/redfishvalidate/protocol-baseline.txt"
 
 // checkReports returns the reports, or an error if STATUS in them, which is the
 // exit status of validate.sh or what went wrong before it ran, is not 0. keep
