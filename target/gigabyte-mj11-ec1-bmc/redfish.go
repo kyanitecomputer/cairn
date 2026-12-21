@@ -7,31 +7,23 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"time"
 
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
 
-	"src.kyanite.computer/cairn/pkg/blobkv"
 	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/fru"
-	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
-	"src.kyanite.computer/cairn/pkg/usercmd"
+	"src.kyanite.computer/cairn/pkg/redfishunit"
 	sercon "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/console"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/crash"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 	"src.kyanite.computer/core/cfgstore"
-	"src.kyanite.computer/core/console"
-	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/core/telemetry/keys"
-	"src.kyanite.computer/redfish/auth"
 	"src.kyanite.computer/redfish/gen"
 )
 
@@ -43,198 +35,26 @@ import (
 // enclosure sets its own.
 const mj11ChassisType = gen.ChassisTypeOther
 
-// accountsKey is where the account database is kept in the store.
-const accountsKey = "redfish.accounts"
-
-// redfishUnit is what main needs of the Redfish service: the service to
-// supervise, nil without a network, and the console command that manages the
-// accounts it authenticates with and the one that opts out of the service.
-type redfishUnit struct {
-	svc    *redfishbmc.Service
-	users  console.Command
-	toggle console.Command
-}
-
-// startRedfish builds the Redfish service and the user command. It runs no
-// network code: the service opens no socket until an administrator exists.
-// kept says whether the store survives a restart, as the flash store does and
-// its RAM fallback does not; the accounts and certificates are then made again
-// at every boot, and say so.
-func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *mjnet.Net, eep io.ReaderAt, logs *redfishbmc.Logbook) redfishUnit {
-	log := slog.With(slog.String(keys.Component, "redfish"))
-	hasher, err := passhash.New(passhash.DefaultConfig())
-	if err != nil {
-		panic(err) // the default cost is valid; only a code change can break it
-	}
-
-	var blobs *blobkv.Store
-	if store != nil {
-		blobs, err = blobkv.New(blobkv.Config{
-			KV:         store,
-			IsNotFound: func(err error) bool { return errors.Is(err, cfgstore.ErrNotFound) },
-		})
-		if err != nil {
-			panic(err) // the config is two fixed fields
-		}
-	}
-	persistent := kept && blobs != nil
-	accounts := openAccounts(log, blobs, hasher, &persistent)
-	if !persistent {
-		log.Warn("accounts and TLS certificates are not kept over a restart: network management needs a new administrator at every boot")
-	}
-
-	u := redfishUnit{}
-	var status func() string
+// startRedfish builds the Redfish unit of the board. It runs no network code:
+// the service opens no socket until an administrator exists. kept says
+// whether the store survives a restart, as the flash store does and its RAM
+// fallback does not; the accounts and certificates are then made again at
+// every boot, and say so.
+func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *mjnet.Net, eep io.ReaderAt, logs *redfishbmc.Logbook) *redfishunit.Unit {
+	ucfg := redfishunit.DefaultConfig()
+	ucfg.Cfg, ucfg.Store, ucfg.Kept = cfg, store, kept
+	ucfg.Entropy = ast2500.RNGError
+	ucfg.Prompt, ucfg.Say = sercon.SecretPrompt, sercon.Say
 	if mgmt != nil {
-		h, err := redfishbmc.New(platform(cfg, mgmt, eep, logs), accounts)
-		if err != nil {
-			panic(err) // the platform description is built here
-		}
-		scfg := redfishbmc.DefaultServiceConfig()
-		scfg.Handler, scfg.Accounts = h, accounts
-		scfg.Enabled = cfg.RedfishEnabled
-		scfg.WaitAddress = func(ctx context.Context) bool { return mgmt.WaitReady(ctx).IsValid() }
-		scfg.Certificates = func() ([]tls.Certificate, error) {
-			start := time.Now()
-			certs, res, err := pqtls.Provision(certConfig(cfg.Hostname(), blobs))
-			if err != nil {
-				return nil, err
-			}
-			logCerts(log, res, time.Since(start))
-			return certs, nil
-		}
-		if u.svc, err = redfishbmc.NewService(scfg); err != nil {
-			panic(err) // the service configuration is built here
-		}
-		status = func() string { return serviceStatus(u.svc) }
-	} else {
-		status = func() string { return "network not started" }
+		p := platform(cfg, mgmt, eep, logs)
+		ucfg.Platform = &p
+		ucfg.WaitAddress = func(ctx context.Context) bool { return mgmt.WaitReady(ctx).IsValid() }
 	}
-
-	var notify func()
-	if u.svc != nil {
-		notify = u.svc.Notify
+	u, err := redfishunit.New(ucfg)
+	if err != nil {
+		panic(err) // the configuration is built here; only a code change can break it
 	}
-	u.users = usercmd.Command(usercmd.Options{
-		Accounts:   accounts,
-		Prompt:     sercon.SecretPrompt,
-		Say:        sercon.Say,
-		Notify:     notify,
-		Persistent: persistent,
-		Status:     status,
-	})
-	u.toggle = redfishCommand(cfg, notify, kept, status)
 	return u
-}
-
-// redfishCommand shows or sets whether Redfish is offered, the opt-out for a
-// BMC that is not to be managed over the network. It takes effect at once, also
-// when the setting cannot be stored. kept says whether the configuration
-// survives a restart.
-func redfishCommand(cfg *config.Manager, notify func(), kept bool, status func() string) console.Command {
-	const usage = "usage: redfish [on|off]"
-	return console.Command{
-		Name: "redfish",
-		Help: "redfish [on|off] — show or set whether Redfish over HTTPS is offered (on once an administrator exists and the network has an address)",
-		Complete: func(prev []string, _ string) []string {
-			if len(prev) == 0 {
-				return []string{"on", "off"}
-			}
-			return nil
-		},
-		Run: func(args []string) (string, error) {
-			if len(args) > 1 {
-				return usage, nil
-			}
-			if len(args) == 0 {
-				return "Redfish: " + onOff(cfg.RedfishEnabled()) + "\nNetwork management: " + status(), nil
-			}
-			on := args[0] == "on"
-			if !on && args[0] != "off" {
-				return usage, nil
-			}
-			err := cfg.SetRedfishEnabled(on)
-			if notify != nil {
-				notify()
-			}
-			out := "Redfish: " + onOff(on)
-			if err != nil {
-				out += fmt.Sprintf("\nThe setting could not be stored: %v", err)
-			}
-			if next := cfg.RedfishAtBoot(kept); next != on {
-				out += "\nIt is not kept: Redfish is " + onOff(next) + " again after a restart"
-			}
-			return out, nil
-		},
-	}
-}
-
-func onOff(on bool) string {
-	if on {
-		return "on"
-	}
-	return "off"
-}
-
-// openAccounts opens the account database in blobs, or in RAM when there is
-// no store or it cannot be read; persistent is cleared then. A database that
-// is there but unreadable is not replaced: the next save is the user's, who
-// has been told.
-func openAccounts(log *slog.Logger, blobs *blobkv.Store, hasher *passhash.Argon2id, persistent *bool) *auth.Accounts {
-	if blobs != nil {
-		a, err := auth.NewAccountsWith(blobkv.Value{Store: blobs, Name: accountsKey}, hasher)
-		if err == nil {
-			return a
-		}
-		log.Error("account database unreadable, accounts are kept in RAM only", "err", err)
-		*persistent = false
-	}
-	a, err := auth.NewAccountsWith(&auth.Memory{}, hasher)
-	if err != nil {
-		panic(err) // an empty in-memory database always loads
-	}
-	return a
-}
-
-// certConfig is the certificate set of the BMC: the pqtls defaults, kept in
-// blobs under the names of the first releases, valid from a fixed date because
-// the BMC has no clock at boot, and for long enough that a client may pin them.
-func certConfig(host string, blobs *blobkv.Store) pqtls.DeviceConfig {
-	c := pqtls.DefaultDeviceConfig(host)
-	c.Certs = []pqtls.DeviceCert{
-		{Type: pqtls.MLDSA65, Slot: pqtls.Slot{Cert: "dev.tls.mldsa65"}},
-		{Type: pqtls.ECDSAP384, Slot: pqtls.Slot{Cert: "dev.tls.p384"}},
-	}
-	c.NotBefore = time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
-	c.Validity = 25 * 365 * 24 * time.Hour
-	c.Entropy = ast2500.RNGError
-	if blobs != nil {
-		c.Store = blobkv.Certs{Store: blobs}
-	}
-	return c
-}
-
-func logCerts(log *slog.Logger, res pqtls.Result, took time.Duration) {
-	switch {
-	case res.Generated == 0:
-		log.Info("TLS certificates loaded from the store")
-	case res.Persisted:
-		log.Info("TLS certificates generated and stored", "count", res.Generated, "took", took.Round(time.Millisecond))
-	default:
-		log.Warn("TLS certificates generated for this boot only: clients that pinned them must again",
-			"count", res.Generated, "took", took.Round(time.Millisecond), "save", res.SaveErr)
-	}
-	if res.Corrupt {
-		log.Warn("a stored TLS certificate was unreadable and was replaced")
-	}
-}
-
-func serviceStatus(svc *redfishbmc.Service) string {
-	st, err := svc.Status()
-	if err != nil {
-		return fmt.Sprintf("%s: %v", st, err)
-	}
-	return string(st)
 }
 
 // platform describes the board to the Redfish resources.

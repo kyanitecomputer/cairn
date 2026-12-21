@@ -54,7 +54,6 @@ import (
 	// Configuration management (Scree-backed KV store on the boot flash).
 	"src.kyanite.computer/cairn/pkg/banner"
 	"src.kyanite.computer/cairn/pkg/config"
-	ccon "src.kyanite.computer/core/console"
 
 	// slog/telemetry.
 	"src.kyanite.computer/core/telemetry"
@@ -224,12 +223,12 @@ func main() {
 			Identity: ident,
 			EEPROM:   eeprom,
 			Net:      mgmt,
-			Commands: []ccon.Command{redfish.users, redfish.toggle},
+			Commands: redfish.Commands(),
 		})),
 	}
 	if mgmt != nil {
 		svcs = append(svcs, mgmt.Services()...)
-		svcs = append(svcs, operator.PermanentFunc("redfish", redfish.svc.Run))
+		svcs = append(svcs, operator.PermanentFunc("redfish", redfish.Service.Run))
 	}
 
 	svcs = append(svcs, storeServices(flashStore)...)
