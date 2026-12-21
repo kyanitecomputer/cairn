@@ -2,9 +2,8 @@
 // Copyright (c) The Kyanite Authors
 
 // Package passhash hashes the passwords of local accounts with argon2id,
-// with the cost sized for a BMC rather than for a server: a slow core with
-// little memory, where one hash must take about a second and may not take
-// more than a few megabytes of heap.
+// with the cost sized for a BMC rather than for a server: a slow core, where
+// one hash takes about two seconds and holds 19 MiB of heap while it runs.
 //
 // [Argon2id] implements redfish's auth.Hasher without importing it, so that
 // every surface that checks local accounts (Redfish, SSH, the web UI) can
@@ -29,16 +28,16 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-// Defaults of [Config]: 8 MiB and two passes, which is below what OWASP asks
-// of a server (19 MiB and two passes) because the AST2500 has 16 KiB of cache
-// and about 100 MB/s of DRAM bandwidth, where the passes over memory are what
-// cost, and one login should take about a second. Passwords are at least 12
-// characters and failed logins lock the name, which carries the rest. The
-// cost is estimated from the emulator scaled by the SHA-256 speed of the
-// board; the console command hashbench measures it on the board.
+// Defaults of [Config]: 19 MiB and two passes, the minimum that OWASP asks of
+// argon2id, which one hash on the AST2500 takes about 2.0 s for (measured with
+// hashbench on the board). Redfish runs at most two hashes at once, so the
+// passwords cost at most 38 MiB of heap. Passwords are at least 12 characters
+// and failed logins lock the name, which carries the rest. A hash made under a
+// lower cost, as the 8 MiB one of earlier images, still verifies and is
+// replaced at the next login.
 const (
 	DefaultTime      = 2
-	DefaultMemoryKiB = 8 << 10
+	DefaultMemoryKiB = 19456
 	DefaultThreads   = 1
 	DefaultSaltLen   = 16
 	DefaultKeyLen    = 32
