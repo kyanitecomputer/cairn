@@ -117,6 +117,11 @@ const (
 	// smokeBanner is cairn's first banner line; the smoke run ends when it
 	// shows again after the reboot.
 	smokeBanner = "Cairn Baseboard Management Controller"
+	// smokeSharedSaved is what the shared run ends on: the interface that was
+	// saved before the reboot, which the second boot reads back from the flash.
+	smokeSharedSaved = "shared               (saved)"
+	// smokeDelay is what net delay prints in the lab image.
+	smokeDelay = "RGMII clock delay (SCU48)"
 	// smokeLease is what show net prints once femu's DHCP server (10.0.2.2
 	// leases 10.0.2.15/24) answered, and smokePing what net ping prints when
 	// that server answered all three echo requests.
@@ -174,6 +179,9 @@ type buildTarget struct {
 	goarch string
 	goarm  string
 	tags   string
+	// lab says that the target has diagnostics for the lab tag, so that ci
+	// builds and lints both variants.
+	lab bool
 	// text is the link address of the text segment (-T).
 	text string
 	// fstartBoard names the fstart board that boots this target, if any.
@@ -197,6 +205,7 @@ var targets = map[string]buildTarget{
 	// The ARM1176JZ-S is ARMv6 and has no VFP unit.
 	"gigabyte-mj11-ec1-bmc": {
 		pkg:    "./target/gigabyte-mj11-ec1-bmc",
+		lab:    true,
 		goarch: "arm",
 		goarm:  "6,softfloat",
 		// nethttpomithttp2 leaves HTTP/2 out of net/http: Redfish clients
@@ -371,6 +380,26 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 		WithWorkdir("/build/cairn")
 }
 
+// labTag is the build tag of the diagnostics that do not belong in a
+// production image: bring-up sweeps and the fault, probe and benchmark
+// commands of the silicon test campaigns.
+const labTag = "lab"
+
+// withLab returns the build tags of an image: tags, or the target's, plus the
+// lab tag if lab is set. It returns "" when there is nothing to override.
+func withLab(t buildTarget, tags string, lab bool) string {
+	if !lab {
+		return tags
+	}
+	if tags == "" {
+		tags = t.tags
+	}
+	if tags == "" {
+		return labTag
+	}
+	return tags + "," + labTag
+}
+
 // withELF cross-compiles target t into out, recording the revisions of s.
 // tags overrides the target's build tags when set.
 func withELF(ctr *dagger.Container, s *sources, t buildTarget, tags, out string) *dagger.Container {
@@ -391,8 +420,8 @@ func withELF(ctr *dagger.Container, s *sources, t buildTarget, tags, out string)
 }
 
 // elf cross-compiles target t into /out/cairn.elf.
-func (m *Cairn) elf(t buildTarget, s *sources) *dagger.Container {
-	return withELF(m.base(s), s, t, "", "/out/cairn.elf")
+func (m *Cairn) elf(t buildTarget, s *sources, lab bool) *dagger.Container {
+	return withELF(m.base(s), s, t, withLab(t, "", lab), "/out/cairn.elf")
 }
 
 // Build cross-compiles the ELF of one target and returns it.
@@ -423,6 +452,9 @@ func (m *Cairn) Build(
 	dmtf *dagger.Directory,
 	// +optional
 	redfish *dagger.Directory,
+	// lab builds the diagnostics of the silicon test campaigns in.
+	// +optional
+	lab bool,
 ) (*dagger.File, error) {
 	t, err := lookupTarget(target)
 	if err != nil {
@@ -432,7 +464,7 @@ func (m *Cairn) Build(
 	if err != nil {
 		return nil, err
 	}
-	return m.elf(t, s).File("/out/cairn.elf"), nil
+	return m.elf(t, s, lab).File("/out/cairn.elf"), nil
 }
 
 // Test runs the host unit tests (Linux userspace, user_linux build tag).
@@ -545,16 +577,22 @@ func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
 	// not build with this target's tags.
 	for _, name := range targetNames {
 		t := targets[name]
-		args := []string{"golangci-lint", "run", "--build-tags", t.tags, "--config", config, "./pkg/...", t.pkg + "/..."}
-		_, err := ctr.
-			WithEnvVariable("GOARCH", t.goarch).
-			WithEnvVariable("GOARM", t.goarm).
-			WithExec(args).
-			Sync(ctx)
-		if err != nil {
-			return "", fmt.Errorf("golangci-lint (%s): %w", name, err)
+		variants := []string{t.tags}
+		if t.lab {
+			variants = append(variants, withLab(t, "", true))
 		}
-		out += "golangci-lint " + name + ": ok\n"
+		for _, tags := range variants {
+			args := []string{"golangci-lint", "run", "--build-tags", tags, "--config", config, "./pkg/...", t.pkg + "/..."}
+			_, err := ctr.
+				WithEnvVariable("GOARCH", t.goarch).
+				WithEnvVariable("GOARM", t.goarm).
+				WithExec(args).
+				Sync(ctx)
+			if err != nil {
+				return "", fmt.Errorf("golangci-lint (%s %s): %w", name, tags, err)
+			}
+			out += "golangci-lint " + name + " " + tags + ": ok\n"
+		}
 	}
 
 	// The simulator is built without HTTP/2 too, and has files for that.
@@ -737,7 +775,7 @@ func femuBinary(src *dagger.Directory) *dagger.File {
 // (which builds the A2 FMC, generates+signs the manifest and stitches FLSH).
 //
 // silicon selects the bmc-pb subdirectory; buildTags overrides the payload build
-// tags for board variants.
+// tags for board variants, and lab adds the lab tag to them.
 func (m *Cairn) Image(
 	ctx context.Context,
 	// +defaultPath="."
@@ -789,6 +827,10 @@ func (m *Cairn) Image(
 	outputName string,
 	// +default=""
 	buildTags string,
+	// lab adds the lab build tag to the payload: the diagnostics of the
+	// silicon test campaigns, which production images do not carry.
+	// +optional
+	lab bool,
 ) (*dagger.Directory, error) {
 	t, err := lookupTarget(target)
 	if err != nil {
@@ -798,6 +840,7 @@ func (m *Cairn) Image(
 	if err != nil {
 		return nil, err
 	}
+	buildTags = withLab(t, buildTags, lab)
 	if t.fstartBoard != "" {
 		out, err := m.fstartOut(ctx, s, t, buildTags, fstart)
 		if err != nil {
@@ -901,6 +944,9 @@ func (m *Cairn) Smoke(
 	fstart *dagger.Directory,
 	// +optional
 	femu *dagger.Directory,
+	// lab boots the image with the lab diagnostics and checks them too.
+	// +optional
+	lab bool,
 ) (string, error) {
 	t, err := lookupTarget(target)
 	if err != nil {
@@ -913,7 +959,7 @@ func (m *Cairn) Smoke(
 	if err != nil {
 		return "", err
 	}
-	out, err := m.fstartOut(ctx, s, t, "", fstart)
+	out, err := m.fstartOut(ctx, s, t, withLab(t, "", lab), fstart)
 	if err != nil {
 		return "", err
 	}
@@ -953,51 +999,70 @@ func (m *Cairn) Smoke(
 	femuArgs := "femu --machine " + t.femuMachine + " --no-trace" +
 		" --max-instructions " + femuMaxInstructions +
 		" --bmc-ncsi dhcp --bmc-eeprom 7:51=/sku.bin"
+	steps := []string{
+		`\ncairn#=help\r`,
+		`DHCP lease=show net\r`,
+		smokeLease + `=net ping 10.0.2.2\r`,
+		smokePing + `=ncsi\r`,
+		smokeNCSI + `=show net\r`,
+	}
+	last := smokeNCSILink
+	if lab {
+		steps = append(steps, last+`=net delay\r`)
+		last = smokeDelay
+	}
+	steps = append(steps,
+		last+`=user list\r`,
+		smokeNoAdmin+`=user add admin Administrator\r`,
+		`New password for admin: =`+redfishPassword+`\r`,
+		`Repeat the password: =`+redfishPassword+`\r`,
+		smokeServing+`=user list\r`,
+		smokeListening+`=redfish off\r`,
+		smokeOptOut+`=config set hostname smoke\r`,
+		`staged: hostname=config save\r`,
+		`settings apply at the next boot=reboot\r`,
+		`Type 'help' for commands.=config get hostname\r`,
+		smokeSaved+`=\r`,
+		`INF network: DHCP lease=user list\r`,
+		smokeDisabled+`=redfish on\r`)
 	dedicated, err := runner.WithExec([]string{"sh", "-c",
-		femuArgs + " --bmc-hostfwd tcp::8443-:443" +
-			` --serial-send '\ncairn#=help\r'` +
-			` --serial-send 'DHCP lease=show net\r'` +
-			` --serial-send '` + smokeLease + `=net ping 10.0.2.2\r'` +
-			` --serial-send '` + smokePing + `=ncsi\r'` +
-			` --serial-send '` + smokeNCSI + `=show net\r'` +
-			` --serial-send '` + smokeNCSILink + `=user list\r'` +
-			` --serial-send '` + smokeNoAdmin + `=user add admin Administrator\r'` +
-			` --serial-send 'New password for admin: =` + redfishPassword + `\r'` +
-			` --serial-send 'Repeat the password: =` + redfishPassword + `\r'` +
-			` --serial-send '` + smokeServing + `=user list\r'` +
-			` --serial-send '` + smokeListening + `=redfish off\r'` +
-			` --serial-send '` + smokeOptOut + `=config set hostname smoke\r'` +
-			` --serial-send 'staged: hostname=config save\r'` +
-			` --serial-send 'network settings apply=reboot\r'` +
-			` --serial-send 'Type '"'"'help'"'"' for commands.=config get hostname\r'` +
-			` --serial-send '` + smokeSaved + `=\r'` +
-			` --serial-send 'INF network: DHCP lease=user list\r'` +
-			` --serial-send '` + smokeDisabled + `=redfish on\r'` +
+		femuArgs + " --bmc-hostfwd tcp::8443-:443" + serialSends(steps) +
 			" /image/*.pflash > /tmp/femu.log 2>&1 &\n" + smokeHTTPS}).
 		Stdout(ctx)
 	if err != nil {
 		return "", err
 	}
 
-	// The same image with the shared port as the management interface: the
-	// lease and the ping come through the NC-SI channel, from the other
-	// network of femu, with the address of MAC1.
-	shared, err := m.fstartOut(ctx, s, t, "mgmt_shared", fstart)
-	if err != nil {
-		return "", err
+	// The shared port selected in the store of the same image: the setting
+	// has to survive the reboot, and the lease and the ping then come through
+	// the NC-SI channel, from the other network of femu, with the address of
+	// MAC1.
+	steps = []string{
+		`\ncairn#=help\r`,
+		`DHCP lease=config set mgmt_iface shared\r`,
+		`staged: mgmt_iface=config save\r`,
+		`settings apply at the next boot=reboot\r`,
+		`DHCP lease=show net\r`,
+		smokeSharedMAC + `=net ping 10.0.3.2\r`,
+		smokePing + `=config get mgmt_iface\r`,
 	}
-	sharedOut, err := runner.WithDirectory("/image", shared).WithExec([]string{"sh", "-c",
-		femuArgs +
-			` --serial-send '\ncairn#=help\r'` +
-			` --serial-send 'DHCP lease=show net\r'` +
-			` --serial-send '` + smokeSharedMAC + `=net ping 10.0.3.2\r'` +
-			` --serial-send '` + smokePing + `=reboot\r'` +
-			" --expect-serial '" + smokeBanner + "' /image/*.pflash 2>&1"}).
+	sharedOut, err := runner.WithExec([]string{"sh", "-c",
+		femuArgs + serialSends(steps) + " --expect-serial '" + smokeSharedSaved + "' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 	if err != nil {
 		return "", err
 	}
 	return dedicated + "\n--- shared ---\n" + sharedOut, nil
+}
+
+// serialSends renders femu --serial-send options, each waiting for the console
+// text before the = of its step and typing what follows.
+func serialSends(steps []string) string {
+	var b strings.Builder
+	for _, step := range steps {
+		b.WriteString(" --serial-send '" + strings.ReplaceAll(step, "'", `'"'"'`) + "'")
+	}
+	return b.String()
 }
 
 // smokeHTTPS is the shell script that waits for the second boot of the femu in
@@ -1059,10 +1124,17 @@ func (m *Cairn) Ci(
 	}
 	var out string
 	for _, name := range targetNames {
-		if _, err := m.elf(targets[name], s).Sync(ctx); err != nil {
+		if _, err := m.elf(targets[name], s, false).Sync(ctx); err != nil {
 			return "", fmt.Errorf("build %s: %w", name, err)
 		}
 		out += "build " + name + ": ok\n"
+		if !targets[name].lab {
+			continue
+		}
+		if _, err := m.elf(targets[name], s, true).Sync(ctx); err != nil {
+			return "", fmt.Errorf("build %s (lab): %w", name, err)
+		}
+		out += "build " + name + " (lab): ok\n"
 	}
 	if _, err := m.simBinary(s).Sync(ctx); err != nil {
 		return "", fmt.Errorf("build sim: %w", err)

@@ -75,7 +75,8 @@ var mj11Defaults = config.Defaults{
 	MgmtIP:   netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 168, 0, 2}), 24),
 	MgmtMAC:  [6]byte{0x02, 0x00, 0x00, 0x00, 0x00, 0x02},
 
-	MgmtInterface: defaultMgmtInterface,
+	MgmtInterface:  "dedicated",
+	MgmtInterfaces: mjnet.ModeNames(),
 }
 
 // supervisorHeartbeat is how often an idle supervisor loop proves that it
