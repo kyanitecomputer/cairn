@@ -55,13 +55,12 @@ func newStatus(cfg Config) Status {
 	return Status{Mode: cfg.Mode, MAC: cfg.dedicatedMAC(), Fallback: cfg.Static}
 }
 
-// Format renders the status for a console, one fact per line.
+// Format renders the status for a console, one fact per line. The address
+// comes before the ports because it is on whichever port is active, which the
+// dedicated port's lines would otherwise suggest it is not.
 func (s Status) Format() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Mode:      %s, the management address is on the %s port\n", s.Mode, PortName(s.Active))
-	fmt.Fprintf(&b, "Link:      %s\n", s.linkLine())
-	fmt.Fprintf(&b, "PHY:       %s\n", s.phyLine())
-	fmt.Fprintf(&b, "MAC:       %s (MAC2, RGMII)\n", stdnet.HardwareAddr(s.MAC[:]))
 	fmt.Fprintf(&b, "Address:   %s\n", s.addrLine())
 	if s.Addr.Gateway.IsValid() {
 		fmt.Fprintf(&b, "Gateway:   %s\n", s.Addr.Gateway)
@@ -81,6 +80,9 @@ func (s Status) Format() string {
 	} else if s.Addr.Failed {
 		fmt.Fprintf(&b, "DHCP:      no lease after %d attempts, still trying\n", s.Addr.Attempts)
 	}
+	fmt.Fprintf(&b, "Link:      %s\n", s.linkLine())
+	fmt.Fprintf(&b, "PHY:       %s\n", s.phyLine())
+	fmt.Fprintf(&b, "MAC:       %s (MAC2, RGMII)\n", stdnet.HardwareAddr(s.MAC[:]))
 	if s.MACRunning {
 		f := s.Frames
 		fmt.Fprintf(&b, "TX:        %d frames, %d bytes, %d refused (ring full)\n", f.TxFrames, f.TxBytes, f.TxBusy)
