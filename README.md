@@ -32,11 +32,16 @@ target/ast2700-dcscm-evb/   AST2700 DC-SCM PLATFORM code. Everything hardware-sp
   chassis/                    baseboard-management driver (implements pkg/bmcdev.Chassis; stub)
 
 target/gigabyte-mj11-ec1-bmc/  Gigabyte MJ11-EC1 BMC (AST2500, ARM1176JZ-S) PLATFORM code,
-                              booted by fstart; console-first (no network yet)
+                              booted by fstart; console-first, with Redfish over HTTPS
+
+target/sim/                 The MJ11 wiring on the host (GOOS=linux): fake board, RAM store,
+                              host sockets. For developing and testing what sits on the BMC.
 
 pkg/                        SHAREABLE across cairn targets; hardware-agnostic (deps on interfaces).
   bmcdev/                     baseboard-management interface + shared value types
+  bmccmd/                     the console shell and the show, config and power commands
   config/                     typed configuration layer (Defaults + Normalize pattern)
+  redfishunit/                Redfish accounts, device certificates, service and console commands
 
 .dagger/                    Dagger CI/build module
 ```
@@ -120,6 +125,36 @@ dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 # wait for the next boot.
 dagger call smoke
 ```
+
+## Host simulator
+
+`target/sim` runs Cairn on the host, with the services, console and Redfish of
+the MJ11 and a fake board (`pkg/redfishbmc/redfishtest`): identity, a DHCP
+lease, a few log records, and a chassis whose power you set with `power on|off`.
+The store is a scree volume in RAM, so the configuration and the accounts are
+gone when it exits. It exists to develop and test what sits on top of the BMC,
+such as the Redfish validators and the web UI, without a board.
+
+```bash
+# in a checkout next to core, redfish, scree and the other repositories of go.work
+go run ./target/sim -admin admin
+
+# or in a container
+CAIRN_SIM_ADMIN_PASSWORD=... dagger call sim --password env:CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
+```
+
+The console is on the terminal, as on the serial port of the board. HTTPS is
+on https://127.0.0.1:8443 (`-listen` changes it) with the post-quantum
+certificates of the board, kept in `$XDG_CACHE_HOME/cairn-sim` (`~/.cache/cairn-sim`)
+so that a browser exception survives a restart; `-ca-out file` writes them for
+clients that verify them. `-admin <name>` creates an Administrator at start,
+with the password of `$CAIRN_SIM_ADMIN_PASSWORD` or one typed on the terminal.
+Without it the sim behaves like the board: Redfish stays closed until you make
+an administrator with `user add`. `reboot` exits the sim.
+
+`GOWORK=off go run ./target/sim` does not work: `go.mod` does not list core,
+redfish, scree and the other Kyanite modules, as they come from the workspace
+(`go.work`, or the one that Dagger writes) until they are published.
 
 ## Module
 

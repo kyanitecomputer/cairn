@@ -35,6 +35,8 @@
 //	dagger call image --bmc-pb ../bmc-pb --silicon a1 export --path ./out
 //	dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 //	dagger call smoke                                  # boot the MJ11 image in femu
+//	dagger call sim --password env:CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
+//	                                                   # the host simulator on https://localhost:8443
 //
 // Only the AST2700-A1 image needs --bmc-pb (the non-redistributable vendor
 // prebuilts).
@@ -160,6 +162,9 @@ const (
 	// redfishPassword is the password of the administrator the validators log
 	// in with, on a host fake and on the emulated BMC alike.
 	redfishPassword = "correct horse battery"
+
+	// simPort is the port the host simulator serves HTTPS on in its container.
+	simPort = 8443
 )
 
 // buildTarget is one cairn firmware target: the main package and how the
@@ -457,14 +462,15 @@ func (m *Cairn) Test(
 		WithExec([]string{"go", "test", "-tags", "user_linux", "./..."}).
 		// The MJ11 image leaves HTTP/2 out, and what its listener offers
 		// depends on that.
-		WithExec([]string{"go", "test", "-tags", "user_linux,nethttpomithttp2", "./pkg/redfishbmc/"}).
+		WithExec([]string{"go", "test", "-tags", "user_linux,nethttpomithttp2", "./pkg/redfishbmc/", "./pkg/redfishunit/", "./target/sim/"}).
 		Stdout(ctx)
 }
 
 // Lint runs golangci-lint with the organization's shared configuration, and
 // commentcheck. golangci-lint analyzes the host build (user_linux tag), the
 // GOOS=tamago build of every target, which sees the files the host build
-// leaves out, and tools/imgtools, a module of its own.
+// leaves out, the simulator without HTTP/2, and tools/imgtools, a module of its
+// own.
 func (m *Cairn) Lint(
 	ctx context.Context,
 	// +defaultPath="."
@@ -539,6 +545,14 @@ func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
 		}
 		out += "golangci-lint " + name + ": ok\n"
 	}
+
+	// The simulator is built without HTTP/2 too, and has files for that.
+	simTags := host.
+		WithExec([]string{"golangci-lint", "run", "--build-tags", "user_linux,nethttpomithttp2", "--config", config, "./target/sim/..."})
+	if _, err := simTags.Sync(ctx); err != nil {
+		return "", fmt.Errorf("golangci-lint (sim without HTTP/2): %w", err)
+	}
+	out += "golangci-lint sim without HTTP/2: ok\n"
 
 	imgtools := ctr.
 		WithWorkdir("/build/cairn/tools/imgtools").
@@ -993,8 +1007,9 @@ kill $femu
 cat /tmp/femu.log
 `
 
-// Ci runs the full pipeline: build every target's ELF, run the host unit tests,
-// lint, and the Redfish validators against the host build of the provider set.
+// Ci runs the full pipeline: build every target's ELF and the host simulator,
+// run the host unit tests, lint, and the Redfish validators against the host
+// build of the provider set.
 func (m *Cairn) Ci(
 	ctx context.Context,
 	// +defaultPath="."
@@ -1032,6 +1047,10 @@ func (m *Cairn) Ci(
 		}
 		out += "build " + name + ": ok\n"
 	}
+	if _, err := m.simBinary(s).Sync(ctx); err != nil {
+		return "", fmt.Errorf("build sim: %w", err)
+	}
+	out += "build sim: ok\n"
 	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish); err != nil {
 		return "", fmt.Errorf("test: %w", err)
 	}
@@ -1120,6 +1139,73 @@ tail -n 3 /reports/validate.log
 		WithExec([]string{"mkdir", "-p", "/reports"}).
 		WithExec([]string{"bash", "-c", script}).
 		Directory("/reports")
+}
+
+// simBinary builds the host simulator as a static binary. It leaves HTTP/2
+// out like the image of the board, so that clients negotiate what they would
+// with the BMC.
+func (m *Cairn) simBinary(s *sources) *dagger.File {
+	return m.base(s).
+		WithEnvVariable("GOOS", "linux").
+		WithEnvVariable("GOARCH", "amd64").
+		WithEnvVariable("CGO_ENABLED", "0").
+		WithoutEnvVariable("GOARM").
+		WithExec([]string{"mkdir", "-p", "/out"}).
+		WithExec([]string{"go", "build", "-trimpath", "-tags", "nethttpomithttp2", "-o", "/out/cairn-sim", "./target/sim"}).
+		File("/out/cairn-sim")
+}
+
+// Sim returns the host simulator of the MJ11 BMC as a service: the services,
+// the Redfish API and the fake board of the target, over the same
+// post-quantum HTTPS, with an administrator that exists from the start. Its
+// device certificates are kept between runs, so that a browser exception for
+// them stays valid. Run it with
+//
+//	dagger call sim --password env:CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
+//
+// and open https://localhost:8443/redfish/v1/. The console of the simulator
+// needs a terminal; `go run ./target/sim` has one.
+func (m *Cairn) Sim(
+	ctx context.Context,
+	// +defaultPath="."
+	src *dagger.Directory,
+	// password of the administrator.
+	password *dagger.Secret,
+	// name of the administrator.
+	// +default="admin"
+	admin string,
+	// +optional
+	tamago *dagger.Directory,
+	// +optional
+	core *dagger.Directory,
+	// +optional
+	scree *dagger.Directory,
+	// +optional
+	natsServer *dagger.Directory,
+	// +optional
+	aspeedGo *dagger.Directory,
+	// +optional
+	lneto *dagger.Directory,
+	// +optional
+	schema *dagger.Directory,
+	// +optional
+	dmtf *dagger.Directory,
+	// +optional
+	redfish *dagger.Directory,
+) (*dagger.Service, error) {
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	if err != nil {
+		return nil, err
+	}
+	return dag.Container().
+		WithFile("/usr/local/bin/cairn-sim", m.simBinary(s)).
+		WithMountedCache("/cache", dag.CacheVolume("cairn-sim-cache")).
+		WithEnvVariable("XDG_CACHE_HOME", "/cache").
+		WithSecretVariable("CAIRN_SIM_ADMIN_PASSWORD", password).
+		WithExposedPort(simPort).
+		AsService(dagger.ContainerAsServiceOpts{
+			Args: []string{"cairn-sim", "-admin", admin, "-listen", fmt.Sprintf("0.0.0.0:%d", simPort)},
+		}), nil
 }
 
 // RedfishValidate runs the DMTF Redfish Service, Interop (OCP Baseline
