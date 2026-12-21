@@ -15,6 +15,8 @@ It shares the `src.kyanite.computer/core` microkernel with `vein`.
 - `target/<platform>/` — platform-specific code and the entry point (`main.go`).
   The AST2700 DC-SCM target is `target/ast2700-dcscm-evb`; the Gigabyte MJ11-EC1
   BMC (AST2500, booted by fstart) is `target/gigabyte-mj11-ec1-bmc`.
+- `target/sim` — the MJ11 wiring on the host (GOOS=linux, fake board, RAM store);
+  see README.
 - `pkg/` — hardware-agnostic, shareable packages (interfaces + value types).
 - `.dagger/` — Dagger CI/build module.
 
@@ -34,6 +36,8 @@ dagger call test                        # host unit tests (user_linux tag)
 dagger call lint                        # golangci-lint (host and tamago builds) + commentcheck
 dagger call ci                          # build all targets + test + lint (what CI runs)
 dagger call smoke                       # MJ11 image in femu: boot, help, reboot
+dagger call redfish-validate            # DMTF validators against the host sim
+dagger call sim --password env:PW up --ports 8443:8443   # the host sim as a service
 ```
 
 Each target sets its own GOARCH/GOARM, tags and link address (`targets` in
