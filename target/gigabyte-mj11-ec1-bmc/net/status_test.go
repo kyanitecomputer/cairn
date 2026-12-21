@@ -153,3 +153,16 @@ func TestStatusFormatLease(t *testing.T) {
 		t.Errorf("status of a static address:\n%s", got)
 	}
 }
+
+func TestStatusFormatAddressBeforePorts(t *testing.T) {
+	st := Status{
+		Mode: ModeShared, Active: PortShared, Now: time.Now(),
+		Addr:   AddrState{Source: SourceDHCP, Prefix: netip.MustParsePrefix("10.20.30.40/24"), Gateway: netip.MustParseAddr("10.20.30.1")},
+		Shared: &SharedStatus{},
+	}
+	got := st.Format()
+	addr, dedicated, shared := strings.Index(got, "Address:"), strings.Index(got, "MAC2"), strings.Index(got, "Shared:")
+	if addr < 0 || addr > dedicated || addr > shared {
+		t.Errorf("the address is not listed before the ports:\n%s", got)
+	}
+}
