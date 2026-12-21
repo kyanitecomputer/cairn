@@ -120,8 +120,11 @@ const (
 	// smokeSharedSaved is what the shared run ends on: the interface that was
 	// saved before the reboot, which the second boot reads back from the flash.
 	smokeSharedSaved = "shared               (saved)"
-	// smokeDelay is what net delay prints in the lab image.
+	// smokeDelay is what net delay prints in the lab image, and smokeFault
+	// what the log says when the supervisor contained the panic of fault
+	// panic-child there.
 	smokeDelay = "RGMII clock delay (SCU48)"
+	smokeFault = `panicked: injected fault`
 	// smokeLease is what show net prints once femu's DHCP server (10.0.2.2
 	// leases 10.0.2.15/24) answered, and smokePing what net ping prints when
 	// that server answered all three echo requests.
@@ -1009,7 +1012,8 @@ func (m *Cairn) Smoke(
 	last := smokeNCSILink
 	if lab {
 		steps = append(steps, last+`=net delay\r`)
-		last = smokeDelay
+		steps = append(steps, smokeDelay+`=fault panic-child\r`)
+		last = smokeFault
 	}
 	steps = append(steps,
 		last+`=user list\r`,
@@ -1032,6 +1036,9 @@ func (m *Cairn) Smoke(
 	if err != nil {
 		return "", err
 	}
+	if err := checkHelp(dedicated, lab); err != nil {
+		return "", fmt.Errorf("%w\n%s", err, dedicated)
+	}
 
 	// The shared port selected in the store of the same image: the setting
 	// has to survive the reboot, and the lease and the ping then come through
@@ -1053,6 +1060,24 @@ func (m *Cairn) Smoke(
 		return "", err
 	}
 	return dedicated + "\n--- shared ---\n" + sharedOut, nil
+}
+
+// labHelp are the parts of the output of help that belong to the lab build:
+// the lines of its commands, and the net subcommands it adds.
+var labHelp = []string{"\n  fault ", "\n  md ", "\n  mw ", "|delay]"}
+
+// checkHelp reports a lab command that help shows in a production image, or one
+// that it lacks in the lab image.
+func checkHelp(console string, lab bool) error {
+	for _, s := range labHelp {
+		switch shown := strings.Contains(console, s); {
+		case shown && !lab:
+			return fmt.Errorf("smoke: the production image has the lab command %q", strings.TrimSpace(s))
+		case !shown && lab:
+			return fmt.Errorf("smoke: help does not show the lab command %q", strings.TrimSpace(s))
+		}
+	}
+	return nil
 }
 
 // serialSends renders femu --serial-send options, each waiting for the console
@@ -1090,8 +1115,8 @@ cat /tmp/femu.log
 `
 
 // Ci runs the full pipeline: build every target's ELF and the host simulator,
-// run the host unit tests, lint, and the Redfish validators against the
-// simulator.
+// run the host unit tests, lint, the Redfish validators against the simulator,
+// and boot the MJ11 lab image in femu.
 func (m *Cairn) Ci(
 	ctx context.Context,
 	// +defaultPath="."
@@ -1152,7 +1177,14 @@ func (m *Cairn) Ci(
 	if _, err := checkReports(ctx, m.redfishValidate(s), false); err != nil {
 		return "", fmt.Errorf("redfish-validate: %w", err)
 	}
-	return out + "redfish-validate: ok", nil
+	out += "redfish-validate: ok\n"
+	// The plain smoke test of the pipeline boots the production image, which
+	// has no fault injection; the lab image is booted here so that the
+	// diagnostics, and the fault matrix of the resilience gate, stay tested.
+	if _, err := m.Smoke(ctx, src, "gigabyte-mj11-ec1-bmc", revision, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, nil, nil, true); err != nil {
+		return "", fmt.Errorf("smoke (lab): %w", err)
+	}
+	return out + "smoke gigabyte-mj11-ec1-bmc (lab): ok\n", nil
 }
 
 // sitecustomize makes the name of the BMC resolve to the host in Python, for

@@ -34,9 +34,9 @@ dagger call build export --path ./bin   # TamaGo ELF -> bin/cairn.elf
 dagger call build --target gigabyte-mj11-ec1-bmc export --path ./bin
 dagger call test                        # host unit tests (user_linux tag)
 dagger call lint                        # golangci-lint (host and tamago builds) + commentcheck
-dagger call ci                          # build all targets + test + lint (what CI runs)
+dagger call ci                          # build all targets + test + lint + validators + lab smoke (what CI runs)
 dagger call smoke                       # MJ11 image in femu: boot, network, Redfish, config store, reboot
-dagger call smoke --lab                 # the same with the lab diagnostics checked too
+dagger call smoke --lab                 # the lab image: the same plus the diagnostics and fault injection
 dagger call redfish-validate            # DMTF validators against the host sim
 dagger call sim --password env:PW up --ports 8443:8443   # the host sim as a service
 ```
@@ -44,8 +44,9 @@ dagger call sim --password env:PW up --ports 8443:8443   # the host sim as a ser
 Each target sets its own GOARCH/GOARM, tags and link address (`targets` in
 `.dagger/main.go`). The MJ11 image is
 `dagger call image --target gigabyte-mj11-ec1-bmc` (fstart + cairn); `--lab` adds the `lab`
-build tag, which builds in the diagnostics a production image does not carry (new commands
-register themselves from files tagged `lab`, see `console/lab.go`). The A1 SPI image is
+build tag, which builds in what a production image does not carry: diagnostics, raw memory access
+(`md`, `mw`) and fault injection (`fault`). New commands register themselves from files tagged
+`lab`, see `console/lab.go`, and go in `labHelp` in `.dagger/main.go`, which the smoke test checks. The A1 SPI image is
 `dagger call image --bmc-pb <prebuilts> --silicon a1`; the A2 image (vendor-signed
 FLSH container, not reproducible in-container) is `tools/a2/gen-a2-image.sh`.
 
