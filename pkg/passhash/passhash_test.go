@@ -191,3 +191,18 @@ func FuzzInspect(f *testing.F) {
 		}
 	})
 }
+
+func TestDefaultCostAndEarlierHashes(t *testing.T) {
+	d := DefaultConfig()
+	if d.Time != 2 || d.MemoryKiB != 19456 || d.Threads != 1 {
+		t.Fatalf("DefaultConfig = %+v, want t=2 m=19456 p=1", d)
+	}
+	a := mustNew(t, d)
+	old, _ := mustNew(t, Config{Time: 2, MemoryKiB: 8 << 10}).Hash(pw)
+	if !a.Verify(old, pw) {
+		t.Error("a hash of the 8 MiB default no longer verifies")
+	}
+	if _, stale, ok := a.Inspect(old); !ok || !stale {
+		t.Errorf("the 8 MiB hash: stale %v, ok %v, want stale", stale, ok)
+	}
+}
