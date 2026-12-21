@@ -16,8 +16,10 @@ use (
 	.
 	../aspeed-go
 	../core
+	../dmtf
 	../lneto
 	../nats-server
+	../redfish
 	../schema/gen/go
 	../scree
 	../tamago
