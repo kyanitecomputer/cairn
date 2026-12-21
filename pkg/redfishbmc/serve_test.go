@@ -664,3 +664,34 @@ func TestConnectionLimit(t *testing.T) {
 		<-c2
 	})
 }
+
+// TestALPN checks that the server offers h2 only when net/http has it: a
+// client that prefers h2 otherwise negotiates a protocol nobody serves.
+func TestALPN(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newSvcRig(t, nil)
+		r.addAdmin(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := r.run(ctx)
+		synctest.Wait()
+
+		c := tls.Client(r.ln.dial(), &tls.Config{
+			ServerName: "bmc", RootCAs: r.roots, MinVersion: tls.VersionTLS13,
+			NextProtos: []string{"h2", "http/1.1"},
+			Time:       func() time.Time { return certsFrom.Add(24 * time.Hour) },
+		})
+		if err := c.Handshake(); err != nil {
+			t.Fatalf("handshake: %v", err)
+		}
+		want := "http/1.1"
+		if redfishbmc.HTTP2Compiled {
+			want = "h2"
+		}
+		if got := c.ConnectionState().NegotiatedProtocol; got != want {
+			t.Errorf("ALPN = %q, want %q", got, want)
+		}
+		c.Close()
+		cancel()
+		<-done
+	})
+}

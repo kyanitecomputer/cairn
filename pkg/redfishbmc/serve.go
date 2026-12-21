@@ -294,6 +294,12 @@ func (s *Service) serve(ctx context.Context, log *slog.Logger) (served bool, err
 		MaxHeaderBytes:    maxHeader,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 	}
+	if !http2Compiled {
+		// Until golang/go#84268: the server offers h2 in ALPN even when
+		// the build left HTTP/2 out, and h2 clients then hang.
+		srv.Protocols = new(http.Protocols)
+		srv.Protocols.SetHTTP1(true)
+	}
 	s.set(StateListening, nil)
 	log.Info("serving Redfish over HTTPS", "port", s.cfg.Port)
 
