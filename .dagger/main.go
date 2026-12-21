@@ -451,6 +451,9 @@ func (m *Cairn) Test(
 		WithEnvVariable("GOARCH", "amd64").
 		WithoutEnvVariable("GOARM").
 		WithExec([]string{"go", "test", "-tags", "user_linux", "./..."}).
+		// The MJ11 image leaves HTTP/2 out, and what its listener offers
+		// depends on that.
+		WithExec([]string{"go", "test", "-tags", "user_linux,nethttpomithttp2", "./pkg/redfishbmc/"}).
 		Stdout(ctx)
 }
 
