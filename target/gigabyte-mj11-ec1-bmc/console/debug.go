@@ -36,7 +36,7 @@ const (
 func wdtCmd(opt Options) console.Command {
 	return console.Command{
 		Name: "wdt",
-		Help: "wdt — watchdog status; fault stall-root and fault hang test it",
+		Help: "wdt — watchdog status and what feeds it",
 		Run: func(args []string) (string, error) {
 			if len(args) != 0 {
 				return "usage: wdt", nil

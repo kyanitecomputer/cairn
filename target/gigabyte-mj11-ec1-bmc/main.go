@@ -199,7 +199,7 @@ func main() {
 	if err != nil {
 		panic(err) // the timing is a constant
 	}
-	faults := sercon.NewFaults()
+	labSvcs, lab := labSetup(func() *operator.Operator { return op })
 
 	mgmt := startNet(cfg, ident)
 	redfish := startRedfish(cfg, store, flashStore != nil && flashStore.KV() != nil, mgmt, eeprom, ident, logbook)
@@ -208,7 +208,9 @@ func main() {
 		operator.Permanent(logger),
 		operator.PermanentFunc("irq", serviceInterrupts),
 		operator.Permanent(feeder),
-		operator.Permanent(faults),
+	}
+	svcs = append(svcs, labSvcs...)
+	svcs = append(svcs,
 		operator.PermanentFunc("console", sercon.Service(sercon.Options{
 			Cfg:      cfg,
 			Store:    flashStore,
@@ -216,8 +218,7 @@ func main() {
 			Start:    start,
 			Watchdog: wdTimer,
 			Feeder:   feeder,
-			Faults:   faults,
-			Stall:    func(d time.Duration) error { return op.Stall(context.Background(), d) },
+			Lab:      lab,
 			Tree:     func() supervise.Tree { return op.Tree() },
 			Crash:    crashStore,
 			Restart:  crash.Restart,
@@ -225,8 +226,7 @@ func main() {
 			EEPROM:   eeprom,
 			Net:      mgmt,
 			Commands: redfish.Commands(),
-		})),
-	}
+		})))
 	if mgmt != nil {
 		svcs = append(svcs, mgmt.Services()...)
 		svcs = append(svcs, operator.PermanentFunc("redfish", redfish.Service.Run))

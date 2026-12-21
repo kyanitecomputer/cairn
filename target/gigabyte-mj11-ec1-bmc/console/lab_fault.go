@@ -1,4 +1,7 @@
-//go:build tamago
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Copyright (c) The Kyanite Authors
+
+//go:build tamago && lab
 
 package console
 
@@ -14,6 +17,22 @@ import (
 
 	"src.kyanite.computer/core/console"
 )
+
+func init() {
+	labCommands = append(labCommands, func(opt Options) console.Command {
+		lab, _ := opt.Lab.(*LabOptions) // nil if the lab services were not set up: the faults then say so
+		return faultCmd(opt, lab)
+	})
+}
+
+// LabOptions is what the lab build's commands operate on, which main sets up
+// together with the fault service and passes as Options.Lab.
+type LabOptions struct {
+	// Faults runs the faults that the console injects.
+	Faults *Faults
+	// Stall blocks the supervisor loop for a while.
+	Stall func(time.Duration) error
+}
 
 // stallDefault is how long fault stall-root blocks the supervisor loop: more
 // than the watchdog timeout, so that the BMC resets.
@@ -63,7 +82,10 @@ const faultUsage = "usage: fault panic-child|goexit-child|stall-root [seconds]|h
 //	hang:        the same, for a CPU that never yields
 //	fatal, exit, panic-unguarded: the runtime cannot recover, the crash is
 //	             recorded and the BMC resets
-func faultCmd(opt Options) console.Command {
+func faultCmd(opt Options, lab *LabOptions) console.Command {
+	if lab == nil {
+		lab = &LabOptions{Faults: NewFaults(), Stall: func(time.Duration) error { return errors.New("no supervisor to stall") }}
+	}
 	return console.Command{
 		Name: "fault",
 		Help: "fault panic-child|goexit-child|stall-root|hang|fatal|exit|panic-unguarded — inject a fault",
@@ -79,9 +101,9 @@ func faultCmd(opt Options) console.Command {
 			}
 			switch args[0] {
 			case "panic-child":
-				return "panic injected in the child faults", opt.Faults.inject(func() { panic("injected fault") })
+				return "panic injected in the child faults", lab.Faults.inject(func() { panic("injected fault") })
 			case "goexit-child":
-				return "runtime.Goexit injected in the child faults", opt.Faults.inject(runtime.Goexit)
+				return "runtime.Goexit injected in the child faults", lab.Faults.inject(runtime.Goexit)
 			case "stall-root":
 				d := stallDefault
 				if len(args) == 2 {
@@ -91,25 +113,25 @@ func faultCmd(opt Options) console.Command {
 					}
 					d = time.Duration(sec) * time.Second
 				}
-				if err := opt.Stall(d); err != nil {
+				if err := lab.Stall(d); err != nil {
 					return "", err
 				}
 				return fmt.Sprintf("the supervisor loop is blocked for %s, the watchdog expires in %s",
 					d, opt.Watchdog.Remaining().Round(time.Second)), nil
 			case "hang":
 				return "the CPU hangs in the child faults, the watchdog expires",
-					opt.Faults.inject(func() {
+					lab.Faults.inject(func() {
 						for { //nolint:revive,staticcheck // the fault is a CPU that never yields, so the watchdog has to expire
 						}
 					})
 			case "fatal":
 				return "unlock of an unlocked mutex in the child faults",
-					opt.Faults.inject(func() {
+					lab.Faults.inject(func() {
 						var mu sync.Mutex
 						mu.Unlock()
 					})
 			case "exit":
-				return "os.Exit(3) in the child faults", opt.Faults.inject(func() { os.Exit(3) })
+				return "os.Exit(3) in the child faults", lab.Faults.inject(func() { os.Exit(3) })
 			case "panic-unguarded":
 				time.AfterFunc(0, func() { panic("injected panic in a goroutine of the runtime timer") })
 				return "panic injected in a timer callback, which the supervisor does not guard", nil
