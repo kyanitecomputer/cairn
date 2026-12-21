@@ -30,7 +30,7 @@ type Options struct {
 func Command(ed *config.Editor, opt Options) console.Command {
 	return console.Command{
 		Name: "config",
-		Help: "config [get|set|unset|save|discard] — system configuration (hostname, mgmt_ip, mgmt_mac); set stages, save writes",
+		Help: "config [get|set|unset|save|discard] — system configuration (hostname, mgmt_ip, mgmt_mac, mgmt_iface); set stages, save writes",
 		Complete: func(prev []string, _ string) []string {
 			switch {
 			case len(prev) == 0:
@@ -127,8 +127,8 @@ func save(ed *config.Editor, opt Options) (string, error) {
 	if !opt.Persistent {
 		b.WriteString("\nthe store is volatile: these are lost at the next boot")
 	}
-	if len(saved) > 0 {
-		b.WriteString("\nnetwork settings apply at the next address cycle")
+	if opt.Persistent && len(saved) > 0 {
+		b.WriteString("\nnetwork settings apply at the next boot")
 	}
 	return b.String(), nil
 }

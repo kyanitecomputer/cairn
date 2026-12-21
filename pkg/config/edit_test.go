@@ -22,6 +22,8 @@ func newManager(t *testing.T) *Manager {
 		Hostname: "mj11",
 		MgmtIP:   netip.MustParsePrefix("192.168.0.2/24"),
 		MgmtMAC:  [6]byte{0xd8, 0x5e, 0xd3, 0x12, 0x3f, 0x13},
+
+		MgmtInterfaces: []string{"dedicated", "shared", "failover"},
 	})
 }
 
@@ -50,6 +52,7 @@ func TestEditorSetRejects(t *testing.T) {
 		{SettingMgmtMAC, "01:00:5e:00:00:01", ErrInvalidValue},
 		{SettingMgmtMAC, "00:00:00:00:00:00", ErrInvalidValue},
 		{SettingMgmtMAC, "d8:5e:d3:12:3f", ErrInvalidValue},
+		{SettingMgmtIface, "sahred", ErrInvalidValue},
 		{SettingMgmtMAC, "zz:5e:d3:12:3f:13", ErrInvalidValue},
 	}
 	for _, tt := range tests {
@@ -70,6 +73,7 @@ func TestEditorStagesUntilSave(t *testing.T) {
 		{SettingHostname, "BMC-One.Example"},
 		{SettingMgmtIP, "10.1.2.3/23"},
 		{SettingMgmtMAC, "02:AA:BB:CC:DD:EE"},
+		{SettingMgmtIface, "Failover"},
 	} {
 		if err := ed.Set(kv[0], kv[1]); err != nil {
 			t.Fatal(err)
@@ -85,7 +89,7 @@ func TestEditorStagesUntilSave(t *testing.T) {
 	if err != nil || !slices.Equal(saved, Settings()) {
 		t.Fatalf("Save = %v, %v", saved, err)
 	}
-	if m.Hostname() != "bmc-one.example" || m.MgmtIP().String() != "10.1.2.3/23" || macString(m.MgmtMAC()) != "02:aa:bb:cc:dd:ee" {
+	if m.Hostname() != "bmc-one.example" || m.MgmtIP().String() != "10.1.2.3/23" || macString(m.MgmtMAC()) != "02:aa:bb:cc:dd:ee" || m.MgmtInterface() != "failover" {
 		t.Errorf("after save: %s", m.SystemSummary())
 	}
 	if len(ed.Pending()) != 0 {
@@ -161,11 +165,11 @@ func FuzzSettings(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, v string) {
 		for _, s := range settings {
-			canon, err := s.canon(v)
+			canon, err := s.canon(newManager(t), v)
 			if err != nil {
 				continue
 			}
-			again, err := s.canon(canon)
+			again, err := s.canon(newManager(t), canon)
 			if err != nil || again != canon {
 				t.Fatalf("%s: canon(%q) = %q, canon of that = %q, %v", s.name, v, canon, again, err)
 			}

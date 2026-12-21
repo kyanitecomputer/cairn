@@ -53,6 +53,9 @@ type Defaults struct {
 	// MgmtInterface names the port that carries the management address. The
 	// platform defines the names; "dedicated" is the default.
 	MgmtInterface string
+	// MgmtInterfaces lists the names the platform accepts for the setting;
+	// empty if it has a single management interface.
+	MgmtInterfaces []string
 	// RedfishOff is the factory opt-out of Redfish: the zero value leaves it
 	// on, which opens HTTPS once an administrator exists and the network has
 	// an address.

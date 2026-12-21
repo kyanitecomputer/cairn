@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 
@@ -18,6 +19,9 @@ const (
 	SettingHostname = "hostname"
 	SettingMgmtIP   = "mgmt_ip"
 	SettingMgmtMAC  = "mgmt_mac"
+	// SettingMgmtIface is the port that carries the management address, one
+	// of [Defaults.MgmtInterfaces]. Platforms read it once at boot.
+	SettingMgmtIface = "mgmt_iface"
 )
 
 // Errors returned by [Editor].
@@ -33,14 +37,15 @@ type setting struct {
 	name string
 	key  string // key in the store
 	// canon checks a value and returns it in the form that is stored.
-	canon func(string) (string, error)
+	canon func(*Manager, string) (string, error)
 	get   func(*Manager) string
 }
 
 var settings = []setting{
-	{SettingHostname, "sys.hostname", canonHostname, (*Manager).Hostname},
-	{SettingMgmtIP, "sys.mgmt_ip", canonPrefix, func(m *Manager) string { return m.MgmtIP().String() }},
-	{SettingMgmtMAC, "sys.mgmt_mac", canonMAC, func(m *Manager) string { return macString(m.MgmtMAC()) }},
+	{SettingHostname, "sys.hostname", plain(canonHostname), (*Manager).Hostname},
+	{SettingMgmtIP, "sys.mgmt_ip", plain(canonPrefix), func(m *Manager) string { return m.MgmtIP().String() }},
+	{SettingMgmtMAC, "sys.mgmt_mac", plain(canonMAC), func(m *Manager) string { return macString(m.MgmtMAC()) }},
+	{SettingMgmtIface, "sys.mgmt_iface", canonIface, (*Manager).MgmtInterface},
 }
 
 // Settings returns the names of the settings, in the order they are saved.
@@ -68,6 +73,24 @@ const (
 	maxLabel    = 63
 	maxHostname = 253
 )
+
+// plain adapts a check that needs nothing from the platform.
+func plain(f func(string) (string, error)) func(*Manager, string) (string, error) {
+	return func(_ *Manager, v string) (string, error) { return f(v) }
+}
+
+// canonIface accepts only the interface names the platform declared, because
+// a name it does not know would only show at the next boot.
+func canonIface(m *Manager, v string) (string, error) {
+	v = strings.ToLower(v)
+	if slices.Contains(m.def.MgmtInterfaces, v) {
+		return v, nil
+	}
+	if len(m.def.MgmtInterfaces) == 0 {
+		return "", fmt.Errorf("%w: this platform has a single management interface", ErrInvalidValue)
+	}
+	return "", fmt.Errorf("%w: %q is not one of %s", ErrInvalidValue, v, strings.Join(m.def.MgmtInterfaces, ", "))
+}
 
 func canonHostname(v string) (string, error) {
 	v = strings.ToLower(v)
@@ -189,6 +212,8 @@ func (e *Editor) defaultValue(s setting) string {
 		return e.m.def.Hostname
 	case SettingMgmtIP:
 		return e.m.def.MgmtIP.String()
+	case SettingMgmtIface:
+		return e.m.def.MgmtInterface
 	default:
 		return macString(e.m.def.MgmtMAC)
 	}
@@ -211,7 +236,7 @@ func (e *Editor) Set(name, value string) error {
 	if err != nil {
 		return err
 	}
-	canon, err := s.canon(value)
+	canon, err := s.canon(e.m, value)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
