@@ -2,7 +2,7 @@
 // Copyright (c) The Kyanite Authors
 
 // Package redfishunit assembles what a BMC target needs to offer Redfish over
-// post-quantum HTTPS: the account database, the device certificates, the
+// post-quantum HTTPS: the account store, the device certificates, the
 // service that listens once an administrator exists, and the console commands
 // that manage the accounts and opt out of the service.
 //
@@ -18,23 +18,32 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"time"
 
+	"src.kyanite.computer/cairn/pkg/accountstore"
 	"src.kyanite.computer/cairn/pkg/blobkv"
 	"src.kyanite.computer/cairn/pkg/config"
-	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/usercmd"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/cryptopolicy"
+	"src.kyanite.computer/core/identity"
+	"src.kyanite.computer/core/passhash"
 	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/auth"
 )
 
-// accountsKey is where the account database is kept in the store.
-const accountsKey = "redfish.accounts"
+const (
+	// identityNamespace is the namespace of the store that holds the
+	// accounts, one record each.
+	identityNamespace = "identity"
+	// legacyAccountsKey is where the first releases kept the accounts, as a
+	// single blob of the configuration namespace.
+	legacyAccountsKey = "redfish.accounts"
+)
 
 // Errors returned by [Config.Normalize].
 var (
@@ -46,7 +55,9 @@ var (
 type Config struct {
 	// Cfg is the system configuration, which says whether Redfish is on.
 	Cfg *config.Manager
-	// Store keeps the accounts and, unless Certs is set, the certificates.
+	// Store keeps the accounts, in a namespace of their own, and unless
+	// Certs is set, the certificates. Its pages must hold an account with its
+	// SSH keys: a RAM store needs cfgstore.OpenRAMPage with MaxRAMPageSize.
 	// Nil keeps the accounts in RAM.
 	Store *cfgstore.Store
 	// Kept says whether Store survives a restart, as a flash store does and a
@@ -114,8 +125,11 @@ func (c *Config) Normalize() error {
 type Unit struct {
 	// Service is the Redfish service, nil when the BMC has no network.
 	Service *redfishbmc.Service
-	// Accounts is the account database.
-	Accounts *auth.Accounts
+	// Accounts is the account store as Redfish and the console use it.
+	Accounts auth.AccountStore
+	// Identity is the account store itself, for the surfaces that are not
+	// Redfish.
+	Identity *identity.Store
 	// Users is the console command that manages the accounts.
 	Users console.Command
 	// Toggle is the console command that opts out of the service.
@@ -150,15 +164,19 @@ func New(cfg Config) (*Unit, error) {
 		}
 	}
 	persistent := cfg.Kept && blobs != nil
-	accounts, err := openAccounts(log, blobs, hasher, &persistent)
+	id, err := openIdentity(log, cfg.Store, hasher, &persistent)
 	if err != nil {
 		return nil, err
+	}
+	if blobs != nil {
+		dropLegacyAccounts(log, blobs, persistent && id.HasEnabledAdmin())
 	}
 	if !persistent {
 		warnVolatile(log, cfg.Certs != nil)
 	}
 
-	u := &Unit{Accounts: accounts}
+	accounts := accountstore.Store{ID: id}
+	u := &Unit{Accounts: accounts, Identity: id}
 	status := func() string { return "network not started" }
 	if cfg.Platform != nil {
 		h, err := redfishbmc.New(*cfg.Platform, accounts)
@@ -184,6 +202,8 @@ func New(cfg Config) (*Unit, error) {
 	}
 	u.Users = usercmd.Command(usercmd.Options{
 		Accounts:   accounts,
+		Damaged:    id.Damaged,
+		Remove:     id.RemoveDamaged,
 		Prompt:     cfg.Prompt,
 		Say:        cfg.Say,
 		Notify:     notify,
@@ -266,20 +286,66 @@ func onOff(on bool) string {
 	return "off"
 }
 
-// openAccounts opens the account database in blobs, or in RAM when there is
-// no store or it cannot be read; persistent is cleared then. A database that
-// is there but unreadable is not replaced: the next save is the user's, who
-// has been told.
-func openAccounts(log *slog.Logger, blobs *blobkv.Store, hasher *passhash.Argon2id, persistent *bool) (*auth.Accounts, error) {
-	if blobs != nil {
-		a, err := auth.NewAccountsWith(blobkv.Value{Store: blobs, Name: accountsKey}, hasher)
+// openIdentity opens the account store in a namespace of store, or in RAM
+// when there is no store or it cannot be read; persistent is cleared then.
+// Accounts that are stored but unreadable are not replaced: they are left out
+// until the user deletes them.
+func openIdentity(log *slog.Logger, store *cfgstore.Store, hasher identity.Hasher, persistent *bool) (*identity.Store, error) {
+	cfg := identity.DefaultConfig()
+	cfg.Hasher = hasher
+	cfg.Audit = accountstore.NewAudit().Log
+	if store != nil {
+		id, err := openNamespace(cfg, store)
 		if err == nil {
-			return a, nil
+			logDamaged(log, id.Damaged())
+			return id, nil
 		}
-		log.Error("account database unreadable, accounts are kept in RAM only", "err", err)
+		log.Error("account store unreadable, accounts are kept in RAM only", "err", err)
 		*persistent = false
 	}
-	return auth.NewAccountsWith(&auth.Memory{}, hasher)
+	cfg.Storage = &identity.Memory{}
+	return identity.New(cfg)
+}
+
+func openNamespace(cfg identity.Config, store *cfgstore.Store) (*identity.Store, error) {
+	ns, err := store.Namespace(identityNamespace)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Storage = identity.NewKVStorage(ns)
+	return identity.New(cfg)
+}
+
+// logDamaged says what of the account store cannot be read and what follows.
+func logDamaged(log *slog.Logger, keys []string) {
+	accounts := len(keys)
+	if slices.Contains(keys, identity.PolicyKey) {
+		accounts--
+		log.Error("the stored account settings are unreadable: the defaults hold, with Basic authentication disabled, until they are set again or user repair saves these")
+	}
+	if accounts > 0 {
+		log.Error("stored accounts are unreadable and left out: user repair deletes them", "count", accounts)
+	}
+}
+
+// dropLegacyAccounts deletes the accounts of the first releases, which are
+// not carried over, once they are replaced: a kept store has an enabled
+// Administrator. Until then an earlier image still finds them.
+func dropLegacyAccounts(log *slog.Logger, blobs *blobkv.Store, replaced bool) {
+	data, err := blobs.Load(legacyAccountsKey)
+	switch {
+	case err != nil:
+		log.Error("cannot read the accounts of an earlier version, they stay in the store", "err", err)
+	case data == nil:
+	case !replaced:
+		log.Warn("the accounts of an earlier version are not used: create an administrator with user add on this console, until then Redfish stays off")
+	default:
+		if err := blobs.Delete(legacyAccountsKey); err != nil {
+			log.Error("cannot delete the accounts of an earlier version", "err", err)
+			return
+		}
+		log.Info("the accounts of an earlier version were deleted, as they are replaced")
+	}
 }
 
 // certConfig is the certificate set of the BMC: the pqtls defaults, kept in

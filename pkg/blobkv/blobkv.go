@@ -270,16 +270,3 @@ func (s *Store) Delete(name string) error {
 	s.sweep(name)
 	return nil
 }
-
-// Value is one name of a store, as the Load and Save of an account database
-// or another single value that wants a small interface.
-type Value struct {
-	Store *Store
-	Name  string
-}
-
-// Load returns the value, nil when none is stored.
-func (v Value) Load() ([]byte, error) { return v.Store.Load(v.Name) }
-
-// Save replaces the value.
-func (v Value) Save(data []byte) error { return v.Store.Save(v.Name, data) }

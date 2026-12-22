@@ -156,6 +156,20 @@ an administrator with `user add`. `reboot` exits the sim.
 redfish, scree and the other Kyanite modules, as they come from the workspace
 (`go.work`, or the one that Dagger writes) until they are published.
 
+## Accounts after an update
+
+Redfish needs an administrator, which only the serial console can create first:
+`user add <name> Administrator`. The accounts of images before the shared
+account store (`core/identity`) are not carried over, so after an update from
+one of these Redfish stays off until that is done: do not install it remotely
+without access to the console. The old accounts stay in the flash, unused,
+until the first start with a new administrator, and an earlier image finds
+them until then. An image from before the update leaves the new accounts
+alone: they are back, also those deleted meanwhile, once the newer one runs.
+
+A right password makes its address known for the account for a week, until a
+restart. Others who guess at the name then cannot delay logins from there.
+
 ## Module
 
 ```

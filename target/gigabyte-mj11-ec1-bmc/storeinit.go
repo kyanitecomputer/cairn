@@ -48,7 +48,7 @@ func openStore(wd *watchdog.Timer) (*mjstore.Store, *cfgstore.Store) {
 		slog.Info("flash map: "+line, attrs)
 	}
 	ram := func() *cfgstore.Store {
-		kv, err := cfgstore.OpenRAM(2 * 1024 * 1024)
+		kv, err := cfgstore.OpenRAMPage(2*1024*1024, cfgstore.MaxRAMPageSize)
 		if err != nil {
 			slog.Error("cfg: RAM store unavailable", "err", err)
 		}

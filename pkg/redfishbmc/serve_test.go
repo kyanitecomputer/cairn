@@ -19,11 +19,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
 	"src.kyanite.computer/core/cryptopolicy"
 	"src.kyanite.computer/core/operator"
+	"src.kyanite.computer/core/passhash"
 	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/redfish/auth"
 )
