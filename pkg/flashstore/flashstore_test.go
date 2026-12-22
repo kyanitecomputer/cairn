@@ -16,6 +16,35 @@ import (
 
 var errRead = errors.New("test read error")
 
+// chip is a flash chip with this ID.
+type chip [3]byte
+
+func (c chip) ReadID() [3]byte { return c }
+
+var present = chip{0xc2, 0x25, 0x3a}
+
+// deadBus reads as blank until its chip is asked for the ID, which brings the
+// bus back.
+type deadBus struct {
+	blkdev.BlockDevice
+	back bool
+}
+
+func (d *deadBus) ReadAt(block, off int, dst []byte) error {
+	if !d.back {
+		for i := range dst {
+			dst[i] = 0xff
+		}
+		return nil
+	}
+	return d.BlockDevice.ReadAt(block, off, dst)
+}
+
+func (d *deadBus) ReadID() [3]byte {
+	d.back = true
+	return present
+}
+
 // unreadable fails every read of its first superblock.
 type unreadable struct{ blkdev.BlockDevice }
 
@@ -91,7 +120,7 @@ func TestMountOrFormatBlank(t *testing.T) {
 				used = tt.wrap(dev)
 			}
 
-			formatted, err := MountOrFormatBlank("test", used, "a console command")
+			formatted, err := MountOrFormatBlank("test", used, present, "a console command")
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("MountOrFormatBlank() error = %v, want %v", err, tt.wantErr)
 			}
@@ -112,6 +141,66 @@ func TestMountOrFormatBlank(t *testing.T) {
 				t.Fatalf("namespace kept present = %v, want %v", ok, tt.wantEntry)
 			}
 		})
+	}
+}
+
+func TestDeadBusIsNotFormatted(t *testing.T) {
+	flash, err := ramnor.New(driver.Geometry{TotalSize: 16 * 4096, EraseBlockSize: 4096, PageSize: 256, EraseValue: 0xff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := blkdev.NewNOR(flash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Format(dev); err != nil {
+		t.Fatal(err)
+	}
+	before := readAll(t, flash)
+	for _, id := range []chip{{}, {0xff, 0xff, 0xff}} {
+		if formatted, err := MountOrFormatBlank("test", &deadBus{BlockDevice: dev}, id, ""); formatted || !errors.Is(err, ErrNoChip) {
+			t.Errorf("MountOrFormatBlank() with ID %x = %v, %v, want %v", id, formatted, err, ErrNoChip)
+		}
+	}
+	bus := &deadBus{BlockDevice: dev}
+	if formatted, err := MountOrFormatBlank("test", bus, bus, ""); formatted || err != nil {
+		t.Errorf("MountOrFormatBlank() on a bus that comes back = %v, %v, want a mounted volume", formatted, err)
+	}
+	if !bytes.Equal(readAll(t, flash), before) {
+		t.Error("the volume was changed")
+	}
+}
+
+// flaky fails its first reads.
+type flaky struct {
+	blkdev.BlockDevice
+	failures, reads int
+}
+
+func (d *flaky) ReadAt(_, _ int, dst []byte) error {
+	d.reads++
+	if d.reads <= d.failures {
+		return errRead
+	}
+	dst[0] = 1
+	return nil
+}
+
+func TestRetryReads(t *testing.T) {
+	tests := []struct {
+		failures, wantReads int
+		wantErr             error
+	}{
+		{0, 1, nil},
+		{readTries - 1, readTries, nil},
+		{readTries, readTries, errRead},
+	}
+	for _, tt := range tests {
+		dev, dst := &flaky{failures: tt.failures}, make([]byte, 1)
+		err := RetryReads(dev).ReadAt(0, 0, dst)
+		if !errors.Is(err, tt.wantErr) || dev.reads != tt.wantReads || (err == nil) != (dst[0] == 1) {
+			t.Errorf("%d failures: error %v after %d reads, want %v after %d", tt.failures, err, dev.reads, tt.wantErr, tt.wantReads)
+		}
 	}
 }
 

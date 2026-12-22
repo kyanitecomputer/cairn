@@ -154,7 +154,7 @@ func Attach(cfg Config) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: geometry: %w", err)
 	}
-	return &Store{cfg: cfg, nor: nor, win: win, dev: dev}, nil
+	return &Store{cfg: cfg, nor: nor, win: win, dev: flashstore.RetryReads(dev)}, nil
 }
 
 // Mount mounts the volume, formatting the area if it is blank, and opens the
@@ -165,7 +165,7 @@ func (s *Store) Mount() error {
 	if s.kv != nil {
 		return ErrMounted
 	}
-	formatted, err := flashstore.MountOrFormatBlank("config", s.dev, "store format")
+	formatted, err := flashstore.MountOrFormatBlank("config", s.dev, s.nor, "store format")
 	if err != nil {
 		return err
 	}

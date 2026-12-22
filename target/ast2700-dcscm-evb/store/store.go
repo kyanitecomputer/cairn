@@ -100,26 +100,33 @@ func device(v Volume, size int64) (blkdev.BlockDevice, error) {
 	if err != nil {
 		return nil, err
 	}
+	var region screeNOR
 	switch v {
 	case JetStream:
 		// Top of the NOR, above the boot image: a store that reached the
 		// firmware region would leave a cold reboot unable to load the payload.
 		regionSize := min(int64(RegionSize), size)
-		return blkdev.NewNOR(screeNOR{nor: nor, base: size - regionSize, size: regionSize})
+		region = screeNOR{nor: nor, base: size - regionSize, size: regionSize}
 	case Config:
 		base := size - int64(RegionSize) - int64(ConfigRegionSize)
 		if base < 0 {
 			return nil, fmt.Errorf("store: config region does not fit in %d-byte NOR", size)
 		}
-		return blkdev.NewNOR(screeNOR{nor: nor, base: base, size: ConfigRegionSize, pageSize: configPageSize})
+		region = screeNOR{nor: nor, base: base, size: ConfigRegionSize, pageSize: configPageSize}
+	default:
+		return nil, fmt.Errorf("store: unknown volume %q", v)
 	}
-	return nil, fmt.Errorf("store: unknown volume %q", v)
+	dev, err := blkdev.NewNOR(region)
+	if err != nil {
+		return nil, err
+	}
+	return flashstore.RetryReads(dev), nil
 }
 
 // mountOrFormatBlank checks that dev holds a Scree volume, which it formats if
 // the flash is blank. Any other mount failure leaves the device as it is.
 func mountOrFormatBlank(v Volume, dev blkdev.BlockDevice) error {
-	_, err := flashstore.MountOrFormatBlank(string(v), dev, "storefmt "+string(v))
+	_, err := flashstore.MountOrFormatBlank(string(v), dev, busNOR, "storefmt "+string(v))
 	return err
 }
 
