@@ -26,7 +26,13 @@ import (
 	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/dcache"
 )
 
-var ftgmacDMA [ftgmac100.DMABytes]byte
+// cacheLine is the data cache line size of the Cortex-A35.
+const cacheLine = 64
+
+// ftgmacDMA has room to start the DMA memory on a cache line: the linker
+// aligns less, and writing back a line shared with another variable would
+// overwrite what the MAC stored there.
+var ftgmacDMA [ftgmac100.DMABytes + cacheLine - 1]byte
 
 // fixedMAC is the locally-administered MAC used during bring-up. The management
 // identity MAC (config.Defaults.MgmtMAC) supersedes this once config wiring
@@ -80,7 +86,8 @@ func NewNIC() (*ftgmac100.Device, [6]byte, error) {
 		},
 	}
 	addr := uint64(uintptr(unsafe.Pointer(&ftgmacDMA[0])))
-	if err := dev.Init(addr, ftgmacDMA[:]); err != nil {
+	pad := -addr % cacheLine
+	if err := dev.Init(addr+pad, ftgmacDMA[pad:]); err != nil {
 		return nil, fixedMAC, err
 	}
 	return dev, fixedMAC, nil
