@@ -152,7 +152,7 @@ func New(cfg Config) (*Sim, error) {
 	out := s.logger.Console()
 	fmt.Fprintf(out, "\n%s\nhost simulation of the Gigabyte MJ11-EC1 BMC\n\n", banner.Title)
 
-	store, err := cfgstore.OpenRAM(storeSize)
+	store, err := openStore()
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +226,11 @@ func New(cfg Config) (*Sim, error) {
 	}
 	banner.Services(out, s.op.Tree())
 	return s, nil
+}
+
+// openStore opens the RAM store, the one place that decides its page size.
+func openStore() (*cfgstore.Store, error) {
+	return cfgstore.OpenRAM(storeSize)
 }
 
 // listenPort returns the port of a listen address. Port 0, for a port that
