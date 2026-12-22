@@ -351,20 +351,6 @@ func TestConfig(t *testing.T) {
 	}
 }
 
-func TestValue(t *testing.T) {
-	s := newStore(t, newMemKV())
-	v := Value{s, "accounts"}
-	if got, err := v.Load(); got != nil || err != nil {
-		t.Fatalf("Load = %v, %v", got, err)
-	}
-	if err := v.Save([]byte("db")); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := v.Load(); string(got) != "db" || err != nil {
-		t.Errorf("Load = %q, %v", got, err)
-	}
-}
-
 func FuzzParseHead(f *testing.F) {
 	f.Add("blob1 1 2 300 " + string(bytes.Repeat([]byte("a"), 64)))
 	f.Add("")

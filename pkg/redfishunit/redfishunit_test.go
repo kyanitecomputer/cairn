@@ -8,14 +8,17 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"src.kyanite.computer/cairn/pkg/blobkv"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
@@ -28,7 +31,7 @@ const testPassword = "correct horse battery"
 
 func newConfig(t *testing.T) redfishunit.Config {
 	t.Helper()
-	store, err := cfgstore.OpenRAM(2 << 20)
+	store, err := cfgstore.OpenRAMPage(2<<20, cfgstore.MaxRAMPageSize)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,6 +40,14 @@ func newConfig(t *testing.T) redfishunit.Config {
 	c.Store = store
 	c.Prompt = func(string) (string, error) { return "", errors.New("no terminal") }
 	return c
+}
+
+func createAdmin(t *testing.T, u *redfishunit.Unit) {
+	t.Helper()
+	req := auth.NewAccount{UserName: "admin", Password: testPassword, RoleID: auth.Administrator}
+	if err := u.Accounts.CreateAccount(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func platform() *redfishbmc.Config {
@@ -126,11 +137,7 @@ func TestOffWithoutStore(t *testing.T) {
 	u, stop := start(t, c)
 	defer stop()
 	<-ln
-	for i, val := 0, make([]byte, 1024); len(val) > 0; i++ {
-		if c.Store.Set("fill."+strconv.Itoa(i), val) != nil {
-			val = val[:len(val)/2]
-		}
-	}
+	fill(t, &c)
 	out := run(t, u.Toggle.Run, "off")
 	for _, w := range []string{"Redfish: off", "could not be stored", "on again after a restart"} {
 		if !strings.Contains(out, w) {
@@ -177,10 +184,8 @@ func start(t *testing.T, c redfishunit.Config) (u *redfishunit.Unit, stop func()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !redfishbmc.HasAdministrator(u.Accounts) {
-		if err := u.Accounts.Create("admin", testPassword, auth.Administrator); err != nil {
-			t.Fatal(err)
-		}
+	if !u.Identity.HasEnabledAdmin() {
+		createAdmin(t, u)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -214,7 +219,7 @@ func TestRestartKeeps(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Error("the certificate changed with the restart")
 	}
-	if _, err := u.Accounts.Authenticate("admin", testPassword); err != nil {
+	if _, err := u.Accounts.Login(context.Background(), "admin", testPassword); err != nil {
 		t.Errorf("the account is gone after the restart: %v", err)
 	}
 	for _, name := range []string{"dev.tls.mldsa65", "dev.tls.p384"} {
@@ -247,28 +252,162 @@ func TestEntropy(t *testing.T) {
 	})
 }
 
-// TestAccountsUnreadable: a damaged account database is left as it is, and the
-// commands say that what they change is not kept.
-func TestAccountsUnreadable(t *testing.T) {
+func TestAccountsAreKept(t *testing.T) {
 	c := newConfig(t)
 	c.Kept = true
-	damaged := []byte("not a head")
-	if err := c.Store.Set("redfish.accounts", damaged); err != nil {
-		t.Fatal(err)
-	}
 	u, err := redfishunit.New(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := u.Accounts.Create("admin", testPassword, auth.Administrator); err != nil {
+	createAdmin(t, u)
+	if out := run(t, u.Users.Run, "list"); strings.Contains(out, "RAM only") {
+		t.Errorf("accounts of a kept store are called RAM only:\n%s", out)
+	}
+
+	u2, err := redfishunit.New(c)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if out := run(t, u.Users.Run, "list"); !strings.Contains(out, "restart") {
-		t.Errorf("user list = %q, want that the accounts are not kept", out)
+	if acc, ok := u2.Accounts.Get("admin"); !ok || acc.RoleID != auth.Administrator {
+		t.Errorf("the account is not there after the unit was opened again: %+v, %t", acc, ok)
 	}
-	if got, err := c.Store.Get("redfish.accounts"); err != nil || !bytes.Equal(got, damaged) {
-		t.Errorf("the damaged database is now %q, %v", got, err)
+	if _, err := u2.Accounts.Login(context.Background(), "admin", testPassword); err != nil {
+		t.Errorf("login after reopening: %v", err)
 	}
+	if _, ok := u2.Identity.Get("admin"); !ok {
+		t.Error("the identity store does not have the account")
+	}
+}
+
+// fill writes records until the volume takes no more.
+func fill(t *testing.T, c *redfishunit.Config) {
+	t.Helper()
+	for i, page := 0, make([]byte, 3000); len(page) > 0; i++ {
+		if c.Store.Set(fmt.Sprintf("fill%d", i), page) != nil {
+			page = page[:len(page)/2]
+		}
+	}
+}
+
+// TestAccountsNotKept: the store of the configuration is kept, but the one of
+// the accounts does not open, so that they are in RAM. The user has to be told.
+func TestAccountsNotKept(t *testing.T) {
+	c := newConfig(t)
+	c.Kept = true
+	fill(t, &c)
+	u, err := redfishunit.New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	createAdmin(t, u)
+	if out := run(t, u.Users.Run, "list"); !strings.Contains(out, "RAM only") {
+		t.Errorf("user list does not say that a restart loses the accounts:\n%s", out)
+	}
+}
+
+func saveBlob(t *testing.T, c redfishunit.Config, key string) {
+	t.Helper()
+	blobs, err := blobkv.New(blobkv.Config{
+		KV:         c.Store,
+		IsNotFound: func(err error) bool { return errors.Is(err, cfgstore.ErrNotFound) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := blobs.Save(key, []byte("# accounts of the first releases\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLegacyAccounts checks when the accounts of the first releases are
+// deleted: only once a store that is kept has an administrator.
+func TestLegacyAccounts(t *testing.T) {
+	const key, notUsed, deleted, unreadable = "redfish.accounts", "are not used", "were deleted", "cannot read"
+	admin := func(t *testing.T, c *redfishunit.Config) {
+		t.Helper()
+		u, err := redfishunit.New(*c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		createAdmin(t, u)
+	}
+	for _, tt := range []struct {
+		name  string
+		kept  bool
+		setup func(*testing.T, *redfishunit.Config)
+		gone  bool
+		log   string
+	}{
+		{"no administrator yet", true, nil, false, notUsed},
+		{"an administrator", true, admin, true, deleted},
+		{"an administrator in RAM", false, admin, false, notUsed},
+		{"the new store does not open", true, fill, false, notUsed},
+		{"only a disabled administrator", true, func(t *testing.T, c *redfishunit.Config) {
+			u, err := redfishunit.New(*c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := auth.NewAccount{UserName: "off", Password: testPassword, RoleID: auth.Administrator, Disabled: true}
+			if err := u.Accounts.CreateAccount(context.Background(), req); err != nil {
+				t.Fatal(err)
+			}
+		}, false, notUsed},
+		{"unreadable", true, func(t *testing.T, c *redfishunit.Config) {
+			admin(t, c)
+			saveBlob(t, *c, key)
+			if err := c.Store.Set(key, []byte("not a head")); err != nil {
+				t.Fatal(err)
+			}
+		}, false, unreadable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newConfig(t)
+			c.Kept = tt.kept
+			saveBlob(t, c, key)
+			if tt.setup != nil {
+				tt.setup(t, &c)
+			}
+			before, err := c.Store.Keys()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var log strings.Builder
+			old := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+			t.Cleanup(func() { slog.SetDefault(old) })
+			if _, err := redfishunit.New(c); err != nil {
+				t.Fatal(err)
+			}
+			after, err := c.Store.Keys()
+			if err != nil {
+				t.Fatal(err)
+			}
+			has := func(keys []string) bool {
+				return slices.ContainsFunc(keys, func(k string) bool { return strings.HasPrefix(k, key) })
+			}
+			if !has(before) || has(after) == tt.gone {
+				t.Errorf("old accounts before %t, after %t, want them gone: %t", has(before), has(after), tt.gone)
+			}
+			for _, line := range []string{notUsed, deleted, unreadable} {
+				if n := strings.Count(log.String(), line); (n == 1) != (line == tt.log) {
+					t.Errorf("%d lines with %q:\n%s", n, line, &log)
+				}
+			}
+		})
+	}
+	t.Run("none", func(t *testing.T) {
+		c := newConfig(t)
+		var log strings.Builder
+		old := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+		t.Cleanup(func() { slog.SetDefault(old) })
+		if _, err := redfishunit.New(c); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(log.String(), "earlier version") {
+			t.Errorf("a new device logs about old accounts:\n%s", &log)
+		}
+	})
 }
 
 func TestNoNetwork(t *testing.T) {
@@ -312,9 +451,7 @@ func TestWaiting(t *testing.T) {
 					t.Fatal(err)
 				}
 				if tc.admin {
-					if err := u.Accounts.Create("admin", testPassword, auth.Administrator); err != nil {
-						t.Fatal(err)
-					}
+					createAdmin(t, u)
 				}
 				if tc.off {
 					if err := c.Cfg.SetRedfishEnabled(false); err != nil {
@@ -381,9 +518,7 @@ func TestServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := u.Accounts.Create("admin", testPassword, auth.Administrator); err != nil {
-		t.Fatal(err)
-	}
+	createAdmin(t, u)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)

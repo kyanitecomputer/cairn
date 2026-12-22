@@ -247,7 +247,7 @@ type Handler struct {
 
 // New returns the handler of the platform cfg describes, which authenticates
 // requests against accounts.
-func New(cfg Config, accounts *auth.Accounts) (*Handler, error) {
+func New(cfg Config, accounts auth.AccountStore) (*Handler, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}

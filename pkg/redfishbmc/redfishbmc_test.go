@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
-	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
+	"src.kyanite.computer/core/passhash"
 	"src.kyanite.computer/redfish/auth"
 )
 

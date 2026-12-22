@@ -4,41 +4,70 @@
 package usercmd_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 
-	"src.kyanite.computer/cairn/pkg/passhash"
+	"src.kyanite.computer/cairn/pkg/accountstore"
 	"src.kyanite.computer/cairn/pkg/usercmd"
 	"src.kyanite.computer/core/console"
+	"src.kyanite.computer/core/identity"
+	"src.kyanite.computer/core/passhash"
 	"src.kyanite.computer/redfish/auth"
 )
 
 const pw = "correct horse battery"
 
 type rig struct {
-	accounts *auth.Accounts
+	accounts auth.AccountStore
+	storage  *identity.Memory
 	cmd      console.Command
 	typed    []string // what the prompts read, in order
 	prompts  []string
 	said     []string
 	notified int
+	id       *identity.Store
+}
+
+func (r *rig) create(t *testing.T, name, password, role string) {
+	t.Helper()
+	req := auth.NewAccount{UserName: name, Password: password, RoleID: role}
+	if err := r.accounts.CreateAccount(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r *rig) login(name, password string) error {
+	_, err := r.accounts.Login(context.Background(), name, password)
+	return err
 }
 
 func newRig(t *testing.T, persistent bool) *rig {
+	t.Helper()
+	return newRigOn(t, persistent, &identity.Memory{})
+}
+
+func newRigOn(t *testing.T, persistent bool, storage *identity.Memory) *rig {
 	t.Helper()
 	h, err := passhash.New(passhash.Config{Time: 1, MemoryKiB: 8})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := auth.NewAccountsWith(&auth.Memory{}, h)
+	r := &rig{storage: storage}
+	cfg := identity.DefaultConfig()
+	cfg.Storage, cfg.Hasher = r.storage, h
+	id, err := identity.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{accounts: a}
+	r.accounts = accountstore.Store{ID: id}
+	r.id = id
 	r.cmd = usercmd.Command(usercmd.Options{
-		Accounts: a,
+		Accounts: r.accounts,
+		Damaged:  id.Damaged,
+		Remove:   id.RemoveDamaged,
 		Prompt: func(p string) (string, error) {
 			r.prompts = append(r.prompts, p)
 			if len(r.typed) == 0 {
@@ -80,7 +109,7 @@ func TestAddListDel(t *testing.T) {
 	if len(r.said) != 1 {
 		t.Errorf("progress lines: %q", r.said)
 	}
-	if _, err := r.accounts.Authenticate("admin", pw); err != nil {
+	if err := r.login("admin", pw); err != nil {
 		t.Errorf("the new account does not log in: %v", err)
 	}
 
@@ -130,7 +159,8 @@ func TestErrors(t *testing.T) {
 		{"unknown role", nil, []string{"add", "bob", "root"}, "unknown role"},
 		{"passwords differ", []string{pw, pw + "x"}, []string{"add", "bob", "ReadOnly"}, "differ"},
 		{"password too short", []string{"short", "short"}, []string{"add", "bob", "ReadOnly"}, "password must be"},
-		{"bad name", []string{pw, pw}, []string{"add", "-bob", "ReadOnly"}, "user name"},
+		{"bad name", []string{pw, pw}, []string{"add", strings.Repeat("b", 65), "ReadOnly"}, "name"},
+		{"password of the name", []string{"bobbobbobbob", "bobbobbobbob"}, []string{"add", "bobbobbobbob", "ReadOnly"}, "password"},
 		{"canceled", nil, []string{"add", "bob", "ReadOnly"}, "canceled"},
 		{"existing user", nil, []string{"add", "admin", "ReadOnly"}, "exists"},
 		{"passwd of nobody", nil, []string{"passwd", "nobody"}, "no user"},
@@ -139,9 +169,7 @@ func TestErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newRig(t, true)
-			if err := r.accounts.Create("admin", pw, auth.Administrator); err != nil {
-				t.Fatal(err)
-			}
+			r.create(t, "admin", pw, auth.Administrator)
 			before := r.notified
 			_, err := r.run(tt.typed, tt.args...)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -159,17 +187,15 @@ func TestErrors(t *testing.T) {
 
 func TestPasswd(t *testing.T) {
 	r := newRig(t, true)
-	if err := r.accounts.Create("admin", pw, auth.Administrator); err != nil {
-		t.Fatal(err)
-	}
+	r.create(t, "admin", pw, auth.Administrator)
 	next := "another long password"
 	if _, err := r.run([]string{next, next}, "passwd", "admin"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.accounts.Authenticate("admin", pw); err == nil {
+	if err := r.login("admin", pw); err == nil {
 		t.Error("the old password still works")
 	}
-	if _, err := r.accounts.Authenticate("admin", next); err != nil {
+	if err := r.login("admin", next); err != nil {
 		t.Errorf("the new password does not work: %v", err)
 	}
 }
@@ -186,12 +212,12 @@ func TestUsage(t *testing.T) {
 
 func TestComplete(t *testing.T) {
 	r := newRig(t, true)
-	_ = r.accounts.Create("admin", pw, auth.Administrator)
+	r.create(t, "admin", pw, auth.Administrator)
 	tests := []struct {
 		prev []string
 		want []string
 	}{
-		{nil, []string{"add", "del", "passwd", "list"}},
+		{nil, []string{"add", "del", "passwd", "list", "repair"}},
 		{[]string{"del"}, []string{"admin"}},
 		{[]string{"passwd"}, []string{"admin"}},
 		{[]string{"add", "bob"}, []string{"Administrator", "Operator", "ReadOnly"}},
@@ -201,5 +227,72 @@ func TestComplete(t *testing.T) {
 		if got := r.cmd.Complete(tt.prev, ""); !slices.Equal(got, tt.want) {
 			t.Errorf("Complete(%v) = %v, want %v", tt.prev, got, tt.want)
 		}
+	}
+}
+
+func TestMustChange(t *testing.T) {
+	r := newRig(t, true)
+	r.create(t, "admin", pw, auth.Administrator)
+	acc, _ := r.accounts.Get("admin")
+	if acc.PasswordChangeRequired {
+		t.Error("an account made on the console has to change its password")
+	}
+	yes := true
+	if _, _, err := r.accounts.ChangeAccount(context.Background(), "admin", auth.AccountChange{PasswordChangeRequired: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := r.run(nil, "list"); !strings.Contains(out, "password must be changed") {
+		t.Errorf("list does not say so:\n%s", out)
+	}
+	next := "another long password"
+	if _, err := r.run([]string{next, next}, "passwd", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if acc, _ := r.accounts.Get("admin"); acc.PasswordChangeRequired {
+		t.Error("a password set on the console still has to be changed")
+	}
+}
+
+func TestRepair(t *testing.T) {
+	mem := &identity.Memory{}
+	if err := mem.Put("acct/0123456789abcdef01234567", []byte{1, 2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	r := newRigOn(t, true, mem)
+	if out, _ := r.run(nil, "list"); !strings.Contains(out, "1 stored accounts cannot be read") {
+		t.Errorf("list does not say that a record is unreadable:\n%s", out)
+	}
+	out, err := r.run(nil, "repair")
+	if err != nil || !strings.Contains(out, "1 unreadable stored accounts deleted") {
+		t.Fatalf("repair = %q, %v", out, err)
+	}
+	if out, _ := r.run(nil, "list"); strings.Contains(out, "cannot be read") {
+		t.Errorf("list still says so:\n%s", out)
+	}
+	if out, err := r.run(nil, "repair"); err != nil || !strings.Contains(out, "nothing in the account store") {
+		t.Errorf("repair of nothing = %q, %v", out, err)
+	}
+}
+
+func TestRepairSettings(t *testing.T) {
+	mem := &identity.Memory{}
+	if err := mem.Put(identity.PolicyKey, []byte{1, 2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	r := newRigOn(t, true, mem)
+	out, _ := r.run(nil, "list")
+	if !strings.Contains(out, "settings cannot be read") || strings.Contains(out, "stored accounts") {
+		t.Errorf("list must name the settings, and no accounts:\n%s", out)
+	}
+	out, err := r.run(nil, "repair")
+	if err != nil || !strings.Contains(out, "Basic authentication disabled") || strings.Contains(out, "stored accounts") {
+		t.Fatalf("repair = %q, %v", out, err)
+	}
+	r = newRigOn(t, true, mem)
+	if out, _ := r.run(nil, "list"); strings.Contains(out, "cannot be read") {
+		t.Errorf("still unreadable after a restart:\n%s", out)
+	}
+	if got := r.accounts.Policy().BasicAuth; got != auth.BasicDisabled {
+		t.Errorf("BasicAuth = %s after the repair and a restart", got)
 	}
 }

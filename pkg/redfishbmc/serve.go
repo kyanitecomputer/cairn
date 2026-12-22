@@ -72,7 +72,7 @@ type ServiceConfig struct {
 	Enabled func() bool
 	// Accounts is the account database. The listener opens only while it
 	// holds an enabled Administrator.
-	Accounts *auth.Accounts
+	Accounts auth.AccountStore
 	// Certificates returns the certificates to serve with, called when the
 	// listener is about to open.
 	Certificates func() ([]tls.Certificate, error)
@@ -200,7 +200,7 @@ func (s *Service) set(st State, err error) {
 
 // HasAdministrator reports whether a can be used to log in as an
 // Administrator.
-func HasAdministrator(a *auth.Accounts) bool {
+func HasAdministrator(a auth.AccountStore) bool {
 	for _, acc := range a.List() {
 		if acc.Enabled && acc.RoleID == auth.Administrator {
 			return true

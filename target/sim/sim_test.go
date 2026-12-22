@@ -181,6 +181,64 @@ func (r *rig) get(t *testing.T, path, user, password string) (int, string) {
 	return resp.StatusCode, resp.Proto
 }
 
+// do sends a request with the credentials and returns the status and the
+// body.
+func (r *rig) do(t *testing.T, method, path, user, password, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, r.url(path), strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth(user, password)
+	req.Header.Set("Content-Type", "application/json")
+	c := r.client(t)
+	defer c.CloseIdleConnections()
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v\n%s", method, path, err, r.out)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+// TestPasswordMustChange follows an account that an administrator makes over
+// Redfish: it may do nothing but change its password, until it has.
+func TestPasswordMustChange(t *testing.T) {
+	r := start(t, t.TempDir(), admin)
+	r.ready(t)
+	const (
+		accounts = "/redfish/v1/AccountService/Accounts"
+		given    = "given by the administrator"
+		chosen   = "chosen by the operator"
+	)
+	if got, _ := r.get(t, "/redfish/v1/Managers", testAdmin, testPassword); got != http.StatusOK {
+		t.Fatalf("the administrator seeded by -admin does not log in: %d", got)
+	}
+	body := `{"UserName":"op","Password":"` + given + `","RoleId":"Operator"}`
+	if got, resp := r.do(t, http.MethodPost, accounts, testAdmin, testPassword, body); got != http.StatusCreated || !strings.Contains(resp, `"PasswordChangeRequired":true`) {
+		t.Fatalf("create: %d %s", got, resp)
+	}
+	if got, resp := r.do(t, http.MethodGet, "/redfish/v1/Managers", "op", given, ""); got != http.StatusForbidden || !strings.Contains(resp, "PasswordChangeRequired") {
+		t.Errorf("an account that must change its password reads the managers: %d %s", got, resp)
+	}
+	if got, _ := r.do(t, http.MethodGet, accounts+"/op", "op", given, ""); got != http.StatusOK {
+		t.Errorf("it cannot read its own account: %d", got)
+	}
+	if got, resp := r.do(t, http.MethodPatch, accounts+"/op", "op", given, `{"Password":"`+chosen+`"}`); got != http.StatusOK {
+		t.Fatalf("change of its own password: %d %s", got, resp)
+	}
+	if got, _ := r.get(t, "/redfish/v1/Managers", "op", chosen); got != http.StatusOK {
+		t.Errorf("after the change: %d, want 200", got)
+	}
+	if got, _ := r.get(t, "/redfish/v1/Managers", "op", given); got != http.StatusUnauthorized {
+		t.Errorf("the old password: %d, want 401", got)
+	}
+	if acc, ok := r.sim.unit.Accounts.Get("op"); !ok || acc.PasswordChangeRequired {
+		t.Errorf("the console's view of the account: %+v, %t", acc, ok)
+	}
+}
+
 func TestRedfishRoot(t *testing.T) {
 	r := start(t, t.TempDir(), admin)
 	r.ready(t)

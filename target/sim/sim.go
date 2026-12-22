@@ -228,9 +228,10 @@ func New(cfg Config) (*Sim, error) {
 	return s, nil
 }
 
-// openStore opens the RAM store, the one place that decides its page size.
+// openStore opens the RAM store, the one place that decides its page size: the
+// largest, so that an account with its SSH keys fits one.
 func openStore() (*cfgstore.Store, error) {
-	return cfgstore.OpenRAM(storeSize)
+	return cfgstore.OpenRAMPage(storeSize, cfgstore.MaxRAMPageSize)
 }
 
 // listenPort returns the port of a listen address. Port 0, for a port that
@@ -253,7 +254,8 @@ func (s *Sim) seedAdmin() error {
 	if err != nil {
 		return fmt.Errorf("sim: password of %s: %w", s.cfg.Admin, err)
 	}
-	if err := s.unit.Accounts.Create(s.cfg.Admin, pw, auth.Administrator); err != nil {
+	req := auth.NewAccount{UserName: s.cfg.Admin, Password: pw, RoleID: auth.Administrator}
+	if err := s.unit.Accounts.CreateAccount(context.Background(), req); err != nil {
 		return fmt.Errorf("sim: administrator %s: %w", s.cfg.Admin, err)
 	}
 	slog.Info("administrator created", slog.String(keys.Component, "sim"), "user", s.cfg.Admin)

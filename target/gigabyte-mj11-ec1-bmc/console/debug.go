@@ -13,8 +13,8 @@ import (
 
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
-	"src.kyanite.computer/cairn/pkg/passhash"
 	"src.kyanite.computer/core/console"
+	"src.kyanite.computer/core/passhash"
 )
 
 // Bring-up limits on the output of a command.
