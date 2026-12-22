@@ -1369,7 +1369,13 @@ curl -sS --max-time 300 --cacert /tmp/bundle.pem --resolve mj11-ec1-bmc:8443:127
 	-o /dev/null -w '%{http_code} HTTP/%{http_version}\n' https://mj11-ec1-bmc:8443/redfish/v1/ > /reports/curl.log 2>&1 \
 	&& grep -qx '200 HTTP/1.1' /reports/curl.log || { echo 'curl did not get 200 over HTTP/1.1' > /reports/STATUS; exit 0; }
 `
+	// The Protocol Validator gives up after 30 s. A password hash takes 22 to
+	// 36 s in femu, 2 s on the board, and a request that creates an account
+	// needs two when no check of the client's password is remembered.
+	patient := `f=$(third_party/.venv/bin/python -c 'import redfish_protocol_validator as p; print(p.__path__[0])')
+grep -rq 'timeout=30\b' --include='*.py' "$f" && grep -rl 'timeout=30\b' --include='*.py' "$f" | xargs sed -i 's/timeout=30\b/timeout=180/'`
 	ctr := validatorBase(s).
+		WithExec([]string{"bash", "-ec", patient}).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
 		WithDirectory("/image", out)
 	reports := runValidators(ctr, s.src.File(protocolBaselineFile), start, "https://mj11-ec1-bmc:8443", "/tmp/bundle.pem")
