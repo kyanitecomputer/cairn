@@ -239,6 +239,30 @@ func TestPasswordMustChange(t *testing.T) {
 	}
 }
 
+// TestBasicIsRemembered checks that the requests of a client with Basic
+// authentication share a password check, which the log has a line for each of,
+// and that a session login has its own.
+func TestBasicIsRemembered(t *testing.T) {
+	r := start(t, t.TempDir(), admin)
+	r.ready(t)
+	logins := func() int { return strings.Count(r.out.String(), "event=login ") }
+	for range 3 {
+		if got, _ := r.get(t, "/redfish/v1/Managers", testAdmin, testPassword); got != http.StatusOK {
+			t.Fatalf("status %d", got)
+		}
+	}
+	if n := logins(); n != 1 {
+		t.Errorf("%d password checks for 3 requests, want 1\n%s", n, r.out)
+	}
+	body := `{"UserName":"` + testAdmin + `","Password":"` + testPassword + `"}`
+	if got, resp := r.do(t, http.MethodPost, "/redfish/v1/SessionService/Sessions", testAdmin, testPassword, body); got != http.StatusCreated {
+		t.Fatalf("session login: %d %s", got, resp)
+	}
+	if n := logins(); n != 2 {
+		t.Errorf("%d password checks after the session login, want 2", n)
+	}
+}
+
 func TestRedfishRoot(t *testing.T) {
 	r := start(t, t.TempDir(), admin)
 	r.ready(t)
