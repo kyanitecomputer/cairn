@@ -175,7 +175,7 @@ func New(cfg Config) (*Unit, error) {
 		warnVolatile(log, cfg.Certs != nil)
 	}
 
-	accounts := accountstore.Store{ID: id}
+	accounts := accountstore.New(id)
 	u := &Unit{Accounts: accounts, Identity: id}
 	status := func() string { return "network not started" }
 	if cfg.Platform != nil {
@@ -184,7 +184,7 @@ func New(cfg Config) (*Unit, error) {
 			return nil, err
 		}
 		scfg := redfishbmc.DefaultServiceConfig()
-		scfg.Handler, scfg.Accounts = h, accounts
+		scfg.Handler, scfg.Accounts = accountstore.Basic(h), accounts
 		scfg.Enabled = cfg.Cfg.RedfishEnabled
 		scfg.WaitAddress = cfg.WaitAddress
 		scfg.Listen, scfg.Port = cfg.Listen, cfg.Port

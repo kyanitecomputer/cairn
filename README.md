@@ -156,6 +156,14 @@ an administrator with `user add`. `reboot` exits the sim.
 redfish, scree and the other Kyanite modules, as they come from the workspace
 (`go.work`, or the one that Dagger writes) until they are published.
 
+## Basic authentication
+
+A password check takes about 2 s on the AST2500. A client with Basic
+authentication waits for it once a minute: a right password is taken without
+another check for 1 minute from the last one, unless its account changes or is
+locked meanwhile (`pkg/accountstore`). Clients that send more than a few
+requests should create a session; its token costs nothing to check.
+
 ## Accounts after an update
 
 Redfish needs an administrator, which only the serial console can create first:
@@ -168,7 +176,8 @@ them until then. An image from before the update leaves the new accounts
 alone: they are back, also those deleted meanwhile, once the newer one runs.
 
 A right password makes its address known for the account for a week, until a
-restart. Others who guess at the name then cannot delay logins from there.
+restart. Others who guess at the name then cannot delay logins from there. One
+that is taken without a check, see above, does not count for this.
 
 ## Module
 

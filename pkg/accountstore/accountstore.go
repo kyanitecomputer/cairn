@@ -4,6 +4,12 @@
 // Package accountstore serves the Redfish service of a device from its one
 // account store, core/identity, so that Redfish, the web UI and SSH have the
 // same accounts.
+//
+// A password check takes about 2 s on the AST2500, and a client with Basic
+// authentication needs one for every request. A password that was right is
+// therefore taken without another check for BasicLifetime, one minute, unless
+// its account changes or is locked meanwhile. Clients that send more than a
+// few requests should log in to a session.
 package accountstore
 
 import (
@@ -16,9 +22,17 @@ import (
 	"src.kyanite.computer/redfish/auth"
 )
 
-// Store is an auth.AccountStore on an identity.Store.
+// Store is an auth.AccountStore on an identity.Store. New makes one.
 type Store struct {
-	ID *identity.Store
+	id       *identity.Store
+	verified *verified
+}
+
+// New returns the Store on id. Its Login remembers right passwords only for
+// requests that went through Basic. The Config.Now of id must be time.Now, as
+// the Store compares its own times with those of id.
+func New(id *identity.Store) Store {
+	return Store{id: id, verified: newVerified(id)}
 }
 
 var _ auth.AccountStore = Store{}
@@ -91,11 +105,11 @@ func policy(p identity.Policy) auth.Policy {
 }
 
 // Policy implements auth.AccountStore.
-func (s Store) Policy() auth.Policy { return policy(s.ID.Policy()) }
+func (s Store) Policy() auth.Policy { return policy(s.id.Policy()) }
 
 // ChangePolicy implements auth.AccountStore.
 func (s Store) ChangePolicy(ctx context.Context, fn func(*auth.Policy)) error {
-	err := s.ID.UpdatePolicy(func(p *identity.Policy) {
+	err := s.id.UpdatePolicy(func(p *identity.Policy) {
 		ap := policy(*p)
 		fn(&ap)
 		p.MinPasswordLength, p.MaxPasswordLength = ap.MinPasswordLength, ap.MaxPasswordLength
@@ -108,7 +122,7 @@ func (s Store) ChangePolicy(ctx context.Context, fn func(*auth.Policy)) error {
 // List implements auth.AccountStore.
 func (s Store) List() []auth.Account {
 	var out []auth.Account
-	for _, a := range s.ID.List() {
+	for _, a := range s.id.List() {
 		out = append(out, account(a))
 	}
 	return out
@@ -116,22 +130,27 @@ func (s Store) List() []auth.Account {
 
 // Get implements auth.AccountStore.
 func (s Store) Get(name string) (auth.Account, bool) {
-	a, ok := s.ID.Get(name)
+	a, ok := s.id.Get(name)
 	return account(a), ok
 }
 
 // Locked implements auth.AccountStore.
-func (s Store) Locked(name string) bool { return s.ID.Locked(name) }
+func (s Store) Locked(name string) bool { return s.id.Locked(name) }
 
 // Login implements auth.AccountStore.
 func (s Store) Login(ctx context.Context, name, password string) (auth.Account, error) {
-	a, err := s.ID.Authenticate(name, password, auth.SourceFrom(ctx))
+	source := auth.SourceFrom(ctx)
+	if isBasic(ctx) {
+		a, err := s.verified.login(ctx, name, password, source)
+		return account(a), fail(err, name, false)
+	}
+	a, err := s.id.Authenticate(name, password, source)
 	return account(a), fail(err, name, false)
 }
 
 // CreateAccount implements auth.AccountStore.
 func (s Store) CreateAccount(ctx context.Context, req auth.NewAccount) error {
-	_, err := s.ID.Create(identity.NewAccount{
+	_, err := s.id.Create(identity.NewAccount{
 		Name: req.UserName, Password: req.Password, Role: identity.Role(req.RoleID),
 		Disabled: req.Disabled, MustChange: req.PasswordChangeRequired,
 	}, actor(ctx))
@@ -144,11 +163,11 @@ func (s Store) ChangeAccount(ctx context.Context, name string, req auth.AccountC
 	if req.RoleID != nil {
 		e.Role = new(identity.Role(*req.RoleID))
 	}
-	b, a, err := s.ID.Update(name, e, actor(ctx))
+	b, a, err := s.id.Update(name, e, actor(ctx))
 	return account(b), account(a), fail(err, name, false)
 }
 
 // DeleteAccount implements auth.AccountStore.
 func (s Store) DeleteAccount(ctx context.Context, name string) error {
-	return fail(s.ID.Delete(name, actor(ctx)), name, true)
+	return fail(s.id.Delete(name, actor(ctx)), name, true)
 }

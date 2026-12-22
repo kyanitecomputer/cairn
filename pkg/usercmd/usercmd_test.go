@@ -62,7 +62,7 @@ func newRigOn(t *testing.T, persistent bool, storage *identity.Memory) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.accounts = accountstore.Store{ID: id}
+	r.accounts = accountstore.New(id)
 	r.id = id
 	r.cmd = usercmd.Command(usercmd.Options{
 		Accounts: r.accounts,

@@ -26,7 +26,7 @@ func newStore(t *testing.T) (Store, *identity.Memory) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Store{id}, mem
+	return New(id), mem
 }
 
 func TestAccountStore(t *testing.T) {
