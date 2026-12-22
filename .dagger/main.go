@@ -105,11 +105,10 @@ const (
 	sourceDateEpoch = "1735689600"
 
 	// femu, the emulator the smoke test boots the fstart image in: upstream
-	// main with the AST2500 models that are still in review on top
-	// (ArthurHeymans/femu#95 NC-SI, #124 watchdog reset state, #125 host
-	// port forwarding). Point it back at upstream once those are merged.
+	// main with the cabling of the AST2500's MAC1 to an NC-SI NIC on top
+	// (ArthurHeymans/femu#186). Point it back at upstream once that is merged.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "2bbfa8889e5db5330f292ab834ea57cce8a61d3f"
+	femuRef = "6ad3d32fd1f691b0e36ad79286d6478415f14efa"
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
 	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
