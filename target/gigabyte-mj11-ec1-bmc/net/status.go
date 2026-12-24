@@ -6,6 +6,7 @@ package net
 import (
 	"fmt"
 	stdnet "net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -36,10 +37,13 @@ type Status struct {
 
 	Shared *SharedStatus
 
-	MAC    [6]byte
-	Link   LinkState
-	Addr   AddrState
-	Frames ftgmac100.Stats
+	MAC  [6]byte
+	Link LinkState
+	Addr AddrState
+	// Fallback is the static address that applies when DHCP gets no answer,
+	// as it was at the start. Invalid if there is none.
+	Fallback netip.Prefix
+	Frames   ftgmac100.Stats
 	// MACRunning is set once the MAC has frame rings, after the first link.
 	MACRunning bool
 	// Now is the time the status was taken, for durations.

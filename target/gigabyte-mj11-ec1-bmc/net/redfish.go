@@ -4,25 +4,30 @@
 package net
 
 import (
-	"net/netip"
-
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 )
 
-// Interface describes the port as the Redfish service reports it: id is the
-// name of the resource and fallback the static address that applies when DHCP
-// gets no answer, invalid if there is none.
-func (s Status) Interface(id string, fallback netip.Prefix) redfishbmc.Interface {
+// Interface describes the management interface as the Redfish service reports
+// it: the port that carries the address, with the address of the network stack,
+// which failover keeps on both ports. id is the name of the resource.
+func (s Status) Interface(id string) redfishbmc.Interface {
+	mac, link := s.MAC, s.Link
+	if s.Shared != nil {
+		mac = s.Mode.StackMAC(s.MAC, s.Shared.MAC)
+		if s.Active == PortShared {
+			link = s.Shared.Link
+		}
+	}
 	i := redfishbmc.Interface{
 		ID:         id,
-		MAC:        s.MAC,
-		Up:         s.Link.Up,
-		SpeedMbps:  s.Link.Link.SpeedMbps,
-		FullDuplex: s.Link.Link.FullDuplex,
+		MAC:        mac,
+		Up:         link.Up,
+		SpeedMbps:  link.Link.SpeedMbps,
+		FullDuplex: link.Link.FullDuplex,
 		// The port always asks for a lease; the static address is the fallback.
 		DHCP:     true,
 		Origin:   redfishbmc.OriginNone,
-		Fallback: fallback,
+		Fallback: s.Fallback,
 	}
 	if !s.Addr.Prefix.IsValid() {
 		return i
