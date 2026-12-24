@@ -150,6 +150,7 @@ func Attach(cfg Config) (*Store, error) {
 		size:     cfg.Region.Size,
 		pageSize: cfg.WriteUnit,
 		tick:     cfg.Tick,
+		busy:     make(chan struct{}, 1),
 	}
 	dev, err := blkdev.NewNOR(win)
 	if err != nil {
@@ -196,6 +197,23 @@ func (s *Store) Format() error {
 		return ErrMounted
 	}
 	return flashstore.Format(s.dev)
+}
+
+// quiesceTimeout is longer than the chip takes for an erase, 1 s at most, and
+// short enough not to run into the watchdog.
+const quiesceTimeout = 2 * time.Second
+
+// Quiesce waits for the erase or write that is under way and keeps all later
+// ones from starting, for good: the BMC is about to be reset, and boots from
+// this chip, which does not answer reads while it erases. It gives up after 2 s
+// and reports whether the chip is idle.
+func (s *Store) Quiesce() bool {
+	select {
+	case s.win.busy <- struct{}{}:
+		return true
+	case <-time.After(quiesceTimeout):
+		return false
+	}
 }
 
 // Status describes the store for the console.
@@ -306,6 +324,8 @@ type window struct {
 	size     int64
 	pageSize int
 	tick     func()
+	// busy holds a token during an erase or a write.
+	busy chan struct{}
 
 	reads, programs, erases atomic.Uint64
 	readBytes, programBytes atomic.Uint64
@@ -343,9 +363,9 @@ func (w *window) WriteAt(src []byte, addr int64) (int, error) {
 	}
 	w.programs.Add(1)
 	w.programBytes.Add(uint64(len(src)))
-	n, err := w.nor.WriteAt(src, w.base+addr)
-	w.ticked()
-	return n, err
+	defer w.ticked()
+	defer w.acquire()()
+	return w.nor.WriteAt(src, w.base+addr)
 }
 
 func (w *window) EraseBlock(addr int64) error {
@@ -354,9 +374,16 @@ func (w *window) EraseBlock(addr int64) error {
 	}
 	w.erases.Add(1)
 	w.lastErase.Store(addr)
-	err := w.nor.EraseBlock(w.base + addr)
-	w.ticked()
-	return err
+	defer w.ticked()
+	defer w.acquire()()
+	return w.nor.EraseBlock(w.base + addr)
+}
+
+// acquire takes the token of busy and returns what gives it back, to defer, as
+// a service that panicked in the driver starts again.
+func (w *window) acquire() (release func()) {
+	w.busy <- struct{}{}
+	return func() { <-w.busy }
 }
 
 func (w *window) ticked() {
