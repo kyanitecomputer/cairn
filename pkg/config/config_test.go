@@ -118,3 +118,23 @@ func TestRedfishChoiceNotStored(t *testing.T) {
 		t.Error("Redfish is not on again after a restart")
 	}
 }
+
+// TestStoredMgmtIP: an address that an earlier version let in, but that the
+// network stack does not start with, gives way to the default.
+func TestStoredMgmtIP(t *testing.T) {
+	for stored, want := range map[string]string{
+		"10.1.2.3/24":         "10.1.2.3/24",
+		"2001:db8::1/64":      "192.168.0.2/24",
+		"::ffff:10.0.0.2/120": "192.168.0.2/24",
+		"10.0.0.2/32":         "192.168.0.2/24",
+		"garbage":             "192.168.0.2/24",
+	} {
+		m := newManager(t)
+		if err := m.Store().Set("sys.mgmt_ip", []byte(stored)); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.MgmtIP().String(); got != want {
+			t.Errorf("stored %q: MgmtIP = %s, want %s", stored, got, want)
+		}
+	}
+}
