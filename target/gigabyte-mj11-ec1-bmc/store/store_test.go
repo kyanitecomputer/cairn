@@ -21,6 +21,7 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/spinor/spinortest"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashmap"
+	"src.kyanite.computer/core/cfgstore"
 )
 
 // A 32 MiB chip keeps the tests light; the store sits at its top, above the
@@ -501,6 +502,110 @@ func TestServiceChecksTheBootAreaOnItsSchedule(t *testing.T) {
 		}
 		if svc.Name() != "store" {
 			t.Errorf("Name = %q", svc.Name())
+		}
+	})
+}
+
+// TestQuiesce: before a reset the erase or write that runs ends and none follows
+// it.
+func TestQuiesce(t *testing.T) {
+	for name, op := range map[string]func(*cfgstore.Store) error{
+		"erase": func(kv *cfgstore.Store) error { return kv.EraseDeleted() },
+		"write": func(kv *cfgstore.Store) error { return kv.Set("key", []byte("value")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				chip := newChip()
+				s := mounted(t, chip)
+				// The driver holds its lock meanwhile, so ask the chip.
+				busy := func() bool {
+					t.Helper()
+					st := make([]byte, 1)
+					if err := chip.Command([]byte{0x05}, st); err != nil {
+						t.Fatal(err)
+					}
+					return st[0]&1 != 0
+				}
+				done := make(chan error, 1)
+				go func() { done <- op(s.KV()) }()
+				for deadline := time.Now().Add(time.Second); !busy(); time.Sleep(10 * time.Microsecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the chip did not get busy")
+					}
+				}
+				start := time.Now()
+				if !s.Quiesce() {
+					t.Fatal("Quiesce gave up")
+				}
+				if took := time.Since(start); took == 0 || took > time.Second {
+					t.Errorf("Quiesce took %v", took)
+				}
+				if busy() {
+					t.Error("the chip is busy after Quiesce")
+				}
+				ops := len(chip.Ops())
+				time.Sleep(time.Minute)
+				if n := len(chip.Ops()); n != ops {
+					t.Errorf("%d erases or writes after Quiesce", n-ops)
+				}
+				<-s.win.busy
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			})
+		})
+	}
+}
+
+// TestQuiesceGivesUp: a chip that hangs does not keep the BMC from its reset.
+func TestQuiesceGivesUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := mounted(t, newChip())
+		s.win.busy <- struct{}{}
+		start := time.Now()
+		if s.Quiesce() {
+			t.Error("Quiesce did not wait")
+		}
+		if took := time.Since(start); took != quiesceTimeout {
+			t.Errorf("Quiesce took %v, want %v", took, quiesceTimeout)
+		}
+	})
+}
+
+// panicBus is a chip whose bus panics while broken is set.
+type panicBus struct {
+	*spinortest.Chip
+	broken bool
+}
+
+func (b *panicBus) Command(tx, rx []byte) error {
+	if b.broken {
+		panic("flash driver")
+	}
+	return b.Chip.Command(tx, rx)
+}
+
+// TestPanicLeavesNothingHeld: after a panic of the flash driver the service that
+// starts again can write.
+func TestPanicLeavesNothingHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		bus := &panicBus{Chip: newChip()}
+		s, err := Attach(testConfig(bus))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bus.broken = true
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("no panic")
+				}
+			}()
+			_ = s.win.EraseBlock(0)
+		}()
+		bus.broken = false
+		if !s.Quiesce() {
+			t.Error("the erase that panicked still counts as running")
 		}
 	})
 }

@@ -15,7 +15,15 @@ import (
 // RegionSize is the part of the board's retained memory that holds the record.
 const RegionSize = 64 << 10
 
-var store *crashrec.Store
+var (
+	store   *crashrec.Store
+	quiesce = func() bool { return true }
+)
+
+// Quiesce sets what [Restart] and [Fail] call before the reset, to leave the
+// boot flash idle. It must return soon. The other resets, by the watchdog or
+// when the runtime exits, do without it.
+func Quiesce(fn func() bool) { quiesce = fn }
 
 // Install opens the crash record region, and from then on records what the
 // runtime prints into it. It resets the SoC when the runtime exits, which a
@@ -54,12 +62,14 @@ func Fail(err error) {
 		fmt.Fprintf(w, "supervisor failed: %v\n\n", err)
 		_, _ = w.Write(stacks)
 	}
+	quiesce()
 	Reset()
 }
 
 // Restart resets the SoC through WDT1 as a deliberate restart, which the next
 // boot reports as one. It does not return.
 func Restart() {
+	quiesce()
 	if store != nil {
 		store.Restart()
 	}

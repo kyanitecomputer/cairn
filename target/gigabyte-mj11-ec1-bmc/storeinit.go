@@ -12,6 +12,7 @@ import (
 	"time"
 
 	board "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/board"
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/crash"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashmap"
 	mjstore "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/store"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
@@ -76,6 +77,7 @@ func openStore(wd *watchdog.Timer) (*mjstore.Store, *cfgstore.Store) {
 		slog.Error("store: not started, the configuration is volatile", attrs, "err", err)
 		return nil, ram()
 	}
+	crash.Quiesce(s.Quiesce)
 	st := s.Status()
 	slog.Info("store: boot flash identified", attrs,
 		"chip", st.Chip.Name, "status_register", st.StatusRegister, "block_protected", st.Protected)
