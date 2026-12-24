@@ -463,6 +463,9 @@ func (m *Cairn) Test(
 		// The MJ11 image leaves HTTP/2 out, and what its listener offers
 		// depends on that.
 		WithExec([]string{"go", "test", "-tags", "user_linux,nethttpomithttp2", "./pkg/redfishbmc/", "./pkg/redfishunit/", "./target/sim/"}).
+		// imgtools is a module of its own.
+		WithEnvVariable("GOWORK", "off").
+		WithExec([]string{"go", "test", "-C", "tools/imgtools", "./..."}).
 		Stdout(ctx)
 }
 
@@ -571,23 +574,27 @@ func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
 	return out + "commentcheck: ok", nil
 }
 
+// imgtools builds the tool that stitches and checks images, for linux/amd64 and
+// static, so that it runs in any of the containers.
+func (m *Cairn) imgtools(s *sources) *dagger.File {
+	return m.base(s).
+		WithEnvVariable("GOWORK", "off").
+		WithEnvVariable("GOOS", "linux").
+		WithEnvVariable("GOARCH", "amd64").
+		WithEnvVariable("CGO_ENABLED", "0").
+		WithExec([]string{"go", "build", "-C", "/build/cairn/tools/imgtools", "-o", "/out/imgtools", "."}).
+		File("/out/imgtools")
+}
+
 // imageContainer composes the cairn payload build (Go/TamaGo) with the imgtools
-// stitcher (host Go) and the bmc-pb prebuilts — everything needed to stitch an
-// AST2700 SPI flash image except the BootMCU firmware, which is either provided
-// as a prebuilt (see Image's bootMcuFmc) or built from Rust by bootMCU below.
+// stitcher and the bmc-pb prebuilts — everything needed to stitch an AST2700 SPI
+// flash image except the BootMCU firmware, which is either provided as a
+// prebuilt (see Image's bootMcuFmc) or built from Rust by bootMCU below.
 func (m *Cairn) imageContainer(s *sources, bmcPb *dagger.Directory) *dagger.Container {
 	return m.base(s).
 		WithDirectory("/build/bmc-pb", bmcPb).
 		WithExec([]string{"mkdir", "-p", "/out"}).
-		// Build the imgtools stitcher as a host (linux/amd64) binary — it runs
-		// in-container to stitch the image, so it must not inherit the payload's
-		// GOOS=tamago. Restore the tamago cross-build env afterwards.
-		WithEnvVariable("GOWORK", "off").
-		WithEnvVariable("GOOS", "linux").
-		WithEnvVariable("GOARCH", "amd64").
-		WithExec([]string{"go", "build", "-C", "/build/cairn/tools/imgtools", "-o", "/usr/local/bin/imgtools", "."}).
-		WithEnvVariable("GOWORK", "/build/go.work").
-		WithEnvVariable("GOOS", "tamago")
+		WithFile("/usr/local/bin/imgtools", m.imgtools(s))
 }
 
 // bootMCUFirmwareELF builds the BootMCU firmware ELF from the mcu-runtime
@@ -599,14 +606,12 @@ func (m *Cairn) bootMCUFirmwareELF(
 	rustImage string,
 	mcuRuntime, aspeedRs, aspeedData *dagger.Directory,
 ) *dagger.File {
-	cargoCache := dag.CacheVolume("cairn-cargo-registry")
 	elf := "/build/mcu-runtime/app-rot/target/" +
 		bootmcuTarget + "/release/" + bootmcuBin
 	return dag.Container().
 		From(rustImage).
 		WithEnvVariable("CARGO_HOME", "/usr/local/cargo").
 		WithEnvVariable("RUSTC_BOOTSTRAP", "1").
-		WithMountedCache("/usr/local/cargo/registry", cargoCache).
 		WithDirectory("/build/mcu-runtime", mcuRuntime).
 		WithDirectory("/build/aspeed-rs", aspeedRs).
 		WithDirectory("/build/aspeed-data", aspeedData).
@@ -638,28 +643,31 @@ func (m *Cairn) bootMCU(ctr *dagger.Container, firmware *dagger.File) *dagger.Co
 // fstartImage builds fstart for board and assembles its whole CE0 flash image
 // with payload as the ELF payload, into /out. The image is signed with an
 // ephemeral key, which suits development images only.
+//
+// No cache volume holds the target directory: builds that share one at the same
+// time take each other's image. The layer of the compiled stages does not depend
+// on the payload, so it is what saves the time.
 func (m *Cairn) fstartImage(fstart *dagger.Directory, board string, payload *dagger.File) *dagger.Container {
 	return dag.Container().
 		From(fstartImage).
-		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("cairn-fstart-cargo-registry")).
 		// Install the pinned toolchain before the sources go in, so the layer
 		// survives fstart changes.
 		WithFile("/build/fstart/rust-toolchain.toml", fstart.File("rust-toolchain.toml")).
 		WithWorkdir("/build/fstart").
 		WithExec([]string{"rustup", "toolchain", "install"}).
-		WithDirectory("/build/fstart", fstart).
-		WithMountedCache("/build/fstart/target", dag.CacheVolume("cairn-fstart-target")).
-		WithFile("/build/payload.elf", payload).
+		// A local checkout may bring images of its own.
+		WithDirectory("/build/fstart", fstart.WithoutDirectory("target")).
 		WithEnvVariable("SOURCE_DATE_EPOCH", sourceDateEpoch).
-		// SOURCE_DATE_EPOCH gives every image the same mtime, so `ls -t` below
-		// cannot tell a stale image in the cached target dir from the new one.
-		WithExec([]string{"sh", "-c", "rm -rf target/fstart-build/" + board + "/release/*/image"}).
+		WithExec([]string{"cargo", "fbuild", "build",
+			"--board", board, "--release", "--payload", "elf"}).
+		WithFile("/build/payload.elf", payload).
 		WithExec([]string{"cargo", "fbuild", "assemble",
 			"--board", board, "--release",
 			"--payload", "elf", "--kernel", "/build/payload.elf"}).
-		// The image lands under a hashed directory in the (cached) target dir.
-		WithExec([]string{"sh", "-c",
-			"mkdir -p /out && cp $(ls -t target/fstart-build/" + board + "/release/*/image/*/*.pflash | head -n1) /out/"})
+		// The image lands under two hashed directories.
+		WithExec([]string{"sh", "-c", `set -- target/fstart-build/` + board + `/release/*/image/*/*.pflash
+[ $# = 1 ] && [ -f "$1" ] || { echo "want one image, have: $*" >&2; exit 1; }
+mkdir -p /out && cp "$1" /out/`})
 }
 
 // fstartOut builds the image of an fstart-booted target: the flash image,
@@ -676,6 +684,8 @@ func (m *Cairn) fstartOut(ctx context.Context, s *sources, t buildTarget, buildT
 		File("/out/cairn.elf")
 	return m.fstartImage(fstart, t.fstartBoard, payload).
 		WithFile("/out/cairn.elf", payload).
+		WithFile("/usr/local/bin/imgtools", m.imgtools(s)).
+		WithExec([]string{"sh", "-c", "imgtools check-payload --elf /out/cairn.elf --image /out/*.pflash"}).
 		WithNewFile("/out/REVISIONS", s.revisionsFile(srcRevision{name: "fstart", commit: fstartRev})).
 		WithWorkdir("/out").
 		WithExec([]string{"sh", "-c", "sha256sum * > SHA256SUMS"}).
@@ -686,7 +696,6 @@ func (m *Cairn) fstartOut(ctx context.Context, s *sources, t buildTarget, buildT
 func femuBinary(src *dagger.Directory) *dagger.File {
 	return dag.Container().
 		From(fstartImage).
-		WithMountedCache("/usr/local/cargo/registry", dag.CacheVolume("cairn-femu-cargo-registry")).
 		WithDirectory("/build/femu", src).
 		WithWorkdir("/build/femu").
 		WithExec([]string{"cargo", "build", "--locked", "--release", "-p", "femu"}).
