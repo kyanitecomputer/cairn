@@ -80,7 +80,7 @@ const (
 	tamagoRef     = "aspeed-next"  // tamago fork branch carrying the ASPEED SoCs and boards
 	natsServerRef = "fs-interface" // nats-server fork branch (custom storage provider)
 	lnetoRepo     = "https://github.com/soypat/lneto"
-	lnetoRef      = "33562eac7dea9fdc72d1a4208ac3d885ca1f58cc" // upstream main
+	lnetoRef      = "4a1a0a057bc1e1aaed0e6cfda713387609cc3196" // upstream main
 
 	// The TamaGo compiler is installed from the upstream release (no fork). The
 	// linux-amd64 tarball unpacks to /usr/local/tamago-go with the go binary at

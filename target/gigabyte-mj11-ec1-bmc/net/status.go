@@ -64,7 +64,12 @@ func (s Status) Format() string {
 		}
 		fmt.Fprintf(&b, "DNS:       %s\n", strings.Join(dns, ", "))
 	}
-	if s.Addr.Failed {
+	if s.Addr.Source == SourceDHCP {
+		fmt.Fprintf(&b, "Lease:     %s\n", s.leaseLine())
+	}
+	if s.Addr.Failed && s.Addr.Source == SourceDHCP {
+		b.WriteString("DHCP:      the lease is not renewed yet, still trying\n")
+	} else if s.Addr.Failed {
 		fmt.Fprintf(&b, "DHCP:      no lease after %d attempts, still trying\n", s.Addr.Attempts)
 	}
 	if s.MACRunning {
@@ -159,4 +164,22 @@ func (s Status) addrLine() string {
 		return "none"
 	}
 	return fmt.Sprintf("%s (%s, for %s)", a.Prefix, a.Source, s.Now.Sub(a.Since).Round(time.Second))
+}
+
+func (s Status) leaseLine() string {
+	a := s.Addr
+	line := fmt.Sprintf("without end from %s", a.Server)
+	if a.LeaseTime > 0 {
+		line = fmt.Sprintf("%s from %s", a.LeaseTime, a.Server)
+		if left := a.Leased.Add(a.LeaseTime).Sub(s.Now).Round(time.Second); left > 0 {
+			line += fmt.Sprintf(", ends in %s", left)
+		} else {
+			line += fmt.Sprintf(", ENDED %s ago", -left)
+		}
+	}
+	line += fmt.Sprintf(", renewed %d times", a.Renewals)
+	if a.Renewals > 0 {
+		line += fmt.Sprintf(", last %s ago", s.Now.Sub(a.Leased).Round(time.Second))
+	}
+	return line
 }

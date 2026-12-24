@@ -18,13 +18,13 @@ package net
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	stdnet "net"
 	"net/netip"
 
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
 	"src.kyanite.computer/core/netstack"
 	"src.kyanite.computer/core/operator"
-	"src.kyanite.computer/core/service"
 )
 
 var (
@@ -54,21 +54,31 @@ func Start(hostname string) ([6]byte, error) {
 }
 
 // Services returns the services that run the network after [Start]: the frame
-// runner, which the FTGMAC needs polled, and DHCP, which ends when the stack
-// has an address.
+// runner, which the FTGMAC needs polled, and DHCP, which gets and keeps the
+// address of the stack.
 func Services() []operator.Service {
 	return []operator.Service{
 		operator.PermanentFunc("net", func(ctx context.Context) error {
 			return stack.Run(ctx, nic)
 		}),
-		operator.Transient(service.New("dhcp", func(ctx context.Context) error {
-			lease, err := stack.DHCP(ctx)
-			if err != nil {
-				return err
-			}
-			fmt.Printf("Network: DHCP IP=%s/%d gateway=%s\n", lease.Addr, lease.SubnetBits, lease.Gateway)
-			return nil
-		})),
+		operator.PermanentFunc("dhcp", func(ctx context.Context) error {
+			return stack.DHCP(ctx, logLease)
+		}),
+	}
+}
+
+// logLease reports the changes of the DHCP lease.
+func logLease(ev netstack.LeaseEvent) {
+	addr := netip.PrefixFrom(ev.Lease.Addr, ev.Lease.SubnetBits)
+	switch ev.Change {
+	case netstack.LeaseAcquired:
+		fmt.Printf("Network: DHCP IP=%s gateway=%s\n", addr, ev.Lease.Gateway)
+	case netstack.LeaseRenewed:
+		slog.Info("network: DHCP lease renewed", "addr", addr, "server", ev.Lease.Server, "lease_time", ev.Lease.Time)
+	case netstack.LeaseFailed:
+		slog.Warn("network: DHCP attempt failed", "err", ev.Err)
+	case netstack.LeaseLost:
+		slog.Error("network: DHCP lease lost, asking for a new one", "addr", addr, "err", ev.Err)
 	}
 }
 

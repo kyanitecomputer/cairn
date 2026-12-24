@@ -6,9 +6,9 @@
 //
 // The link service finds the PHY, negotiates and follows the link in both
 // directions: no cable, a missing PHY or a failing MDIO bus never stops the
-// boot, the service retries with a growing pause. The address service asks
-// for a DHCP lease whenever the link comes up and applies the configured
-// static address if none arrives in time, and the frame runner moves frames
+// boot, the service retries with a growing pause. The address service gets a
+// DHCP lease whenever the link comes up, keeps it renewed and applies the
+// configured static address while there is none, and the frame runner moves frames
 // between the MAC and core/netstack, which serves the sockets of the Go
 // runtime.
 //
@@ -31,7 +31,7 @@ const (
 	DefaultPoll        = time.Second
 	DefaultRetryFirst  = time.Second
 	DefaultRetryLast   = 30 * time.Second
-	DefaultDHCPWait    = 4 * time.Second
+	DefaultDHCPWait    = 11 * time.Second
 	DefaultDHCPTimeout = 30 * time.Second
 	DefaultDHCPRetry   = 15 * time.Second
 )
@@ -104,9 +104,10 @@ type Config struct {
 	// and replaces it.
 	Static netip.Prefix
 
-	// DHCPWait bounds one DHCP attempt, DHCPRetry is the pause between
-	// attempts and DHCPTimeout the time after which Static applies.
-	// Defaults 4 s, 15 s and 30 s.
+	// DHCPWait bounds one DHCP attempt, which sends an unanswered message
+	// again after about 1, 2 and 4 s. DHCPRetry is the least time between the
+	// starts of two attempts to get a lease, and Static applies once an attempt
+	// failed DHCPTimeout after the link came up. Defaults 11 s, 15 s and 30 s.
 	DHCPWait, DHCPRetry, DHCPTimeout time.Duration
 }
 

@@ -119,3 +119,37 @@ func TestStatusFormat(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusFormatLease(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	st := AddrState{
+		Source: SourceDHCP, Prefix: netip.MustParsePrefix("10.20.30.40/24"),
+		Server: netip.MustParseAddr("10.20.30.2"), LeaseTime: 10 * time.Minute,
+	}
+	tests := []struct {
+		name   string
+		age    time.Duration
+		change func(*AddrState)
+		want   string
+	}{
+		{"new", 2 * time.Minute, func(*AddrState) {}, "Lease:     10m0s from 10.20.30.2, ends in 8m0s, renewed 0 times\n"},
+		{"renewed", 4 * time.Minute, func(a *AddrState) { a.Renewals = 3 }, "Lease:     10m0s from 10.20.30.2, ends in 6m0s, renewed 3 times, last 4m0s ago\n"},
+		{"ended", 11 * time.Minute, func(*AddrState) {}, "Lease:     10m0s from 10.20.30.2, ENDED 1m0s ago, renewed 0 times\n"},
+		{"infinite", time.Hour, func(a *AddrState) { a.LeaseTime = 0 }, "Lease:     without end from 10.20.30.2, renewed 0 times\n"},
+		{"failing", 6 * time.Minute, func(a *AddrState) { a.Failed = true }, "DHCP:      the lease is not renewed yet, still trying\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := st
+			a.Leased = now.Add(-tt.age)
+			tt.change(&a)
+			if got := (Status{Now: now, Addr: a}).Format(); !strings.Contains(got, tt.want) {
+				t.Errorf("status lacks %q:\n%s", tt.want, got)
+			}
+		})
+	}
+	static := Status{Now: now, Addr: AddrState{Source: SourceStatic, Prefix: st.Prefix}}
+	if got := static.Format(); strings.Contains(got, "Lease:") {
+		t.Errorf("status of a static address:\n%s", got)
+	}
+}
