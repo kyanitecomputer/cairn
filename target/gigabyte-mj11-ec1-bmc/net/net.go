@@ -167,17 +167,9 @@ func (n *Net) runSideband(ctx context.Context) error {
 // Status returns the state of the ports.
 func (n *Net) Status() Status {
 	frames, started := n.nic.Stats()
-	st := Status{
-		Mode:       n.cfg.Mode,
-		Active:     n.sel.Active(),
-		MAC:        n.cfg.dedicatedMAC(),
-		Link:       n.link.State(),
-		Addr:       n.addr.State(),
-		Fallback:   n.cfg.Static,
-		Frames:     frames,
-		MACRunning: started,
-		Now:        time.Now(),
-	}
+	st := newStatus(n.cfg)
+	st.Active, st.Link, st.Addr = n.sel.Active(), n.link.State(), n.addr.State()
+	st.Frames, st.MACRunning, st.Now = frames, started, time.Now()
 	if n.side != nil {
 		sh := &SharedStatus{MAC: n.cfg.NCSI.MAC, Link: n.side.State(), Sideband: n.side.Status()}
 		sh.Frames, sh.MACRunning = n.nic1.Stats()

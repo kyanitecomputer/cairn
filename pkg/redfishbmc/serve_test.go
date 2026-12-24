@@ -348,6 +348,31 @@ func TestTurnedOffWithoutAddress(t *testing.T) {
 	})
 }
 
+// TestTurnedOffDuringCertificates: making the certificates takes seconds. If
+// Redfish is switched off meanwhile, no listener opens.
+func TestTurnedOffDuringCertificates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var on atomic.Bool
+		on.Store(true)
+		r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, r *svcRig) {
+			c.Enabled = on.Load
+			c.Certificates = func() ([]tls.Certificate, error) { on.Store(false); return r.certs, nil }
+		})
+		r.addAdmin(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := r.run(ctx)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if st := r.state(); st != redfishbmc.StateDisabled || len(r.listens) != 0 {
+			t.Errorf("state %q, listened on %v", st, r.listens)
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("Run = %v", err)
+		}
+	})
+}
+
 // TestFailures: what keeps the service from listening is in its status, Run
 // tries again with growing pauses, and serves once the reason is gone.
 func TestFailures(t *testing.T) {
