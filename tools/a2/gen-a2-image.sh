@@ -60,6 +60,10 @@ PREBUILT="${PREBUILT:?set PREBUILT to a dir with caliptra-fw/mcu-runtime/prebuil
 KEYSRC="${KEYSRC:-$CPTRA_IMGTOOL/key/ast2700-default}"
 MLDSA_KEYSRC="${MLDSA_KEYSRC:-$CPTRA_IMGTOOL/key/ast1040a0-default}"
 OUT="${OUT:-$CAIRN/out}"
+# The steps below run in different directories, so a relative OUT would name a
+# different one in each.
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
 STAGE="$OUT/a2-stage"
 KEYDIR="$STAGE/keys"
 
@@ -70,7 +74,16 @@ IMGTOOLS="$CAIRN/bin/imgtools"
 # to install in some environments); fall back to `cargo run` if it's absent.
 MANIFEST_TOOL="$CPTRA_IMGTOOL/target/release/cptra-imgtool"
 
-mkdir -p "$OUT" "$STAGE"
+mkdir -p "$STAGE"
+
+# Everything below goes through fixed paths in $STAGE and bin/, so two runs would
+# mix their payloads.
+mkdir -p "$CAIRN/bin"
+exec 9>"$CAIRN/bin/.a2-image.lock" 8>"$STAGE/.lock"
+if ! flock -n 9 || ! flock -n 8; then
+	echo "ERROR: another A2 image build is running in this checkout or in $OUT" >&2
+	exit 1
+fi
 
 # Remove any previous image up front. With `set -e`, a failure in an earlier
 # step (e.g. a missing prebuilt) aborts before the stitch step, and without this
@@ -163,8 +176,11 @@ if [ -n "${MCU_RUNTIME_BIN:-}" ]; then
 	cp "$MCU_RUNTIME_BIN" "$STAGE/ast2700-mcu-runtime.bin"
 elif [ -d "$MCU_RUNTIME_SRC/app-rot" ]; then
 	echo "    MCU runtime: building Rust BootMCU (A2, linked 0x14B80000) from $MCU_RUNTIME_SRC"
-	MCU_ELF="$MCU_RUNTIME_SRC/app-rot/target/riscv32imc-unknown-none-elf/release/rot_ast2700_bootmcu"
-	( cd "$MCU_RUNTIME_SRC/app-rot" && AST2700_BOOTMCU_A2=1 cargo build --release \
+	# Not the target directory of the checkout, where an A1 build puts an ELF of
+	# the same name.
+	MCU_TARGET="$STAGE/mcu-target"
+	MCU_ELF="$MCU_TARGET/riscv32imc-unknown-none-elf/release/rot_ast2700_bootmcu"
+	( cd "$MCU_RUNTIME_SRC/app-rot" && AST2700_BOOTMCU_A2=1 CARGO_TARGET_DIR="$MCU_TARGET" cargo build --release \
 		--target riscv32imc-unknown-none-elf --bin rot_ast2700_bootmcu \
 		--no-default-features --features ast2700-bootmcu -Z build-std=core )
 	llvm-objcopy -O binary "$MCU_ELF" "$STAGE/ast2700-mcu-runtime.bin"
