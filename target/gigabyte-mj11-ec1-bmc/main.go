@@ -231,6 +231,9 @@ func main() {
 		svcs = append(svcs, operator.PermanentFunc("redfish", redfish.Service.Run))
 	}
 
+	if redfish.Eraser != nil {
+		svcs = append(svcs, operator.PermanentFunc("eraser", redfish.Eraser.Run))
+	}
 	svcs = append(svcs, storeServices(flashStore)...)
 
 	// Assemble the microkernel. The context is never cancelled on hardware,

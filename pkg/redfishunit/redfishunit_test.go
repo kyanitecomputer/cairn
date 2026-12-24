@@ -24,6 +24,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
 	"src.kyanite.computer/cairn/pkg/redfishunit"
 	"src.kyanite.computer/core/cfgstore"
+	"src.kyanite.computer/core/identity"
 	"src.kyanite.computer/redfish/auth"
 )
 
@@ -302,6 +303,97 @@ func TestAccountsNotKept(t *testing.T) {
 	createAdmin(t, u)
 	if out := run(t, u.Users.Run, "list"); !strings.Contains(out, "RAM only") {
 		t.Errorf("user list does not say that a restart loses the accounts:\n%s", out)
+	}
+}
+
+// TestEraser: a password changed on a store that is kept makes an erase due,
+// which a later start still knows of, and one in RAM has no eraser.
+func TestEraser(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newConfig(t)
+		u, err := redfishunit.New(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.Eraser != nil {
+			t.Error("an eraser for a store that is not kept")
+		}
+
+		c.Kept = true
+		if u, err = redfishunit.New(c); err != nil {
+			t.Fatal(err)
+		}
+		createAdmin(t, u)
+		due := func() bool {
+			t.Helper()
+			ns, err := c.Store.Namespace("eraser")
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys, err := ns.Keys()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(keys) > 0
+		}
+		if due() {
+			t.Error("a new account makes an erase due")
+		}
+		if _, _, err := u.Identity.Update("admin", identity.Edit{Password: new("another long pass phrase")}, identity.Actor{}); err != nil {
+			t.Fatal(err)
+		}
+		if !due() {
+			t.Error("a changed password makes no erase due")
+		}
+
+		if u, err = redfishunit.New(c); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- u.Eraser.Run(ctx) }()
+		time.Sleep(time.Minute)
+		if due() {
+			t.Error("not erased after the restart")
+		}
+		cancel()
+		<-done
+
+		saveBlob(t, c, "redfish.accounts")
+		if _, err := redfishunit.New(c); err != nil {
+			t.Fatal(err)
+		}
+		if !due() {
+			t.Error("the deleted accounts of an earlier version make no erase due")
+		}
+	})
+}
+
+// TestEraserLeftovers: what a failed delete left of the accounts of an earlier
+// version is deleted at the next start, which makes an erase due.
+func TestEraserLeftovers(t *testing.T) {
+	c := newConfig(t)
+	c.Kept = true
+	saveBlob(t, c, "redfish.accounts")
+	if err := c.Store.Delete("redfish.accounts"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := redfishunit.New(c); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := c.Store.Keys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(keys, func(k string) bool { return strings.HasPrefix(k, "redfish.accounts") }); i >= 0 {
+		t.Errorf("%s is still in the store", keys[i])
+	}
+	ns, err := c.Store.Namespace("eraser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := ns.Keys(); err != nil || len(keys) == 0 {
+		t.Errorf("no erase is due: %v, %v", keys, err)
 	}
 }
 
