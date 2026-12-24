@@ -6,6 +6,8 @@ package flashstore
 import (
 	"bytes"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"src.kyanite.computer/core/ramnor"
@@ -211,4 +213,74 @@ func readAll(t *testing.T, flash *ramnor.Flash) []byte {
 		t.Fatalf("ReadAt() error = %v", err)
 	}
 	return buf
+}
+
+// TestDamageIsReported damages records of a volume: the log of the mount and the
+// report of the console must tell.
+func TestDamageIsReported(t *testing.T) {
+	const unit = 256
+	tests := []struct {
+		name    string
+		damage  []int // records from the end of the journal, 0 is the last
+		wantLog string
+		want    string
+	}{
+		{"none", nil, "level=INFO msg=\"store: mounted existing Scree volume\" volume=test damaged_records=0 torn_record=false", "Mount:      no damaged records\n"},
+		{"last", []int{0}, "level=INFO msg=\"store: mounted existing Scree volume\" volume=test damaged_records=0 torn_record=true", "Mount:      no damaged records; the last write was cut short\n"},
+		{"middle", []int{2}, "level=ERROR msg=\"store: mounted existing Scree volume\" volume=test damaged_records=1 torn_record=false", "Mount:      DAMAGED RECORDS: 1, their changes are lost\n"},
+		{"both", []int{0, 2}, "level=ERROR msg=\"store: mounted existing Scree volume\" volume=test damaged_records=1 torn_record=true", "their changes are lost; the last write was cut short\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flash, err := ramnor.New(driver.Geometry{TotalSize: 16 * 4096, EraseBlockSize: 4096, PageSize: unit, EraseValue: 0xff})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dev, err := blkdev.NewNOR(flash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := Format(dev); err != nil {
+				t.Fatal(err)
+			}
+			st, err := scree.Mount(dev, scree.MountOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ns, err := st.CreateNamespace("test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range 5 {
+				if err := st.PutMeta(ns, "key", []byte{byte(i)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const journal = 4 * 4096 // after the super and master blocks
+			last := journal + (st.Stats().JournalUsedUnits-1)*unit
+			for _, n := range tt.damage {
+				if _, err := flash.WriteAt(make([]byte, unit), int64(last-n*unit)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var log strings.Builder
+			old := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+			t.Cleanup(func() { slog.SetDefault(old) })
+			if _, err := MountOrFormatBlank("test", dev, present, ""); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(log.String(), tt.wantLog) {
+				t.Errorf("log lacks %q:\n%s", tt.wantLog, &log)
+			}
+			st, err = scree.Mount(dev, scree.MountOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := Report(st.Stats()); !strings.Contains(got, tt.want) {
+				t.Errorf("Report() lacks %q:\n%s", tt.want, got)
+			}
+		})
+	}
 }

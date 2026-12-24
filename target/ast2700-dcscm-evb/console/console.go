@@ -30,6 +30,7 @@ import (
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/pkg/flashstore"
 )
 
 // mdMaxWords caps a single md read so a typo cannot dump megabytes of MMIO.
@@ -64,6 +65,7 @@ func NewShell(opt Options) *console.Shell {
 		showCmd(opt),
 		powerCmd(opt),
 		lsCmd(opt),
+		storeCmd(opt),
 		storefmtCmd(opt),
 		mdCmd(),
 		mwCmd(),
@@ -184,6 +186,23 @@ func lsCmd(opt Options) console.Command {
 			}
 			fmt.Fprintf(&b, "%d file(s), %d bytes\n", len(keys), total)
 			return b.String(), nil
+		},
+	}
+}
+
+// storeCmd reports on the config volume.
+func storeCmd(opt Options) console.Command {
+	return console.Command{
+		Name: "store",
+		Help: "store — config volume: journal use, and what the mount found damaged",
+		Run: func(args []string) (string, error) {
+			if len(args) != 0 {
+				return "usage: store", nil
+			}
+			if opt.ConfigStore == nil {
+				return "no config store", nil
+			}
+			return flashstore.Report(opt.ConfigStore.Stats()), nil
 		},
 	}
 }

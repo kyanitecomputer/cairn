@@ -7,6 +7,7 @@
 package flashstore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -55,7 +56,8 @@ func Format(dev blkdev.BlockDevice) error {
 // formats if the flash is blank. Any other mount failure leaves the device as
 // it is: its content may be recoverable, and fix names what the operator can
 // run to erase and format it. name only identifies the volume in logs and
-// errors. It reports whether it formatted the device.
+// errors. It reports whether it formatted the device, and logs what the mount
+// found damaged, as the next compaction erases the evidence.
 func MountOrFormatBlank(name string, dev blkdev.BlockDevice, chip Chip, fix string) (formatted bool, err error) {
 	st, err := scree.Mount(dev, scree.MountOptions{})
 	if errors.Is(err, scree.ErrNotFormatted) {
@@ -68,12 +70,33 @@ func MountOrFormatBlank(name string, dev blkdev.BlockDevice, chip Chip, fix stri
 	}
 	switch {
 	case err == nil:
+		stats := st.Stats()
 		_ = st.Close()
-		slog.Info("store: mounted existing Scree volume", "volume", name)
+		// A torn record is no more than the write that a power cut stopped.
+		level := slog.LevelInfo
+		if stats.DamagedRecords > 0 {
+			level = slog.LevelError
+		}
+		slog.Log(context.Background(), level, "store: mounted existing Scree volume",
+			"volume", name, "damaged_records", stats.DamagedRecords, "torn_record", stats.TornRecord)
 		return false, nil
 	case errors.Is(err, scree.ErrNotFormatted):
 		slog.Info("store: blank flash, formatting a fresh volume", "volume", name)
 		return true, Format(dev)
 	}
 	return false, fmt.Errorf("store: volume %s does not mount and is left as it is: %w (%s erases and formats it)", name, err, fix)
+}
+
+// Report describes the usage of a volume, and what its mount found damaged, in
+// the words of the console.
+func Report(v scree.StoreStats) string {
+	damage := "no damaged records"
+	if v.DamagedRecords > 0 {
+		damage = fmt.Sprintf("DAMAGED RECORDS: %d, their changes are lost", v.DamagedRecords)
+	}
+	if v.TornRecord {
+		damage += "; the last write was cut short"
+	}
+	return fmt.Sprintf("Journal:    %d of %d records used, %d compactions since the format; %d erase blocks\n"+
+		"Mount:      %s\n", v.JournalUsedUnits, v.JournalUnits, v.Compactions, v.TotalBlocks, damage)
 }
