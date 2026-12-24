@@ -27,7 +27,7 @@ jobs:
       - name: Build + test (dagger call ci)
         uses: dagger/dagger-for-github@27b130bf0f79a7f6fbbbe0fbca6760dc9bb40a77 # v8.4.1
         with:
-          version: "0.21.9"
+          version: "1.0.0"
           verb: call
           args: ci --revision ${{ github.event.pull_request.head.sha || github.sha }}
 
@@ -40,6 +40,6 @@ jobs:
       - name: Boot the MJ11 image in femu (dagger call smoke)
         uses: dagger/dagger-for-github@27b130bf0f79a7f6fbbbe0fbca6760dc9bb40a77 # v8.4.1
         with:
-          version: "0.21.9"
+          version: "1.0.0"
           verb: call
           args: smoke --revision ${{ github.event.pull_request.head.sha || github.sha }}
