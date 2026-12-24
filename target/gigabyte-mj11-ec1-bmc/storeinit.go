@@ -85,7 +85,7 @@ func openStore(wd *watchdog.Timer) (*mjstore.Store, *cfgstore.Store) {
 	}
 	st = s.Status()
 	slog.Info("store: configuration volume ready", attrs,
-		"formatted", st.Formatted, "records", st.Volume.JournalUsedUnits, "compactions", st.Volume.Compactions)
+		"formatted", st.Formatted, "took", st.MountTook.Round(time.Millisecond), "records", st.Volume.JournalUsedUnits, "compactions", st.Volume.Compactions)
 	return s, s.KV()
 }
 
