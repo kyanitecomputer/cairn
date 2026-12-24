@@ -306,6 +306,48 @@ func TestWaitsForAddress(t *testing.T) {
 	})
 }
 
+// TestTurnedOffWithoutAddress: the opt-out shows while the service waits for an
+// address, and the wait goes on once Redfish is on again.
+func TestTurnedOffWithoutAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var on atomic.Bool
+		on.Store(true)
+		waits := 0
+		r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, _ *svcRig) {
+			c.Enabled = on.Load
+			c.WaitAddress = func(ctx context.Context) bool { waits++; <-ctx.Done(); return false }
+		})
+		r.addAdmin(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := r.run(ctx)
+		expect := func(want redfishbmc.State) {
+			t.Helper()
+			synctest.Wait()
+			if r.state() != want {
+				t.Errorf("state %q, want %q", r.state(), want)
+			}
+		}
+		expect(redfishbmc.StateNoAddress)
+		r.svc.Notify() // another change
+		expect(redfishbmc.StateNoAddress)
+		if waits != 1 {
+			t.Errorf("waited %d times after another change, want the same wait", waits)
+		}
+
+		on.Store(false)
+		r.svc.Notify()
+		expect(redfishbmc.StateDisabled)
+		on.Store(true)
+		r.svc.Notify()
+		expect(redfishbmc.StateNoAddress)
+
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("Run = %v", err)
+		}
+	})
+}
+
 // TestFailures: what keeps the service from listening is in its status, Run
 // tries again with growing pauses, and serves once the reason is gone.
 func TestFailures(t *testing.T) {

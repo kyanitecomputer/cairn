@@ -261,7 +261,7 @@ func (s *Service) serve(ctx context.Context, log *slog.Logger) (served bool, err
 		}
 	}
 	s.set(StateNoAddress, nil)
-	if s.cfg.WaitAddress != nil && !s.cfg.WaitAddress(ctx) {
+	if !s.waitAddress(ctx) {
 		return false, ctx.Err()
 	}
 	s.set(StateCertificates, nil)
@@ -276,8 +276,8 @@ func (s *Service) serve(ctx context.Context, log *slog.Logger) (served bool, err
 	if err != nil {
 		return false, fmt.Errorf("TLS configuration: %w", err)
 	}
-	if !s.cfg.Enabled() {
-		return false, nil // it was disabled while the address or the keys were awaited
+	if _, wait := s.waitingFor(); wait {
+		return false, nil // that changed while the keys were made
 	}
 	ln, err := s.cfg.Listen(s.cfg.Port)
 	if err != nil {
@@ -328,6 +328,28 @@ func (s *Service) serve(ctx context.Context, log *slog.Logger) (served bool, err
 		return true, nil
 	}
 	return true, fmt.Errorf("server stopped: %w", err)
+}
+
+// waitAddress waits for an address. It returns false if ctx ended first, or if
+// something else is missing again, such as the opt-in.
+func (s *Service) waitAddress(ctx context.Context) bool {
+	if s.cfg.WaitAddress == nil {
+		return true
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	var watch sync.WaitGroup
+	watch.Go(func() {
+		for ctx.Err() == nil {
+			s.sleep(ctx, s.cfg.Poll)
+			if _, wait := s.waitingFor(); wait {
+				cancel()
+			}
+		}
+	})
+	ok := s.cfg.WaitAddress(ctx)
+	cancel()
+	watch.Wait()
+	return ok
 }
 
 // waitingFor returns what the service waits for before it may listen, and

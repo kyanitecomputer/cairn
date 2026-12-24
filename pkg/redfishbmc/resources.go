@@ -7,7 +7,6 @@ import (
 	"context"
 	"net/http"
 	"reflect"
-	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/redfish/auth"
@@ -317,7 +316,9 @@ func (p *provider) ResetManager(ctx context.Context, prm server.Params, params *
 		return nil, badResetType("Manager", rt)
 	}
 	p.cfg.Log("redfish: BMC restart requested", "type", string(rt), "user", actor(ctx))
-	time.AfterFunc(p.cfg.RestartDelay, p.cfg.Restart)
+	if restart, ok := ctx.Value(restartKey{}).(*bool); ok {
+		*restart = true
+	}
 	return nil, nil
 }
 

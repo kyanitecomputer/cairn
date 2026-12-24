@@ -23,6 +23,7 @@
 package redfishbmc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -207,9 +208,6 @@ func (c *Config) Normalize() error {
 	if c.Log == nil {
 		c.Log = func(string, ...any) {}
 	}
-	if c.Identity.UUID == "" {
-		c.Identity.UUID = UUID(c.Identity.Manufacturer, c.Identity.Model, c.Identity.SerialNumber)
-	}
 	if c.Network == nil {
 		c.Network = noNetwork{}
 	}
@@ -251,6 +249,9 @@ func New(cfg Config, accounts auth.AccountStore) (*Handler, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}
+	if id := &cfg.Identity; id.UUID == "" {
+		id.UUID = UUID(id.Manufacturer, id.Model, id.SerialNumber)
+	}
 	h := &Handler{cfg: cfg, mux: http.NewServeMux(), authn: auth.New(accounts)}
 	h.register()
 	return h, nil
@@ -258,8 +259,18 @@ func New(cfg Config, accounts auth.AccountStore) (*Handler, error) {
 
 // ServeHTTP implements http.Handler.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.handler.ServeHTTP(w, r)
+	var restart bool
+	h.handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), restartKey{}, &restart)))
+	if restart {
+		// The client may take its time to read the response.
+		_ = http.NewResponseController(w).Flush()
+		time.AfterFunc(h.cfg.RestartDelay, h.cfg.Restart)
+	}
 }
+
+// restartKey is the context key of the flag that asks for a restart once the
+// request is answered.
+type restartKey struct{}
 
 // register wires the resources to their providers.
 func (h *Handler) register() {

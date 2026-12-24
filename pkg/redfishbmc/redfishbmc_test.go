@@ -255,6 +255,13 @@ func TestEthernetInterface(t *testing.T) {
 		t.Errorf("DHCPEnabled = %v", got)
 	}
 
+	// The stack has IPv4 only. An IPv6 address is left out.
+	p.Address, p.Fallback = netip.MustParsePrefix("2001:db8::1/64"), netip.MustParsePrefix("2001:db8::2/64")
+	e = r.get(t, "reader", "/redfish/v1/Managers/bmc/EthernetInterfaces/eth0")
+	if _, ok := e["IPv4StaticAddresses"]; ok || len(e["IPv4Addresses"].([]any)) != 0 {
+		t.Errorf("IPv6 addresses in %v", e)
+	}
+
 	// No address at all.
 	p.Address, p.Origin = netip.Prefix{}, redfishbmc.OriginNone
 	e = r.get(t, "reader", "/redfish/v1/Managers/bmc/EthernetInterfaces/eth0")
@@ -361,6 +368,37 @@ func TestManagerReset(t *testing.T) {
 	}
 }
 
+// slowWriter is a client that takes a minute to read the response.
+type slowWriter struct {
+	*httptest.ResponseRecorder
+	sent time.Time
+}
+
+func (w *slowWriter) FlushError() error {
+	time.Sleep(time.Minute)
+	w.sent = time.Now()
+	return nil
+}
+
+// TestManagerResetSlowClient: the restart waits for the response, however long
+// that takes to send.
+func TestManagerResetSlowClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var restarted time.Time
+		r := newRig(t, func(c *redfishbmc.Config) { c.Restart = func() { restarted = time.Now() } })
+		req := httptest.NewRequest(http.MethodPost, "/redfish/v1/Managers/bmc/Actions/Manager.Reset", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.SetBasicAuth("admin", password)
+		w := &slowWriter{ResponseRecorder: httptest.NewRecorder()}
+		r.h.ServeHTTP(w, req)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if w.sent.IsZero() || restarted.Sub(w.sent) != redfishbmc.DefaultRestartDelay {
+			t.Errorf("response sent at %v, restarted at %v", w.sent, restarted)
+		}
+	})
+}
+
 func TestManagerResetNotOffered(t *testing.T) {
 	r := newRig(t, func(c *redfishbmc.Config) { c.Restart = nil })
 	if _, ok := r.get(t, "admin", "/redfish/v1/Managers/bmc")["Actions"]; ok {
@@ -406,7 +444,7 @@ func TestNormalize(t *testing.T) {
 		})
 	}
 	cfg := redfishbmc.DefaultConfig()
-	if cfg.HTTPSPort != 443 || cfg.RestartDelay != redfishbmc.DefaultRestartDelay || cfg.Identity.UUID == "" {
+	if cfg.HTTPSPort != 443 || cfg.RestartDelay != redfishbmc.DefaultRestartDelay {
 		t.Errorf("DefaultConfig = %+v", cfg)
 	}
 }
@@ -423,6 +461,26 @@ func TestUUID(t *testing.T) {
 	}
 	if len(a) != 36 || a[14] != '5' || strings.Count(a, "-") != 4 || !strings.ContainsRune("89ab", rune(a[19])) {
 		t.Errorf("UUID %q is not in the layout of version 5", a)
+	}
+}
+
+// TestUUIDFromIdentity: a target that fills in the identity after
+// DefaultConfig gets a UUID of that identity.
+func TestUUIDFromIdentity(t *testing.T) {
+	uuid := func(serial, set string) any {
+		r := newRig(t, func(c *redfishbmc.Config) {
+			network, logs := c.Network, c.Logs
+			*c = redfishbmc.DefaultConfig()
+			c.Network, c.Logs = network, logs
+			c.Identity.SerialNumber, c.Identity.UUID = serial, set
+		})
+		return r.get(t, "reader", "/redfish/v1/Managers/bmc")["UUID"]
+	}
+	if a, b := uuid("SN1", ""), uuid("SN2", ""); a == "" || a == b {
+		t.Errorf("UUIDs of two serial numbers: %v, %v", a, b)
+	}
+	if id := redfishbmc.UUID("x"); uuid("SN1", id) != redfishbmc.UUID(id, "manager") {
+		t.Error("the UUID of the target was replaced")
 	}
 }
 
