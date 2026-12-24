@@ -153,6 +153,18 @@ func TestResources(t *testing.T) {
 	}
 }
 
+// TestEthernetInterfaceClaims: the BMC does not know whether the speed is
+// negotiated. The rest is what OCP Baseline requires.
+func TestEthernetInterfaceClaims(t *testing.T) {
+	e := newRig(t, nil).get(t, "reader", "/redfish/v1/Managers/bmc/EthernetInterfaces/eth0")
+	if v, ok := e["AutoNeg"]; ok {
+		t.Errorf("AutoNeg = %v", v)
+	}
+	if e["InterfaceEnabled"] != true || e["FQDN"] != "mj11-ec1-bmc" {
+		t.Errorf("InterfaceEnabled = %v, FQDN = %v", e["InterfaceEnabled"], e["FQDN"])
+	}
+}
+
 // TestPower: an unknown power state is left out, not made up.
 func TestPower(t *testing.T) {
 	tests := []struct {
@@ -174,6 +186,9 @@ func TestPower(t *testing.T) {
 				if got := r.get(t, "reader", p)["PowerState"]; got != tt.want {
 					t.Errorf("%s PowerState = %v, want %v", p, got, tt.want)
 				}
+			}
+			if _, ok := r.get(t, "reader", "/redfish/v1/Systems/1")["Status"]; ok != (tt.want != nil) {
+				t.Errorf("the system has a Status: %v, with power %v", ok, tt.want)
 			}
 		})
 	}

@@ -204,11 +204,13 @@ func (p *provider) GetComputerSystem(_ context.Context, prm server.Params) (*gen
 		SerialNumber: id.SerialNumber,
 		AssetTag:     id.AssetTag,
 		PowerState:   p.power(),
-		Status:       enabled(),
 		Links: &gen.ComputerSystemLinks{
 			Chassis:   []odata.Link{"/redfish/v1/Chassis/" + chassisID},
 			ManagedBy: []odata.Link{managerLink},
 		},
+	}
+	if s.PowerState != "" {
+		s.Status = enabled()
 	}
 	if p.cfg.PowerControl {
 		s.Actions = &gen.ComputerSystemActions{
@@ -333,7 +335,7 @@ func (p *provider) GetManagerNetworkProtocol(_ context.Context, prm server.Param
 		Id:       "NetworkProtocol",
 		Name:     "Manager Network Protocol",
 		HostName: host,
-		FQDN:     host,
+		FQDN:     host, // without a domain too, as in ethernetInterface
 		Status:   healthy(),
 		HTTPS:    &gen.ManagerNetworkProtocolHTTPSProtocol{ProtocolEnabled: &on, Port: &port},
 		HTTP:     &gen.ManagerNetworkProtocolProtocol{ProtocolEnabled: &off, Port: new(int64(80))},

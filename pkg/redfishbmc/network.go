@@ -51,14 +51,15 @@ func ethernetInterface(i Interface, host string) *gen.EthernetInterface {
 		Id:               i.ID,
 		Name:             "Manager Ethernet Interface",
 		MACAddress:       net.HardwareAddr(i.MAC[:]).String(),
-		InterfaceEnabled: new(true),
-		AutoNeg:          new(true),
+		InterfaceEnabled: new(true), // the BMC cannot switch it off
 		LinkStatus:       gen.EthernetInterfaceLinkStatusLinkDown,
 		Status:           healthy(),
 		HostName:         host,
-		FQDN:             host,
-		NameServers:      []string{},
-		IPv4Addresses:    []gen.IPAddressesIPv4Address{},
+		// OCP Baseline requires it, and gen cannot send the null that an
+		// unknown domain calls for.
+		FQDN:          host,
+		NameServers:   []string{},
+		IPv4Addresses: []gen.IPAddressesIPv4Address{},
 	}
 	if i.Up {
 		e.LinkStatus = gen.EthernetInterfaceLinkStatusLinkUp
