@@ -65,6 +65,9 @@ type Config struct {
 	IsNotFound func(error) bool
 	// ChunkSize is the size of the chunks. Default [DefaultChunkSize].
 	ChunkSize int
+	// BeginErase, if set, is called before chunks are deleted, and what it
+	// returns once they are. Begin of a cfgstore.Eraser is made for this.
+	BeginErase func() (end func())
 }
 
 // DefaultConfig returns a configuration with the default chunk size; the
@@ -80,6 +83,9 @@ func DefaultConfig() Config {
 func (c *Config) Normalize() error {
 	if c.ChunkSize == 0 {
 		c.ChunkSize = DefaultChunkSize
+	}
+	if c.BeginErase == nil {
+		c.BeginErase = func() func() { return func() {} }
 	}
 	switch {
 	case c.KV == nil:
@@ -169,6 +175,7 @@ func (s *Store) sweep(name string) {
 		known bool
 	}
 	heads := make(map[string]entry)
+	var stale []string
 	for _, k := range keys {
 		n, gen, i, ok := parseChunkKey(k)
 		if !ok || name != "" && n != name {
@@ -181,8 +188,15 @@ func (s *Store) sweep(name string) {
 			heads[n] = e
 		}
 		if e.known && (gen != e.h.gen || i >= e.h.chunks) {
-			_ = s.cfg.KV.Delete(k)
+			stale = append(stale, k)
 		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	defer s.cfg.BeginErase()()
+	for _, k := range stale {
+		_ = s.cfg.KV.Delete(k)
 	}
 }
 

@@ -130,6 +130,10 @@ type Unit struct {
 	// Identity is the account store itself, for the surfaces that are not
 	// Redfish.
 	Identity *identity.Store
+	// Eraser erases the password hashes and private keys that were replaced or
+	// deleted from the flash. Its Run is for the target to supervise, also
+	// without a network. Nil when the store is not kept.
+	Eraser *cfgstore.Eraser
 	// Users is the console command that manages the accounts.
 	Users console.Command
 	// Toggle is the console command that opts out of the service.
@@ -153,18 +157,20 @@ func New(cfg Config) (*Unit, error) {
 		return nil, err
 	}
 
+	eraser, beginErase := openEraser(log, cfg)
 	var blobs *blobkv.Store
 	if cfg.Store != nil {
 		blobs, err = blobkv.New(blobkv.Config{
 			KV:         cfg.Store,
 			IsNotFound: func(err error) bool { return errors.Is(err, cfgstore.ErrNotFound) },
+			BeginErase: beginErase,
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
 	persistent := cfg.Kept && blobs != nil
-	id, err := openIdentity(log, cfg.Store, hasher, &persistent)
+	id, err := openIdentity(log, cfg.Store, hasher, beginErase, &persistent)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +182,7 @@ func New(cfg Config) (*Unit, error) {
 	}
 
 	accounts := accountstore.New(id)
-	u := &Unit{Accounts: accounts, Identity: id}
+	u := &Unit{Accounts: accounts, Identity: id, Eraser: eraser}
 	status := func() string { return "network not started" }
 	if cfg.Platform != nil {
 		h, err := redfishbmc.New(*cfg.Platform, accounts)
@@ -286,16 +292,33 @@ func onOff(on bool) string {
 	return "off"
 }
 
+// openEraser returns the eraser of the store and its Begin. Without a store that
+// is kept, or if the eraser does not open, it is nil and begin does nothing.
+func openEraser(log *slog.Logger, cfg Config) (e *cfgstore.Eraser, begin func() (end func())) {
+	none := func() func() { return func() {} }
+	if cfg.Store == nil || !cfg.Kept {
+		return nil, none
+	}
+	e, err := cfgstore.NewEraser(cfg.Store, cfgstore.DefaultEraserConfig())
+	if err != nil {
+		log.Error("replaced and deleted passwords and keys are not erased from the flash", "err", err)
+		return nil, none
+	}
+	return e, e.Begin
+}
+
 // openIdentity opens the account store in a namespace of store, or in RAM
 // when there is no store or it cannot be read; persistent is cleared then.
 // Accounts that are stored but unreadable are not replaced: they are left out
 // until the user deletes them.
-func openIdentity(log *slog.Logger, store *cfgstore.Store, hasher identity.Hasher, persistent *bool) (*identity.Store, error) {
+func openIdentity(log *slog.Logger, store *cfgstore.Store, hasher identity.Hasher, beginErase func() func(), persistent *bool) (*identity.Store, error) {
 	cfg := identity.DefaultConfig()
 	cfg.Hasher = hasher
 	cfg.Audit = accountstore.NewAudit().Log
 	if store != nil {
-		id, err := openNamespace(cfg, store)
+		kept := cfg
+		kept.BeginErase = beginErase
+		id, err := openNamespace(kept, store)
 		if err == nil {
 			logDamaged(log, id.Damaged())
 			return id, nil

@@ -172,7 +172,8 @@ account store (`core/identity`) are not carried over, so after an update from
 one of these Redfish stays off until that is done: do not install it remotely
 without access to the console. The old accounts stay in the flash, unused,
 until the first start with a new administrator, and an earlier image finds
-them until then. An image from before the update leaves the new accounts
+them until then. A password that is changed or deleted is erased from the flash
+within about ten minutes, the old accounts too. An image from before the update leaves the new accounts
 alone: they are back, also those deleted meanwhile, once the newer one runs.
 
 A right password makes its address known for the account for a week, until a
