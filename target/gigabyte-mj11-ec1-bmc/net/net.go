@@ -10,7 +10,6 @@ import (
 	"fmt"
 	stdnet "net"
 	"net/netip"
-	"slices"
 	"sync"
 	"time"
 
@@ -77,7 +76,9 @@ func Start(cfg Config) (*Net, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}
-	stack, err := netstack.New(netstack.Config{Hostname: cfg.Hostname, MAC: cfg.MAC})
+	stack, err := netstack.New(netstack.Config{
+		Hostname: cfg.Hostname, MAC: cfg.MAC, DHCPWait: cfg.DHCPWait, DHCPRetry: cfg.DHCPRetry,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +104,7 @@ func Start(cfg Config) (*Net, error) {
 	}
 	n.sel = NewSelector(cfg.Mode, n.link, shared)
 	n.mux = newMux(cfg.MAC, n.sel, devs)
-	n.addr = NewAddresser(cfg, stackOps{stack}, n.sel)
+	n.addr = NewAddresser(cfg, stack, n.sel)
 	n.pinger = &Pinger{Local: n.local, NextHop: n.nextHop, Send: n.mux.SendOffsetEthFrame}
 	n.arp = &ARPProbe{Local: n.local, Target: n.gateway, Send: n.mux.SendOffsetEthFrame}
 	for _, c := range nics {
@@ -118,7 +119,8 @@ func Start(cfg Config) (*Net, error) {
 
 // Services returns the services that run the ports: the link of the dedicated
 // port, the sideband of the shared one, the port selection, the frame runner,
-// which the MACs need polled, and the address service.
+// which the MACs need polled, and the address service with its view of the
+// link.
 func (n *Net) Services() []operator.Service {
 	svcs := []operator.Service{
 		operator.PermanentFunc("link", n.runLink),
@@ -126,6 +128,7 @@ func (n *Net) Services() []operator.Service {
 			return n.stack.Run(ctx, n.mux)
 		}),
 		operator.PermanentFunc("addr", n.addr.Run),
+		operator.PermanentFunc("addr-link", n.addr.Watch),
 		operator.PermanentFunc("uplink", n.sel.Run),
 	}
 	if n.side != nil {
@@ -285,33 +288,3 @@ func (p macProber) Counts() (sent, replies uint64) { return p.n.arp.Counts() }
 func (p macProber) LinkUp() bool                   { return p.n.link.State().Up }
 
 func (n *Net) prober() Prober { return macProber{n} }
-
-// stackOps adapts the network stack to [Stack].
-type stackOps struct{ *netstack.Stack }
-
-// DHCP asks for a lease and adds the DNS servers that the stack kept.
-func (s stackOps) DHCP(ctx context.Context) (Lease, error) {
-	lease, err := s.Stack.DHCP(ctx)
-	if err != nil {
-		return Lease{}, err
-	}
-	out := Lease{Lease: lease}
-	if res, err := s.Netstack().StackAsync().ResultDHCP(); err == nil {
-		out.DNS = slices.Clone(res.DNSServers)
-	}
-	return out, nil
-}
-
-func (s stackOps) Release() error {
-	return s.Netstack().StackAsync().SetAddr4([4]byte{})
-}
-
-func (s stackOps) SetStatic(prefix netip.Prefix) error {
-	addr := prefix.Addr().As4()
-	as := s.Netstack().StackAsync()
-	if err := as.SetAddr4(addr); err != nil {
-		return err
-	}
-	as.SetSubnet4(addr, uint8(prefix.Bits()))
-	return nil
-}
