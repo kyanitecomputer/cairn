@@ -19,6 +19,14 @@ func TestStatusInterface(t *testing.T) {
 		Gateway: netip.MustParseAddr("10.20.30.1"), DNS: []netip.Addr{netip.MustParseAddr("10.20.0.53")},
 	}
 	up := LinkState{Up: true, Link: Link{SpeedMbps: 1000, FullDuplex: true}}
+	slow := LinkState{Up: true, Link: Link{SpeedMbps: 100}}
+	mac1 := [6]byte{0x02, 0, 0, 0, 0, 3}
+	iface := func(mac [6]byte, speed int, duplex bool) redfishbmc.Interface {
+		return redfishbmc.Interface{
+			ID: "eth0", MAC: mac, Up: speed > 0, SpeedMbps: speed, FullDuplex: duplex, DHCP: true,
+			Origin: redfishbmc.OriginNone, Fallback: fallback,
+		}
+	}
 	tests := []struct {
 		name string
 		st   Status
@@ -36,10 +44,21 @@ func TestStatusInterface(t *testing.T) {
 				ID: "eth0", MAC: mac, Up: true, SpeedMbps: 1000, FullDuplex: true, DHCP: true,
 				Address: fallback, Origin: redfishbmc.OriginStatic, Fallback: fallback,
 			}},
+		{"shared, the dedicated cable is out",
+			Status{Mode: ModeShared, Active: PortShared, MAC: mac, Shared: &SharedStatus{MAC: mac1, Link: up}}, iface(mac1, 1000, true)},
+		{"shared, only the dedicated port has a link",
+			Status{Mode: ModeShared, Active: PortShared, MAC: mac, Link: up, Shared: &SharedStatus{MAC: mac1}}, iface(mac1, 0, false)},
+		{"failover to the shared port keeps the address",
+			Status{Mode: ModeFailover, Active: PortShared, MAC: mac, Shared: &SharedStatus{MAC: mac1, Link: slow}}, iface(mac, 100, false)},
+		{"failover on the dedicated port",
+			Status{Mode: ModeFailover, Active: PortDedicated, MAC: mac, Link: up, Shared: &SharedStatus{MAC: mac1, Link: slow}}, iface(mac, 1000, true)},
+		{"dedicated with a sideband",
+			Status{Mode: ModeDedicated, Active: PortDedicated, MAC: mac, Link: up, Shared: &SharedStatus{MAC: mac1, Link: slow}}, iface(mac, 1000, true)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.st.Interface("eth0", fallback)
+			tt.st.Fallback = fallback
+			got := tt.st.Interface("eth0")
 			if got.ID != tt.want.ID || got.MAC != tt.want.MAC || got.Up != tt.want.Up || got.SpeedMbps != tt.want.SpeedMbps ||
 				got.FullDuplex != tt.want.FullDuplex || got.DHCP != tt.want.DHCP || got.Address != tt.want.Address ||
 				got.Origin != tt.want.Origin || got.Gateway != tt.want.Gateway || !slices.Equal(got.DNS, tt.want.DNS) ||

@@ -134,5 +134,5 @@ type netView struct {
 func (n netView) Hostname() string { return n.cfg.Hostname() }
 
 func (n netView) Interfaces() []redfishbmc.Interface {
-	return []redfishbmc.Interface{n.mgmt.Status().Interface("eth0", n.cfg.MgmtIP())}
+	return []redfishbmc.Interface{n.mgmt.Status().Interface("eth0")}
 }

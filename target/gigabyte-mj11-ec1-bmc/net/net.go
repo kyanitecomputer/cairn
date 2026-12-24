@@ -173,6 +173,7 @@ func (n *Net) Status() Status {
 		MAC:        n.cfg.dedicatedMAC(),
 		Link:       n.link.State(),
 		Addr:       n.addr.State(),
+		Fallback:   n.cfg.Static,
 		Frames:     frames,
 		MACRunning: started,
 		Now:        time.Now(),

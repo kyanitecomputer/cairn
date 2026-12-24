@@ -85,6 +85,7 @@ func hashbenchCmd() console.Command {
 			if err != nil {
 				return "", err
 			}
+			cfg = h.Config() // with the defaults of what was 0
 			runtime.GC()
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
