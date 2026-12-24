@@ -209,7 +209,8 @@ func (s *Store) Load(name string) ([]byte, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
-	out := make([]byte, 0, h.size)
+	// The head comes from the flash: do not allocate what it only claims.
+	out := make([]byte, 0, min(h.size, h.chunks*s.cfg.ChunkSize))
 	for i := range h.chunks {
 		c, err := s.cfg.KV.Get(chunkKey(name, h.gen, i))
 		if err != nil {

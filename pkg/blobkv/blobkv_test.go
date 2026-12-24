@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"src.kyanite.computer/core/pqtls"
@@ -300,6 +302,24 @@ func TestCorrupt(t *testing.T) {
 				t.Errorf("Load after replacing = %v", err)
 			}
 		})
+	}
+}
+
+// TestHugeHead: a head that claims more than its chunks can hold does not
+// make Load allocate it.
+func TestHugeHead(t *testing.T) {
+	kv := newMemKV()
+	s := newStore(t, kv)
+	kv.m["a"] = []byte("blob1 1 0 2147483647 " + strings.Repeat("0", 64))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := s.Load("a")
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrCorrupt) || got != nil {
+		t.Errorf("Load = %d bytes, %v, want ErrCorrupt", len(got), err)
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
+		t.Errorf("Load allocated %d bytes", n)
 	}
 }
 
