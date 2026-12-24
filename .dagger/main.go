@@ -104,11 +104,9 @@ const (
 	fstartImage     = "docker.io/library/rust:slim-trixie"
 	sourceDateEpoch = "1735689600"
 
-	// femu, the emulator the smoke test boots the fstart image in: upstream
-	// main with the cabling of the AST2500's MAC1 to an NC-SI NIC on top
-	// (ArthurHeymans/femu#186). Point it back at upstream once that is merged.
-	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "6ad3d32fd1f691b0e36ad79286d6478415f14efa"
+	// femu, the emulator the smoke test boots the fstart image in.
+	femuGit = "https://github.com/ArthurHeymans/femu"
+	femuRef = "0c80880b7f23f937c9f29be64d6b61ac4eccfebb" // main
 	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
 	// instructions and again after the reboot at ~650M.
 	femuMaxInstructions = "2000000000"
