@@ -62,7 +62,13 @@ func openStore(wd *watchdog.Timer) (*mjstore.Store, *cfgstore.Store) {
 	}
 	cfg := mjstore.DefaultConfig()
 	cfg.Bus = bus
-	cfg.Tick = wd.Kick
+	// Only before the services run: later a kick for each write would keep a
+	// BMC alive whose supervisor stands still.
+	cfg.Tick = func() {
+		if !irqUp.Load() {
+			wd.Kick()
+		}
+	}
 	cfg.Sleep = flashWait
 	cfg.Checksum = bus.Checksum
 	s, err := mjstore.Attach(cfg)
