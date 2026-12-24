@@ -73,13 +73,13 @@ func DefaultDefaults() Defaults {
 }
 
 // Normalize fills unset fields from [DefaultDefaults]. A zero MgmtMAC and an
-// invalid MgmtIP are treated as unset.
+// MgmtIP that is no [UsableStatic] are treated as unset.
 func (d *Defaults) Normalize() {
 	def := DefaultDefaults()
 	if d.Hostname == "" {
 		d.Hostname = def.Hostname
 	}
-	if !d.MgmtIP.IsValid() {
+	if !UsableStatic(d.MgmtIP) {
 		d.MgmtIP = def.MgmtIP
 	}
 	if d.MgmtMAC == ([6]byte{}) {
@@ -104,7 +104,20 @@ type Manager struct {
 // [DefaultDefaults].
 func New(store *cfgstore.Store, def Defaults) *Manager {
 	def.Normalize()
-	return &Manager{store: store, def: def}
+	m := &Manager{store: store, def: def}
+	if s := m.getString("sys.mgmt_ip", ""); s != "" {
+		if p, err := netip.ParsePrefix(s); err != nil || !UsableStatic(p) {
+			slog.Warn("config: the stored mgmt_ip is not usable, the default applies", "stored", s, "default", def.MgmtIP)
+		}
+	}
+	return m
+}
+
+// UsableStatic reports whether p can be the static address of the management
+// port: the network stack takes IPv4 only, and an address needs a network with
+// at least one other host.
+func UsableStatic(p netip.Prefix) bool {
+	return p.IsValid() && p.Addr().Is4() && p.Bits() <= 30
 }
 
 // --- System config ----------------------------------------------------------
@@ -120,11 +133,12 @@ func (m *Manager) SetHostname(name string) error {
 }
 
 // MgmtIP returns the management IP prefix (e.g. "192.168.0.2/24"). Returns the
-// default if not configured.
+// default if not configured, or if what is stored is no [UsableStatic]: the
+// management port does not start with such an address.
 func (m *Manager) MgmtIP() netip.Prefix {
 	s := m.getString("sys.mgmt_ip", m.def.MgmtIP.String())
 	p, err := netip.ParsePrefix(s)
-	if err != nil {
+	if err != nil || !UsableStatic(p) {
 		return m.def.MgmtIP
 	}
 	return p

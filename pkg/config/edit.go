@@ -92,8 +92,11 @@ func canonPrefix(v string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidValue, err)
 	}
+	if !UsableStatic(p) {
+		return "", fmt.Errorf("%w: %s is not an IPv4 address with a prefix of at most /30", ErrInvalidValue, p)
+	}
 	a := p.Addr()
-	if a.IsUnspecified() || a.IsMulticast() || a.IsLoopback() || a.Zone() != "" {
+	if a.IsUnspecified() || a.IsMulticast() || a.IsLoopback() {
 		return "", fmt.Errorf("%w: %s is not a unicast interface address", ErrInvalidValue, p)
 	}
 	return p.String(), nil
