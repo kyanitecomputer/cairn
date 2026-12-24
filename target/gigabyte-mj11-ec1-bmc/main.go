@@ -201,7 +201,7 @@ func main() {
 	faults := sercon.NewFaults()
 
 	mgmt := startNet(cfg, ident)
-	redfish := startRedfish(cfg, store, flashStore != nil && flashStore.KV() != nil, mgmt, eeprom, logbook)
+	redfish := startRedfish(cfg, store, flashStore != nil && flashStore.KV() != nil, mgmt, eeprom, ident, logbook)
 
 	svcs := []operator.Service{
 		operator.Permanent(logger),
