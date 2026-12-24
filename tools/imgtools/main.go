@@ -26,6 +26,8 @@ func main() {
 		err = cmdA35Header(os.Args[2:])
 	case "validate-layout":
 		err = cmdValidateLayout(os.Args[2:])
+	case "check-payload":
+		err = cmdCheckPayload(os.Args[2:])
 	case "secure-image":
 		err = cmdSecureImage(os.Args[2:])
 	default:
@@ -50,5 +52,6 @@ Commands:
   flsh-image        Generate AST2700-A2 FLSH flash container
   a35-header        Prepend the CA35 boot header (entry offset) to a raw payload
   validate-layout   Validate DRAM memory layout for TamaGo payloads
+  check-payload     Fail unless an image holds the segments of an ELF
   secure-image      Generate signed/encrypted boot image (AST2600/AST10x0)`)
 }
