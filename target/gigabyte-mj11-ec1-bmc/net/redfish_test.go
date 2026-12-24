@@ -68,3 +68,18 @@ func TestStatusInterface(t *testing.T) {
 		})
 	}
 }
+
+// TestStatusOfConfig: Redfish reports the port and the fallback that the network
+// was started with.
+func TestStatusOfConfig(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Mode, cfg.MAC, cfg.DedicatedMAC = ModeShared, [6]byte{2, 0, 0, 0, 0, 1}, [6]byte{2, 0, 0, 0, 0, 2}
+	cfg.Static = netip.MustParsePrefix("192.168.0.2/24")
+	st := newStatus(cfg)
+	if st.Mode != ModeShared || st.MAC != cfg.DedicatedMAC {
+		t.Errorf("mode %s, MAC %x", st.Mode, st.MAC)
+	}
+	if got := st.Interface("eth0").Fallback; got != cfg.Static {
+		t.Errorf("fallback %s, want %s", got, cfg.Static)
+	}
+}

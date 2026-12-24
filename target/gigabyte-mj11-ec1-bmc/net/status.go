@@ -50,6 +50,11 @@ type Status struct {
 	Now time.Time
 }
 
+// newStatus returns the part of the status that the configuration decides.
+func newStatus(cfg Config) Status {
+	return Status{Mode: cfg.Mode, MAC: cfg.dedicatedMAC(), Fallback: cfg.Static}
+}
+
 // Format renders the status for a console, one fact per line.
 func (s Status) Format() string {
 	var b strings.Builder
