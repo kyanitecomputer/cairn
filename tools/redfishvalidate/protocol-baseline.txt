@@ -12,10 +12,6 @@ SEC_READ_REQUIRES_AUTH
 # Request headers are not checked: OData-Version other than 4.0 gets 200.
 REQ_HEADERS_ODATA_VERSION
 
-# PATCH accepts unknown and read-only properties without a message.
-REQ_PATCH_BAD_PROP
-REQ_PATCH_MIXED_PROPS
-
 # A login by POST to the Members property of the session collection.
 REQ_POST_CREATE_TO_MEMBERS_PROP
 
