@@ -21,6 +21,7 @@ func TestReport(t *testing.T) {
 			"erase 64 KiB, record 4096 B",
 			"mounted, formatted at this boot (the area was blank), in ",
 			"1 of 224 records used, 0 compactions since the format; 32 erase blocks",
+			"Mount:      no damaged records\n",
 			"Flash I/O:  since boot ",
 		} {
 			if !strings.Contains(out, want) {

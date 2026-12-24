@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"src.kyanite.computer/cairn/pkg/flashstore"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashmap"
 )
 
@@ -29,9 +30,7 @@ func Report(st Status) string {
 	}
 	if st.Mounted {
 		fmt.Fprintf(&b, ", in %s\n", st.MountTook.Round(time.Millisecond))
-		v := st.Volume
-		fmt.Fprintf(&b, "Journal:    %d of %d records used, %d compactions since the format; %d erase blocks\n",
-			v.JournalUsedUnits, v.JournalUnits, v.Compactions, v.TotalBlocks)
+		b.WriteString(flashstore.Report(st.Volume))
 	}
 	b.WriteString(bootLine(st.Boot))
 	io := st.IO
