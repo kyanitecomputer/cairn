@@ -65,7 +65,7 @@ func ethernetInterface(i Interface, host string) *gen.EthernetInterface {
 		e.SpeedMbps = new(int64(i.SpeedMbps))
 		e.FullDuplex = new(i.FullDuplex)
 	}
-	if i.Address.IsValid() {
+	if i.Address.Addr().Is4() {
 		origin := gen.IPAddressesIPv4AddressOriginStatic
 		if i.Origin == OriginDHCP {
 			origin = gen.IPAddressesIPv4AddressOriginDHCP
@@ -89,7 +89,7 @@ func ethernetInterface(i Interface, host string) *gen.EthernetInterface {
 		UseGateway:      new(i.DHCP),
 		FallbackAddress: gen.EthernetInterfaceDHCPFallbackNone,
 	}
-	if i.Fallback.IsValid() {
+	if i.Fallback.Addr().Is4() {
 		e.DHCPv4.FallbackAddress = gen.EthernetInterfaceDHCPFallbackStatic
 		e.IPv4StaticAddresses = []gen.IPAddressesIPv4Address{{
 			Address:       i.Fallback.Addr().String(),
@@ -100,7 +100,7 @@ func ethernetInterface(i Interface, host string) *gen.EthernetInterface {
 	return e
 }
 
-// mask renders the prefix length as a dotted subnet mask.
+// mask renders the prefix length of an IPv4 prefix as a dotted subnet mask.
 func mask(p netip.Prefix) string {
 	m := net.CIDRMask(p.Bits(), 32)
 	return fmt.Sprintf("%d.%d.%d.%d", m[0], m[1], m[2], m[3])
