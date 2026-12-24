@@ -1079,7 +1079,7 @@ func (m *Cairn) Smoke(
 
 // labHelp are the parts of the output of help that belong to the lab build:
 // the lines of its commands, and the net subcommands it adds.
-var labHelp = []string{"\n  fault ", "\n  md ", "\n  mw ", "|delay]"}
+var labHelp = []string{"\n  fault ", "\n  md ", "\n  mw ", "\n  storestress ", "|delay]"}
 
 // checkHelp reports a lab command that help shows in a production image, or one
 // that it lacks in the lab image.
