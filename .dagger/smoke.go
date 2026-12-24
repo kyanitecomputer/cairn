@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"dagger/cairn/internal/dagger"
@@ -93,6 +95,38 @@ var faultWant = []string{
 var faultNoCrash = [][2]string{
 	{"reset reason: software", "the supervisor loop is blocked"},
 	{"reset reason: watchdog", "fatal error: sync: unlock"},
+}
+
+// stressStored matches a line for a record that the store acknowledged, up to
+// its end, as the reset may cut the last one. stressLast is what storestress
+// check found after the boot.
+var (
+	stressStored = regexp.MustCompile(`stored (\d+)\r?\n`)
+	stressLast   = regexp.MustCompile(`store stress: ok, last record (\d+)`)
+)
+
+// checkStress compares the last record that was acknowledged before the
+// watchdog reset with the last one that is stored after it. They are the same,
+// or the reset came between a write and the line for it.
+func checkStress(console string) error {
+	before, after, ok := strings.Cut(console, "reset reason: watchdog")
+	stored := stressStored.FindAllStringSubmatch(before, -1)
+	found := stressLast.FindStringSubmatch(after)
+	if !ok || len(stored) == 0 || found == nil {
+		return fmt.Errorf("smoke: no records before and after a watchdog reset")
+	}
+	acked, err := strconv.ParseUint(stored[len(stored)-1][1], 10, 64)
+	if err != nil {
+		return fmt.Errorf("smoke: %w", err)
+	}
+	last, err := strconv.ParseUint(found[1], 10, 64)
+	if err != nil {
+		return fmt.Errorf("smoke: %w", err)
+	}
+	if last != acked && last != acked+1 {
+		return fmt.Errorf("smoke: record %d was acknowledged before the reset, the last one after it is %d", acked, last)
+	}
+	return nil
 }
 
 // playFaults runs the image of runner with faultSteps and returns the console

@@ -124,8 +124,8 @@ const (
 	// panic-child there.
 	smokeDelay = "RGMII clock delay (SCU48)"
 	smokeFault = `panicked: injected fault`
-	// faultMaxInstructions bounds the run of faultSteps, which boots six
-	// times.
+	// faultMaxInstructions bounds the runs that inject faults: the one of
+	// faultSteps boots six times.
 	faultMaxInstructions = "6000000000"
 	// smokeLease is what show net prints once femu's DHCP server (10.0.2.2
 	// leases 10.0.2.15/24) answered, and smokePing what net ping prints when
@@ -918,9 +918,10 @@ func (m *Cairn) Image(
 // store, reboots through the watchdog and fstart, and passes once the second
 // boot reads the hostname back and answers HTTPS requests from outside. A
 // second run does the reboot over the shared port, and for the lab image a
-// third plays the fault-injection matrix (faultSteps): faults the supervisor
-// contains, a restart, a stalled supervisor loop that the watchdog resets, and
-// runtime crashes that leave a crash record.
+// third has the watchdog reset a stalled supervisor while the store is written,
+// and a fourth plays the fault-injection matrix (faultSteps): faults the
+// supervisor contains, a restart, a stalled supervisor loop that the watchdog
+// resets, and runtime crashes that leave a crash record.
 // It returns the console output.
 func (m *Cairn) Smoke(
 	ctx context.Context,
@@ -1005,9 +1006,9 @@ func (m *Cairn) Smoke(
 	// asks it over the network. A BMC without a lease, a working ping or an
 	// NC-SI channel never gets that far, and femu exits within the instruction
 	// budget when it stops short, which smokeHTTPS takes for a failure.
-	femuArgs := "femu --machine " + t.femuMachine + " --no-trace" +
-		" --max-instructions " + femuMaxInstructions +
-		" --bmc-ncsi dhcp --bmc-eeprom 7:51=/sku.bin"
+	femuBase := "femu --machine " + t.femuMachine + " --no-trace" +
+		" --bmc-ncsi dhcp --bmc-eeprom 7:51=/sku.bin --max-instructions "
+	femuArgs := femuBase + femuMaxInstructions
 	steps := []string{
 		`\ncairn#=help\r`,
 		`DHCP lease=show net\r`,
@@ -1069,6 +1070,28 @@ func (m *Cairn) Smoke(
 	if !lab {
 		return report, nil
 	}
+
+	// Writes to the store must not feed the watchdog: a stalled supervisor
+	// has to end in a reset while they go on, and the next boot has to find
+	// every record that was acknowledged. The empty lines wait for the stall
+	// and for the feeder to notice it, so that no other reset counts.
+	stressOut, err := runner.WithExec([]string{"sh", "-c",
+		femuBase + faultMaxInstructions + serialSends([]string{
+			`DHCP lease=storestress 120\r`,
+			`stored 300=fault stall-root\r`,
+			`the supervisor loop is blocked=\r`,
+			`watchdog: pulse stopped=\r`,
+			`Type 'help' for commands.=storestress check\r`,
+			`store stress: ok, last record =show system\r`,
+		}) + " --expect-serial 'Boot:        #2, reset by watchdog' /image/*.pflash 2>&1"}).
+		Stdout(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := checkStress(stressOut); err != nil {
+		return "", fmt.Errorf("%w\n%s", err, stressOut)
+	}
+	report += "\n--- store writes ---\n" + stressOut
 
 	faults, err := playFaults(ctx, runner, t.femuMachine)
 	if err != nil {
