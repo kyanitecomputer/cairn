@@ -96,10 +96,10 @@ type ServiceConfig struct {
 	Poll time.Duration
 	// MaxConns bounds the open connections, idle ones included, which
 	// clients keep for [IdleTimeout]; Accept waits while it is reached. It has
-	// to be less than the sockets the network stack has, 16 by default in
+	// to be less than the sockets the network stack has, 32 by default in
 	// core/netstack: the next client then waits for a free place, for which
 	// [HeaderTimeout] and [IdleTimeout] provide, where the stack without a
-	// socket refuses it. Default 12.
+	// socket refuses it. Default 24.
 	MaxConns int
 }
 
@@ -128,7 +128,7 @@ func (c *ServiceConfig) Normalize() error {
 		c.Poll = 2 * time.Second
 	}
 	if c.MaxConns == 0 {
-		c.MaxConns = 12
+		c.MaxConns = 24
 	}
 	if c.Enabled == nil {
 		c.Enabled = func() bool { return true }

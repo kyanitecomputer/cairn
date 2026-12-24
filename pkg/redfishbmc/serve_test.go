@@ -599,6 +599,15 @@ func TestHeaderLimit(t *testing.T) {
 	})
 }
 
+// TestDefaultMaxConns: the service has to leave the stack sockets for its own
+// listener and for connections that are closing.
+func TestDefaultMaxConns(t *testing.T) {
+	const stackSockets = 32 // default of core/netstack
+	if n := redfishbmc.DefaultServiceConfig().MaxConns; n != 24 || n >= stackSockets {
+		t.Errorf("MaxConns = %d, want 24 of the %d sockets", n, stackSockets)
+	}
+}
+
 // TestSilentClients: as many silent connections as the service takes keep a
 // client waiting, but no longer than their handshake may take.
 func TestSilentClients(t *testing.T) {
