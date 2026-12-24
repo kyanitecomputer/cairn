@@ -22,6 +22,7 @@ import (
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/crash"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sku"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/gen"
@@ -40,13 +41,13 @@ const mj11ChassisType = gen.ChassisTypeOther
 // whether the store survives a restart, as the flash store does and its RAM
 // fallback does not; the accounts and certificates are then made again at
 // every boot, and say so.
-func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *mjnet.Net, eep io.ReaderAt, logs *redfishbmc.Logbook) *redfishunit.Unit {
+func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *mjnet.Net, eep io.ReaderAt, ident sku.Identity, logs *redfishbmc.Logbook) *redfishunit.Unit {
 	ucfg := redfishunit.DefaultConfig()
 	ucfg.Cfg, ucfg.Store, ucfg.Kept = cfg, store, kept
 	ucfg.Entropy = ast2500.RNGError
 	ucfg.Prompt, ucfg.Say = sercon.SecretPrompt, sercon.Say
 	if mgmt != nil {
-		p := platform(cfg, mgmt, eep, logs)
+		p := platform(cfg, mgmt, eep, ident, logs)
 		ucfg.Platform = &p
 		ucfg.WaitAddress = func(ctx context.Context) bool { return mgmt.WaitReady(ctx).IsValid() }
 	}
@@ -58,7 +59,7 @@ func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *m
 }
 
 // platform describes the board to the Redfish resources.
-func platform(cfg *config.Manager, mgmt *mjnet.Net, eep io.ReaderAt, logs *redfishbmc.Logbook) redfishbmc.Config {
+func platform(cfg *config.Manager, mgmt *mjnet.Net, eep io.ReaderAt, ident sku.Identity, logs *redfishbmc.Logbook) redfishbmc.Config {
 	c := redfishbmc.DefaultConfig()
 	id := readIdentity(eep)
 	if id.Manufacturer == "" {
@@ -67,14 +68,14 @@ func platform(cfg *config.Manager, mgmt *mjnet.Net, eep io.ReaderAt, logs *redfi
 	if id.Model == "" {
 		id.Model = "MJ11-EC1"
 	}
-	mac := cfg.MgmtMAC()
 	c.Identity = redfishbmc.Identity{
 		Manufacturer: id.Manufacturer,
 		Model:        id.Model,
 		PartNumber:   id.PartNumber,
 		SerialNumber: id.SerialNumber,
 		AssetTag:     id.AssetTag,
-		UUID:         redfishbmc.UUID("gigabyte-mj11-ec1-bmc", fmt.Sprintf("%x", mac)),
+		// Not the MAC address in use: an operator may change that one.
+		UUID: redfishbmc.UUID("gigabyte-mj11-ec1-bmc", fmt.Sprintf("%x", ident.Mgmt)),
 	}
 	c.ChassisType = mj11ChassisType
 	c.Firmware = firmware()
