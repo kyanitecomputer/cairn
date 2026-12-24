@@ -6,6 +6,7 @@ package store
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashmap"
 )
@@ -22,11 +23,12 @@ func Report(st Status) string {
 	case !st.Mounted:
 		b.WriteString("Volume:     not mounted (store format confirm erases and formats it; reboot to mount)\n")
 	case st.Formatted:
-		b.WriteString("Volume:     mounted, formatted at this boot (the area was blank)\n")
+		b.WriteString("Volume:     mounted, formatted at this boot (the area was blank)")
 	default:
-		b.WriteString("Volume:     mounted\n")
+		b.WriteString("Volume:     mounted")
 	}
 	if st.Mounted {
+		fmt.Fprintf(&b, ", in %s\n", st.MountTook.Round(time.Millisecond))
 		v := st.Volume
 		fmt.Fprintf(&b, "Journal:    %d of %d records used, %d compactions since the format; %d erase blocks\n",
 			v.JournalUsedUnits, v.JournalUnits, v.Compactions, v.TotalBlocks)

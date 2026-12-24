@@ -124,6 +124,7 @@ type Store struct {
 	mu        sync.Mutex
 	kv        *cfgstore.Store
 	formatted bool
+	mountTook time.Duration
 	boot      BootSum
 }
 
@@ -165,6 +166,7 @@ func (s *Store) Mount() error {
 	if s.kv != nil {
 		return ErrMounted
 	}
+	start := s.cfg.Now()
 	formatted, err := flashstore.MountOrFormatBlank("config", s.dev, s.nor, "store format")
 	if err != nil {
 		return err
@@ -173,7 +175,7 @@ func (s *Store) Mount() error {
 	if err != nil {
 		return fmt.Errorf("store: open the configuration: %w", err)
 	}
-	s.kv, s.formatted = kv, formatted
+	s.kv, s.formatted, s.mountTook = kv, formatted, s.cfg.Now().Sub(start)
 	return nil
 }
 
@@ -211,6 +213,8 @@ type Status struct {
 	// Mounted tells whether the volume is mounted, Formatted that this boot
 	// formatted it.
 	Mounted, Formatted bool
+	// MountTook is how long Mount took, with the format if there was one.
+	MountTook time.Duration
 	// Volume has the usage of the volume, valid when Mounted.
 	Volume scree.StoreStats
 	IO     Counters
@@ -220,7 +224,7 @@ type Status struct {
 // Status returns the state of the store.
 func (s *Store) Status() Status {
 	s.mu.Lock()
-	kv, formatted, boot := s.kv, s.formatted, s.boot
+	kv, formatted, took, boot := s.kv, s.formatted, s.mountTook, s.boot
 	s.mu.Unlock()
 	st := Status{
 		Region:    s.cfg.Region,
@@ -229,6 +233,7 @@ func (s *Store) Status() Status {
 		WriteUnit: s.cfg.WriteUnit,
 		Mounted:   kv != nil,
 		Formatted: formatted,
+		MountTook: took,
 		IO:        s.win.counters(),
 		Boot:      boot,
 	}

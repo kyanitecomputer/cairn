@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 )
 
 func TestReport(t *testing.T) {
@@ -18,7 +19,7 @@ func TestReport(t *testing.T) {
 			"Region:     0x1e00000 - 0x2000000 (2048 KiB), above the 16384 KiB of fstart",
 			"MT25QL256ABA, 32 MiB, status register 0x00 (no block protection)",
 			"erase 64 KiB, record 4096 B",
-			"mounted, formatted at this boot",
+			"mounted, formatted at this boot (the area was blank), in ",
 			"1 of 224 records used, 0 compactions since the format; 32 erase blocks",
 			"Flash I/O:  since boot ",
 		} {
@@ -27,7 +28,7 @@ func TestReport(t *testing.T) {
 			}
 		}
 		again := Report(mounted(t, chip).Status())
-		if !strings.Contains(again, "Volume:     mounted\n") {
+		if !strings.Contains(again, "Volume:     mounted, in ") {
 			t.Errorf("report of a remount:\n%s", again)
 		}
 	})
@@ -44,6 +45,27 @@ func TestReportOfAVolumeThatDoesNotMount(t *testing.T) {
 		_ = s.Mount()
 		if out := Report(s.Status()); !strings.Contains(out, "not mounted") || strings.Contains(out, "Journal:") {
 			t.Errorf("report:\n%s", out)
+		}
+	})
+}
+
+func TestReportOfTheMountTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig(newChip())
+		var now time.Time
+		cfg.Now = func() time.Time {
+			now = now.Add(1234567 * time.Microsecond)
+			return now
+		}
+		s, err := Attach(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Mount(); err != nil {
+			t.Fatal(err)
+		}
+		if out := Report(s.Status()); !strings.Contains(out, "(the area was blank), in 1.235s\n") {
+			t.Errorf("report lacks the mount time:\n%s", out)
 		}
 	})
 }
