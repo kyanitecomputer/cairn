@@ -7,17 +7,21 @@ framework: pure Go, no OS, no libc, no CGo. It shares the microkernel substrate
 
 > **Status:** experimental — expect breaking changes.
 
-This is early scaffolding: the first target is a structural stub that establishes
-the layering and patterns. It performs no hardware management yet — sensor,
-power and inventory drivers land during hardware enablement.
+The Gigabyte MJ11-EC1 is the first board with real hardware support: Ethernet with
+DHCP, Redfish over HTTPS once an administrator exists, accounts and settings that
+survive a restart, a log of the current boot and the power state of the host.
+Cairn cannot switch the host's power yet. The AST2700 target has a serial console,
+Ethernet and SSH, but no Redfish and no hardware management yet.
+
+Cairn is the successor of [u-bmc](https://github.com/u-root/u-bmc), which is based on
+Linux. It is a new code base for other boards, not an upgrade.
 
 ## Hardware
 
-| Component | Detail |
-|-----------|--------|
-| SoC  | ASPEED AST2700 (dual Cortex-A35, ARMv8-A / arm64) |
-| RAM  | 1 GB DRAM, CA35 view at `0x400000000` |
-| Board| AST2700 DC-SCM EVB (AST2750-A1 DDR4) |
+| Board | SoC | Notes |
+|-------|-----|-------|
+| Gigabyte MJ11-EC1 BMC | ASPEED AST2500 (ARM1176JZ-S, ARMv6 / arm) | booted by fstart |
+| AST2700 DC-SCM EVB (AST2750-A1 DDR4) | ASPEED AST2700 (dual Cortex-A35, ARMv8-A / arm64) | 1 GB DRAM, CA35 view at `0x400000000` |
 
 ## Layout
 
@@ -64,7 +68,7 @@ Cairn follows the same embedded-friendly conventions as vein:
   explicit and avoids closure/slice allocation on memory-constrained targets.
 - **Platform identity lives with the target.** `pkg/` holds no hardware detail;
   the factory hostname/IP/MAC and the concrete chassis driver are supplied by
-  `target/ast2700-dcscm-evb`.
+  the target.
 - **Everything is supervised.** Services implement `core/service.Service` and run
   under `core/operator`, which recovers panics and restarts per policy.
 
@@ -221,7 +225,8 @@ that is taken without a check, see above, does not count for this.
 src.kyanite.computer/cairn
 ```
 
-No CGo, no external C libraries. Compiles with `GOOS=tamago GOARCH=arm64`.
+No CGo, no external C libraries. Compiles with `GOOS=tamago`; the table in
+"Build" has the `GOARCH` of each target.
 
 ## Contributing
 
