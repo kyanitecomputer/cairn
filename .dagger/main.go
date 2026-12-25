@@ -81,6 +81,7 @@ const (
 	branchMain    = "main"
 	tamagoRef     = "aspeed-next" // tamago fork branch carrying the ASPEED SoCs and boards
 	redfishRef    = "main"
+	aspeedGoRef   = branchMain
 	natsServerRef = "fs-interface" // nats-server fork branch (custom storage provider)
 	lnetoRepo     = "https://github.com/soypat/lneto"
 	lnetoRef      = "4a1a0a057bc1e1aaed0e6cfda713387609cc3196" // upstream main
@@ -169,6 +170,9 @@ const (
 	smokeListening = "Network management: listening"
 	// smokeRedirect is the log line of port 80 coming up, with the web UI.
 	smokeRedirect = "serving plain HTTP"
+	// smokeBridges is the log line of each boot that closed the host's ways
+	// into the BMC and read the registers back.
+	smokeBridges = "host bridges closed"
 	// smokeCertsKept is the log line of the second boot that finds the
 	// certificates of the first in the store.
 	smokeCertsKept = "TLS certificates loaded from the store"
@@ -201,6 +205,9 @@ type buildTarget struct {
 	// lab says that the target has diagnostics for the lab tag, so that ci
 	// builds and lints both variants.
 	lab bool
+	// hostBridges says that the target closes the host's ways into it, unless
+	// openBridgesTag is set.
+	hostBridges bool
 	// text is the link address of the text segment (-T).
 	text string
 	// fstartBoard names the fstart board that boots this target, if any.
@@ -223,10 +230,11 @@ var targets = map[string]buildTarget{
 	},
 	// The ARM1176JZ-S is ARMv6 and has no VFP unit.
 	"gigabyte-mj11-ec1-bmc": {
-		pkg:    "./target/gigabyte-mj11-ec1-bmc",
-		lab:    true,
-		goarch: "arm",
-		goarm:  "6,softfloat",
+		pkg:         "./target/gigabyte-mj11-ec1-bmc",
+		lab:         true,
+		hostBridges: true,
+		goarch:      "arm",
+		goarm:       "6,softfloat",
 		// nethttpomithttp2 leaves HTTP/2 out of net/http: Redfish clients
 		// speak HTTP/1.1, and the bundle is 0.35 MiB of the image.
 		tags:        "nethttpomithttp2," + facetTag,
@@ -311,7 +319,7 @@ func resolveSources(ctx context.Context, revision string, src, tamago, core, scr
 	}{
 		{"core", "coreRev", orgGit + "core", branchMain, core, &s.core},
 		{"tamago", "tamagoRev", orgGit + "tamago", tamagoRef, tamago, &s.tamago},
-		{"aspeed-go", "aspeedGoRev", orgGit + "aspeed-go", branchMain, aspeedGo, &s.aspeedGo},
+		{"aspeed-go", "aspeedGoRev", orgGit + "aspeed-go", aspeedGoRef, aspeedGo, &s.aspeedGo},
 		{"lneto", "lnetoRev", "", "", lneto, &s.lneto},
 		{"scree", "screeRev", orgGit + "scree", branchMain, scree, &s.scree},
 		{"schema", "schemaRev", orgGit + "schema", branchMain, schema, &s.schema},
@@ -430,19 +438,27 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 // commands of the silicon test campaigns.
 const labTag = "lab"
 
+// openBridgesTag is the build tag that leaves the host its ways into the BMC.
+const openBridgesTag = "openbridges"
+
 // withLab returns the build tags of an image: tags, or the target's, plus the
 // lab tag if lab is set. It returns "" when there is nothing to override.
 func withLab(t buildTarget, tags string, lab bool) string {
 	if !lab {
 		return tags
 	}
+	return addTag(t, tags, labTag)
+}
+
+// addTag returns tags, or the target's, plus tag.
+func addTag(t buildTarget, tags, tag string) string {
 	if tags == "" {
 		tags = t.tags
 	}
 	if tags == "" {
-		return labTag
+		return tag
 	}
-	return tags + "," + labTag
+	return tags + "," + tag
 }
 
 // withELF cross-compiles target t into out, recording the revisions of s.
@@ -632,6 +648,9 @@ func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
 		variants := []string{t.tags}
 		if t.lab {
 			variants = append(variants, withLab(t, "", true))
+		}
+		if t.hostBridges {
+			variants = append(variants, addTag(t, "", openBridgesTag))
 		}
 		for _, tags := range variants {
 			args := []string{"golangci-lint", "run", "--build-tags", tags, "--config", config, "./pkg/...", t.pkg + "/..."}
@@ -899,6 +918,11 @@ func (m *Cairn) Image(
 	// silicon test campaigns, which production images do not carry.
 	// +optional
 	lab bool,
+	// openBridges leaves the host its ways into the BMC, for work on the board
+	// from its host: whoever controls the host then owns the BMC. Never for an
+	// image that somebody else gets.
+	// +optional
+	openBridges bool,
 ) (*dagger.Directory, error) {
 	t, err := lookupTarget(target)
 	if err != nil {
@@ -909,6 +933,12 @@ func (m *Cairn) Image(
 		return nil, err
 	}
 	buildTags = withLab(t, buildTags, lab)
+	if openBridges {
+		if !t.hostBridges {
+			return nil, fmt.Errorf("image: %s has no host bridges to leave open", target)
+		}
+		buildTags = addTag(t, buildTags, openBridgesTag)
+	}
 	if t.fstartBoard != "" {
 		out, err := m.fstartOut(ctx, s, t, buildTags, fstart)
 		if err != nil {
@@ -1113,6 +1143,9 @@ func (m *Cairn) Smoke(
 	}
 	if err := checkHelp(dedicated, lab); err != nil {
 		return "", fmt.Errorf("%w\n%s", err, dedicated)
+	}
+	if n := strings.Count(dedicated, smokeBridges); t.hostBridges && n != 2 {
+		return "", fmt.Errorf("smoke: %d of 2 boots closed the host bridges\n%s", n, dedicated)
 	}
 
 	// The shared port selected in the store of the same image: the setting

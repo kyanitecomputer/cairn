@@ -33,6 +33,10 @@ import (
 	// Chassis driver: the power state of the host.
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chassis"
 
+	// The host's ways into the BMC, closed at the start.
+	"src.kyanite.computer/aspeed-go/hal/hostbridge"
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/hostlink"
+
 	// Watchdog timer, and the crash record kept across its resets.
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/crash"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
@@ -147,6 +151,10 @@ func main() {
 		panic(err) // the region is a fixed part of the board
 	}
 
+	// The host loses its ways into the BMC before the store is read and before
+	// the network starts.
+	link := hostlink.Setup(hostlink.Config{Bridges: hostbridge.DefaultConfig(), Open: openBridges})
+
 	// Telemetry comes first so every later log call is captured; its queues
 	// drain inline until the operator runs the logger. The console sink writes
 	// to the UART, whose output is what the crash record keeps.
@@ -165,6 +173,7 @@ func main() {
 	info := banner.Current(board.Model(), board.SOC())
 	banner.Header(console, info)
 	slog.Info("telemetry ready")
+	link.Log(slog.Default())
 	crashStore.Report(context.Background(), slog.Default(), console, prevCrash)
 
 	flashStore, store := openStore(wdTimer)
