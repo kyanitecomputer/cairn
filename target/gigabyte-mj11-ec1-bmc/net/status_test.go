@@ -100,7 +100,15 @@ func TestStatusFormat(t *testing.T) {
 		{
 			name: "shared port enabled without link",
 			st:   Status{Shared: &SharedStatus{MACRunning: true, Sideband: SidebandStatus{Status: ncsi.Status{State: ncsi.StateActive}}}},
-			want: []string{"Shared:    down (NC-SI package 0 channel 0 is enabled, the NIC port has no link)"},
+			want: []string{"Shared:    down (NC-SI package 0 channel 0 is enabled, the NIC port has no link)\n"},
+		},
+		{
+			name: "shared, active, the link went away",
+			st: Status{Now: now, Shared: &SharedStatus{
+				Link:     LinkState{Since: now.Add(-time.Minute), Changes: 4},
+				Sideband: SidebandStatus{Status: ncsi.Status{State: ncsi.StateActive}},
+			}},
+			want: []string{"the NIC port has no link), for 1m0s, 4 changes\n"},
 		},
 	}
 	for _, tt := range tests {

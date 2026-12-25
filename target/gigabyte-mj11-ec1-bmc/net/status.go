@@ -126,10 +126,14 @@ func (sh *SharedStatus) linkLine(now time.Time) string {
 		if sh.Link.Link.FullDuplex {
 			duplex = "full"
 		}
-		return fmt.Sprintf("up, %d Mbit/s %s duplex on NC-SI package %d channel %d, for %s",
-			sh.Link.Link.SpeedMbps, duplex, st.Package, st.Channel, now.Sub(sh.Link.Since).Round(time.Second))
+		return fmt.Sprintf("up, %d Mbit/s %s duplex on NC-SI package %d channel %d, for %s, %d changes",
+			sh.Link.Link.SpeedMbps, duplex, st.Package, st.Channel, now.Sub(sh.Link.Since).Round(time.Second), sh.Link.Changes)
 	case st.State == ncsi.StateActive:
-		return fmt.Sprintf("down (NC-SI package %d channel %d is enabled, the NIC port has no link)", st.Package, st.Channel)
+		line := fmt.Sprintf("down (NC-SI package %d channel %d is enabled, the NIC port has no link)", st.Package, st.Channel)
+		if sh.Link.Changes > 0 {
+			line += fmt.Sprintf(", for %s, %d changes", now.Sub(sh.Link.Since).Round(time.Second), sh.Link.Changes)
+		}
+		return line
 	}
 	line := "down (NC-SI " + st.State.String()
 	if st.Err != nil {
