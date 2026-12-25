@@ -13,12 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
-
 	"src.kyanite.computer/aspeed-go/hal/ast2500net"
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
 	"src.kyanite.computer/aspeed-go/hal/mdio"
 	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
+	"src.kyanite.computer/aspeed-go/hal/scu"
 	"src.kyanite.computer/core/netstack"
 	"src.kyanite.computer/core/operator"
 )
@@ -28,17 +27,6 @@ const (
 	macIndex    = 2 // the dedicated port, RGMII with the RTL8211E
 	sidebandMAC = 1 // the shared port, RMII to the NC-SI sideband of the host NIC
 )
-
-// macMu serializes the reset sequences of the MACs: each unlocks the SCU, which
-// the other's lock at the end of its own sequence would write-protect again
-// halfway through a sequence that sleeps.
-var macMu sync.Mutex
-
-func enableMAC(index int) error {
-	macMu.Lock()
-	defer macMu.Unlock()
-	return ast2500.EnableMAC(index)
-}
 
 // Net is the network of the management ports: the dedicated one, and the
 // shared one behind the NIC of the host.
@@ -141,7 +129,7 @@ func (n *Net) Services() []operator.Service {
 // sleeps, which needs the interrupt service of the operator to be running.
 func (n *Net) runLink(ctx context.Context) error {
 	var err error
-	n.enable.Do(func() { err = enableMAC(macIndex) })
+	n.enable.Do(func() { err = enableMAC(scu.Unit{}, macIndex) })
 	if err != nil {
 		return fmt.Errorf("net: start MAC%d: %w", macIndex, err)
 	}
@@ -154,7 +142,7 @@ func (n *Net) runLink(ctx context.Context) error {
 func (n *Net) runSideband(ctx context.Context) error {
 	var err error
 	n.enableShared.Do(func() {
-		if err = enableMAC(sidebandMAC); err == nil {
+		if err = enableMAC(scu.Unit{}, sidebandMAC); err == nil {
 			err = n.nic1.SetLink(Link{SpeedMbps: 100, FullDuplex: true})
 		}
 	})
