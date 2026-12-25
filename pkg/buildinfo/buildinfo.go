@@ -25,6 +25,7 @@ var (
 	dmtfRev       string
 	natsServerRev string
 	redfishRev    string
+	facetRev      string
 )
 
 // Unknown is the revision of a component the build did not record.
@@ -36,9 +37,10 @@ type Component struct {
 	Revision string
 }
 
-// Components returns the revision of every component, cairn first.
+// Components returns the revision of every component, cairn first. The web UI,
+// facet, is one only in a build that has it.
 func Components() []Component {
-	return resolve([]Component{
+	cs := []Component{
 		{"cairn", cairnRev},
 		{"core", coreRev},
 		{"tamago", tamagoRev},
@@ -49,7 +51,11 @@ func Components() []Component {
 		{"dmtf", dmtfRev},
 		{"nats-server", natsServerRev},
 		{"redfish", redfishRev},
-	}, vcsRevision())
+	}
+	if facetRev != "" {
+		cs = append(cs, Component{"facet", facetRev})
+	}
+	return resolve(cs, vcsRevision())
 }
 
 // resolve fills in missing revisions: cairn's from vcs, the rest as Unknown.

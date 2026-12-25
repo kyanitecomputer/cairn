@@ -3,23 +3,10 @@
 // self-signed certificate by default, persisted in the config store, or an
 // operator-uploaded pair) and runs an HTTP→HTTPS redirect on :80.
 //
-// The facet assets are optional and injected at build time. Build with the
-// `facetui` tag — the Dagger UI build populates the embedded `build/` directory
-// from the facet repo — to bundle the SPA. Without the tag, assets() is nil and
-// the :443 server still runs (for future API mounts) but has no UI resource to
-// serve, so unknown paths 404. This mirrors vein's fs.FS injection: the SPA
-// bytes are never committed into the firmware source.
-//
-// # Build gating
-//
-// The web server itself (core/webui, net/http + crypto/tls) is always compiled
-// in — it will also host the Redfish/management API later, not only the SPA.
-// Only the facet asset bundle is gated by the `facetui` tag: with it, the
-// Dagger UI build populates the embedded build/ directory and assets() serves
-// the SPA; without it assets() is nil and the UI routes 404 while the server
-// still runs. The BootMCU now reads the CA35 entry offset from the image header
-// (imgtools a35-header), so growing the payload no longer needs an FMC constant
-// bump.
+// The files of facet are optional: a build with the facetui tag has them, from
+// package facetui. No image of this target is built with it while the login still
+// takes a fixed password. Without them the server runs for the API, and other
+// paths get 404.
 //
 // This package is only compiled for GOOS=tamago.
 
@@ -32,6 +19,7 @@ import (
 	"crypto/tls"
 	"net/http"
 
+	"src.kyanite.computer/cairn/pkg/facetui"
 	"src.kyanite.computer/core/cfgstore"
 	corewebui "src.kyanite.computer/core/webui"
 	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
@@ -54,7 +42,7 @@ type Options struct {
 // Bundled reports whether the facet SPA was embedded in this build (facetui
 // tag). The target uses it for status reporting; the server serves correctly
 // either way.
-func Bundled() bool { return assets() != nil }
+func Bundled() bool { return facetui.Files() != nil }
 
 // Server serves the facet SPA + ConnectRPC auth over HTTPS and redirects plain
 // HTTP to it.
@@ -72,7 +60,7 @@ func New(opt Options) (*Server, error) {
 		return nil, err
 	}
 	auth := corewebui.NewAuthHandler(credentialChecker)
-	return &Server{cert: cert, handler: corewebui.Handler(auth, assets())}, nil
+	return &Server{cert: cert, handler: corewebui.Handler(auth, facetui.Files())}, nil
 }
 
 // credentialChecker validates web-UI logins. For bring-up it accepts the

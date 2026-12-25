@@ -41,6 +41,9 @@ dagger call redfish-validate            # DMTF validators against the host sim
 dagger call sim --password env:PW up --ports 8443:8443   # the host sim as a service
 ```
 
+The web UI is facet at `facetRef`, embedded by builds with the `facetui` tag
+(`pkg/facetui`); `--facet <dir>` takes a local one.
+
 Each target sets its own GOARCH/GOARM, tags and link address (`targets` in
 `.dagger/main.go`). The MJ11 image is
 `dagger call image --target gigabyte-mj11-ec1-bmc` (fstart + cairn); `--lab` adds the `lab`

@@ -94,6 +94,12 @@ commits (`pkg/buildinfo`) and prints them at boot; a local override reads
 `local`. Pass `--revision $(git rev-parse HEAD)` to record cairn's own commit.
 The MJ11 image directory also holds a `REVISIONS` file that includes fstart.
 
+The web UI, [facet](https://github.com/kyanitecomputer/facet), is embedded by
+builds with the `facetui` tag (`pkg/facetui`). Dagger builds it from the commit in
+`facetRef` (`.dagger/main.go`), or from `--facet <dir>`, and puts the SBOM of its
+npm packages next to the image. For a build without Dagger, export it first with
+`dagger call facet export --path pkg/facetui/build`. No other build needs Node.js.
+
 | Target | SoC | GOARCH | Boot firmware |
 |--------|-----|--------|---------------|
 | `ast2700-dcscm-evb` | AST2700 (Cortex-A35) | `arm64` | BootMCU (mcu-runtime) |
