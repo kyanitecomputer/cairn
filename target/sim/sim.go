@@ -22,6 +22,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/banner"
 	"src.kyanite.computer/cairn/pkg/bmccmd"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/pkg/facetui"
 	"src.kyanite.computer/cairn/pkg/pwprompt"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
@@ -50,6 +51,7 @@ var simDefaults = config.Defaults{
 	Hostname: "mj11-ec1-bmc",
 	MgmtIP:   netip.MustParsePrefix("192.168.0.2/24"),
 	MgmtMAC:  [6]byte{0x02, 0x00, 0x00, 0x12, 0x34, 0x56},
+	WebUIOn:  true, // off on the board; a build without the files has none
 }
 
 // Errors returned by [Config.Normalize].
@@ -171,6 +173,7 @@ func New(cfg Config) (*Sim, error) {
 	ucfg.Platform = &plat
 	ucfg.Hosts = func() []string { return []string{"localhost", "127.0.0.1", "::1"} }
 	ucfg.Listen, ucfg.Port = s.listen, port
+	ucfg.WebUI, ucfg.NoRedirect = facetui.Files(), true
 	ucfg.Prompt = func(prompt string) (string, error) { return pwprompt.Read(cfg.In, cfg.Out, prompt) }
 	ucfg.Say = func(line string) { fmt.Fprintf(cfg.Out, "%s\r\n", line) }
 	if cfg.CacheDir != "" {

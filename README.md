@@ -172,6 +172,27 @@ an administrator with `user add`. `reboot` exits the sim.
 redfish, scree and the other Kyanite modules, as they come from the workspace
 (`go.work`, or the one that Dagger writes) until they are published.
 
+The web UI is on in the sim and needs its files, see "Build": export them and add
+`-tags facetui`, or use the container, which has them.
+
+## Web UI
+
+`webui on` offers facet, the web UI, on the same HTTPS port as Redfish, and
+`webui off` and `redfish off` turn off one of the two. The port closes when both are
+off, and opens only once an administrator exists and the network has an address.
+The web UI is off by default for now, as it has no login yet.
+
+| Path | Goes to |
+|------|---------|
+| `/redfish` and below | Redfish, or 404 while it is off |
+| `/api` and below | 404, until the web UI has its API there |
+| anything else | the web UI |
+
+While the web UI is off, Redfish answers all paths, as before there was one. While
+it is on, port 80 sends browsers to HTTPS. It answers only GET and HEAD that way
+and others with 403, so that a script that sends a password in clear text fails.
+It takes 2 connections at a time, beside the 24 of the HTTPS port.
+
 ## Basic authentication
 
 A password check takes about 2 s on the AST2500. A client with Basic

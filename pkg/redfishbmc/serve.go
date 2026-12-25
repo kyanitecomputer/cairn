@@ -4,13 +4,16 @@
 package redfishbmc
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,8 +28,8 @@ type State string
 
 // The states of the service, in the order it goes through them.
 const (
-	// StateDisabled means the configuration opts out of Redfish, so no
-	// listener is open whatever accounts exist.
+	// StateDisabled means that the configuration opts out of what the service
+	// offers, so no listener is open whatever accounts exist.
 	StateDisabled State = "disabled by configuration"
 	// StateNoAdmin means no listener is open because no enabled
 	// Administrator account exists.
@@ -61,11 +64,24 @@ const (
 	maxRetry   = 5 * time.Minute
 )
 
+// Limits of a plain service, which answers one short request per connection.
+const (
+	plainPort     = 80
+	plainTimeout  = 2 * time.Second
+	plainMaxConns = 2
+	plainHeader   = 4 << 10
+)
+
 // ServiceConfig configures a [Service].
 type ServiceConfig struct {
-	// Handler is the Redfish API.
+	// Name is the name of the service in the log. Default "redfish".
+	Name string
+	// Plain serves HTTP without TLS and certificates, for the redirect to HTTPS
+	// on port 80. Its limits are far lower and its connections are not reused.
+	Plain bool
+	// Handler is the Redfish API, or what else the service offers.
 	Handler http.Handler
-	// Enabled tells whether Redfish is on, the opt-out of a deployment that
+	// Enabled tells whether the service is on, the opt-out of a deployment that
 	// does not want it. It is asked before the listener opens and at every
 	// Notify: when it says no, the listener and its connections are closed.
 	// Default: always on.
@@ -82,7 +98,7 @@ type ServiceConfig struct {
 	// Listen opens the listener. Default net.Listen on the port, on every
 	// address.
 	Listen func(port int) (net.Listener, error)
-	// Port is the TCP port. Default 443.
+	// Port is the TCP port. Default 443, and 80 if Plain.
 	Port int
 	// TLS selects the key exchange groups and the key types; the defaults
 	// of pqtls when zero.
@@ -99,7 +115,7 @@ type ServiceConfig struct {
 	// to be less than the sockets the network stack has, 32 by default in
 	// core/netstack: the next client then waits for a free place, for which
 	// [HeaderTimeout] and [IdleTimeout] provide, where the stack without a
-	// socket refuses it. Default 24.
+	// socket refuses it. Default 24, and 2 if Plain.
 	MaxConns int
 }
 
@@ -121,6 +137,12 @@ func DefaultServiceConfig() ServiceConfig {
 // Normalize fills unset fields with their defaults and reports whether the
 // configuration is usable.
 func (c *ServiceConfig) Normalize() error {
+	if c.Name == "" {
+		c.Name = "redfish"
+	}
+	if c.Plain {
+		c.Port, c.MaxConns = cmp.Or(c.Port, plainPort), cmp.Or(c.MaxConns, plainMaxConns)
+	}
 	if c.Port == 0 {
 		c.Port = 443
 	}
@@ -142,7 +164,7 @@ func (c *ServiceConfig) Normalize() error {
 		return ErrNoHandler
 	case c.Accounts == nil:
 		return ErrNoAccount
-	case c.Certificates == nil:
+	case c.Certificates == nil && !c.Plain:
 		return ErrNoCerts
 	case c.Port < 1 || c.Port > 65535:
 		return fmt.Errorf("%w: %d", ErrBadPort, c.Port)
@@ -159,6 +181,7 @@ func (c *ServiceConfig) Normalize() error {
 type Service struct {
 	cfg  ServiceConfig
 	wake chan struct{}
+	drop chan struct{}
 
 	mu    sync.Mutex
 	state State
@@ -170,11 +193,11 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}
-	return &Service{cfg: cfg, wake: make(chan struct{}, 1), state: StateNoAdmin}, nil
+	return &Service{cfg: cfg, wake: make(chan struct{}, 1), drop: make(chan struct{}, 1), state: StateNoAdmin}, nil
 }
 
 // Name implements the name of an operator service.
-func (s *Service) Name() string { return "redfish" }
+func (s *Service) Name() string { return s.cfg.Name }
 
 // Notify tells the service that the accounts or the opt-out changed, so that it
 // need not wait for its next look. It never blocks.
@@ -183,6 +206,17 @@ func (s *Service) Notify() {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// Reset ends all connections, and closes the listener too if the service may not
+// listen any more. It is for the end of something that it offers beside others: a
+// request that runs must not outlive it. It never blocks.
+func (s *Service) Reset() {
+	select {
+	case s.drop <- struct{}{}:
+	default:
+	}
+	s.Notify()
 }
 
 // Status returns the state of the service and, for [StateFailed], why.
@@ -209,14 +243,14 @@ func HasAdministrator(a auth.AccountStore) bool {
 	return false
 }
 
-// Run serves whenever Redfish is enabled and there are an administrator and an
+// Run serves whenever the service is enabled and there are an administrator and an
 // address, until ctx ends. It returns for no other reason: what keeps it from
 // serving, such as a random number generator that is not fit to make keys, may
 // be there at every boot, and a service that keeps failing takes the
 // supervisor down, and with it the console that is needed to look into it.
 // [Service.Status] has the reason, and Run tries again after a pause.
 func (s *Service) Run(ctx context.Context) error {
-	log := slog.With(slog.String(keys.Component, "redfish"))
+	log := slog.With(slog.String(keys.Component, s.cfg.Name))
 	pause := firstRetry
 	for ctx.Err() == nil {
 		served, err := s.serve(ctx, log)
@@ -227,7 +261,7 @@ func (s *Service) Run(ctx context.Context) error {
 			continue
 		}
 		s.set(StateFailed, err)
-		log.Error("not serving Redfish", "err", err, "retry_in", pause)
+		log.Error("not serving", "err", err, "retry_in", pause)
 		s.sleep(ctx, pause)
 		pause = min(2*pause, maxRetry)
 	}
@@ -246,7 +280,7 @@ func (s *Service) sleep(ctx context.Context, d time.Duration) {
 }
 
 // serve waits for the opt-in, an administrator and an address, opens the
-// listener and serves until Redfish is disabled, the server fails or ctx ends.
+// listener and serves until it is disabled, the server fails or ctx ends.
 // served tells whether it got as far as listening.
 func (s *Service) serve(ctx context.Context, log *slog.Logger) (served bool, err error) {
 	for {
@@ -264,17 +298,13 @@ func (s *Service) serve(ctx context.Context, log *slog.Logger) (served bool, err
 	if !s.waitAddress(ctx) {
 		return false, ctx.Err()
 	}
-	s.set(StateCertificates, nil)
-	certs, err := s.cfg.Certificates()
+	srv, err := s.server(log)
 	if err != nil {
-		return false, fmt.Errorf("TLS certificates: %w", err)
+		return false, err
 	}
-	tlsSrv, err := pqtls.New(s.cfg.TLS, certs...)
-	if err == nil {
-		err = tlsSrv.SetLevel(s.cfg.TLSLevel)
-	}
-	if err != nil {
-		return false, fmt.Errorf("TLS configuration: %w", err)
+	select {
+	case <-s.drop: // nothing is open yet
+	default:
 	}
 	if _, wait := s.waitingFor(); wait {
 		return false, nil // that changed while the keys were made
@@ -283,25 +313,13 @@ func (s *Service) serve(ctx context.Context, log *slog.Logger) (served bool, err
 	if err != nil {
 		return false, fmt.Errorf("listen: %w", err)
 	}
-	ln = limit(ln, s.cfg.MaxConns)
-	srv := &http.Server{
-		Handler:           s.cfg.Handler,
-		TLSConfig:         tlsSrv.Config(),
-		ReadHeaderTimeout: HeaderTimeout,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      time.Minute,
-		IdleTimeout:       IdleTimeout,
-		MaxHeaderBytes:    maxHeader,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
-	}
-	if !http2Compiled {
-		// Until golang/go#84268: the server offers h2 in ALPN even when
-		// the build left HTTP/2 out, and h2 clients then hang.
-		srv.Protocols = new(http.Protocols)
-		srv.Protocols.SetHTTP1(true)
-	}
+	conns := limit(ln, s.cfg.MaxConns)
 	s.set(StateListening, nil)
-	log.Info("serving Redfish over HTTPS", "port", s.cfg.Port)
+	if s.cfg.Plain {
+		log.Info("serving plain HTTP", "port", s.cfg.Port)
+	} else {
+		log.Info("serving HTTPS", "port", s.cfg.Port)
+	}
 
 	stop := make(chan struct{})
 	var watch sync.WaitGroup
@@ -311,23 +329,80 @@ func (s *Service) serve(ctx context.Context, log *slog.Logger) (served bool, err
 			case <-ctx.Done():
 			case <-stop:
 				return
+			case <-s.drop:
+				if s.cfg.Enabled() {
+					// The listener stays: the network stack of the BMC refuses
+					// a new one on the port until every connection is over.
+					log.Info("ending all connections")
+					conns.end()
+					continue
+				}
+				log.Info("disabled, closing the listener and its connections")
 			case <-s.wake:
 				if s.cfg.Enabled() {
 					continue
 				}
-				log.Info("Redfish was disabled, closing the listener and its connections")
+				log.Info("disabled, closing the listener and its connections")
 			}
+			// First, as srv says goodbye over TLS, which waits for a client
+			// that does not read.
+			conns.end()
 			_ = srv.Close()
 			return
 		}
 	})
-	err = srv.ServeTLS(ln, "", "")
+	if s.cfg.Plain {
+		err = srv.Serve(conns)
+	} else {
+		err = srv.ServeTLS(conns, "", "")
+	}
 	close(stop)
 	watch.Wait()
 	if errors.Is(err, http.ErrServerClosed) {
 		return true, nil
 	}
 	return true, fmt.Errorf("server stopped: %w", err)
+}
+
+// server returns the server for a listener that is about to open. It gets the
+// certificates first, which can take a while.
+func (s *Service) server(log *slog.Logger) (*http.Server, error) {
+	srv := &http.Server{
+		Handler:           s.cfg.Handler,
+		ReadHeaderTimeout: HeaderTimeout,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      time.Minute,
+		IdleTimeout:       IdleTimeout,
+		MaxHeaderBytes:    maxHeader,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
+	}
+	if s.cfg.Plain {
+		srv.ReadHeaderTimeout, srv.ReadTimeout, srv.WriteTimeout = plainTimeout, plainTimeout, plainTimeout
+		srv.MaxHeaderBytes = plainHeader
+		srv.SetKeepAlivesEnabled(false)
+		return srv, nil
+	}
+
+	s.set(StateCertificates, nil)
+	certs, err := s.cfg.Certificates()
+	if err != nil {
+		return nil, fmt.Errorf("TLS certificates: %w", err)
+	}
+	tlsSrv, err := pqtls.New(s.cfg.TLS, certs...)
+	if err == nil {
+		err = tlsSrv.SetLevel(s.cfg.TLSLevel)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("TLS configuration: %w", err)
+	}
+	srv.TLSConfig = tlsSrv.Config()
+	if !http2Compiled {
+		// Until golang/go#84268: the server offers h2 in ALPN even when
+		// the build left HTTP/2 out, and h2 clients then hang.
+		srv.Protocols = new(http.Protocols)
+		srv.Protocols.SetHTTP1(true)
+	}
+	return srv, nil
 }
 
 // waitAddress waits for an address. It returns false if ctx ended first, or if
@@ -366,8 +441,8 @@ func (s *Service) waitingFor() (State, bool) {
 
 // limit wraps ln so that at most n connections are open: Accept waits for
 // one to close before taking another, or for the listener to close.
-func limit(ln net.Listener, n int) net.Listener {
-	return &limitListener{Listener: ln, sem: make(chan struct{}, n), done: make(chan struct{})}
+func limit(ln net.Listener, n int) *limitListener {
+	return &limitListener{Listener: ln, sem: make(chan struct{}, n), done: make(chan struct{}), open: make(map[*limitConn]struct{})}
 }
 
 type limitListener struct {
@@ -375,6 +450,9 @@ type limitListener struct {
 	sem       chan struct{}
 	done      chan struct{}
 	closeOnce sync.Once
+
+	mu   sync.Mutex
+	open map[*limitConn]struct{}
 }
 
 func (l *limitListener) Accept() (net.Conn, error) {
@@ -388,7 +466,30 @@ func (l *limitListener) Accept() (net.Conn, error) {
 		<-l.sem
 		return nil, err
 	}
-	return &limitConn{Conn: c, release: sync.OnceFunc(func() { <-l.sem })}, nil
+	lc := &limitConn{Conn: c}
+	lc.release = sync.OnceFunc(func() {
+		l.mu.Lock()
+		delete(l.open, lc)
+		l.mu.Unlock()
+		<-l.sem
+	})
+	l.mu.Lock()
+	l.open[lc] = struct{}{}
+	l.mu.Unlock()
+	return lc, nil
+}
+
+// end closes the connections that are open, without a word to their clients.
+func (l *limitListener) end() {
+	l.mu.Lock()
+	conns := slices.Collect(maps.Keys(l.open))
+	l.mu.Unlock()
+	for _, c := range conns {
+		c.expire()
+	}
+	for _, c := range conns {
+		_ = c.Close()
+	}
 }
 
 func (l *limitListener) Close() error {
@@ -399,6 +500,35 @@ func (l *limitListener) Close() error {
 type limitConn struct {
 	net.Conn
 	release func()
+
+	mu      sync.Mutex
+	expired bool
+}
+
+// expire makes what reads and writes c fail for good. The network stack of the BMC
+// closes a connection only after the write that is under way.
+func (c *limitConn) expire() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expired = true
+	_ = c.Conn.SetDeadline(time.Unix(1, 0))
+}
+
+func (c *limitConn) deadline(set func(time.Time) error, t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.expired {
+		return net.ErrClosed
+	}
+	return set(t)
+}
+
+func (c *limitConn) SetDeadline(t time.Time) error { return c.deadline(c.Conn.SetDeadline, t) }
+func (c *limitConn) SetReadDeadline(t time.Time) error {
+	return c.deadline(c.Conn.SetReadDeadline, t)
+}
+func (c *limitConn) SetWriteDeadline(t time.Time) error {
+	return c.deadline(c.Conn.SetWriteDeadline, t)
 }
 
 func (c *limitConn) Close() error {

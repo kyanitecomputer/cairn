@@ -236,6 +236,9 @@ func main() {
 	if mgmt != nil {
 		svcs = append(svcs, mgmt.Services()...)
 		svcs = append(svcs, operator.PermanentFunc("redfish", redfish.Service.Run))
+		if redfish.Redirect != nil {
+			svcs = append(svcs, operator.PermanentFunc("http-redirect", redfish.Redirect.Run))
+		}
 	}
 
 	if redfish.Eraser != nil {

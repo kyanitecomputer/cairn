@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (c) The Kyanite Authors
 
-// Package redfishunit assembles what a BMC target needs to offer Redfish over
-// post-quantum HTTPS: the account store, the device certificates, the
+// Package redfishunit assembles what a BMC target needs to offer Redfish and the
+// web UI over post-quantum HTTPS: the account store, the device certificates, the
 // service that listens once an administrator exists, and the console commands
 // that manage the accounts and opt out of the service.
 //
@@ -16,6 +16,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"slices"
@@ -78,6 +79,14 @@ type Config struct {
 	Listen func(port int) (net.Listener, error)
 	// Port is the TCP port of the service. Default 443.
 	Port int
+	// WebUI has the files of the web UI, in the form that package webui/static of
+	// core takes. Nil means the image has none.
+	WebUI fs.FS
+	// ListenHTTP opens the listener of port 80, which sends browsers to HTTPS
+	// while the web UI is on. Nil listens on port 80.
+	ListenHTTP func(port int) (net.Listener, error)
+	// NoRedirect leaves port 80 closed, for a service that is not on port 443.
+	NoRedirect bool
 	// TLSLevel is the pqtls policy level the listener starts at.
 	TLSLevel cryptopolicy.Level
 	// Hosts are the names the certificates are valid for. Default: the host
@@ -126,6 +135,9 @@ func (c *Config) Normalize() error {
 type Unit struct {
 	// Service is the Redfish service, nil when the BMC has no network.
 	Service *redfishbmc.Service
+	// Redirect is the service on port 80, to supervise as well. Nil without a
+	// network or a web UI.
+	Redirect *redfishbmc.Service
 	// Accounts is the account store as Redfish and the console use it.
 	Accounts auth.AccountStore
 	// Identity is the account store itself, for the surfaces that are not
@@ -140,13 +152,20 @@ type Unit struct {
 	Eraser *cfgstore.Eraser
 	// Users is the console command that manages the accounts.
 	Users console.Command
-	// Toggle is the console command that opts out of the service.
+	// Toggle is the console command that opts out of Redfish.
 	Toggle console.Command
+	// WebUI is the console command that turns the web UI on and off, without a
+	// name if the image has none.
+	WebUI console.Command
 }
 
 // Commands returns the console commands of the unit.
 func (u *Unit) Commands() []console.Command {
-	return []console.Command{u.Users, u.Toggle}
+	cmds := []console.Command{u.Users, u.Toggle}
+	if u.WebUI.Name != "" {
+		cmds = append(cmds, u.WebUI)
+	}
+	return cmds
 }
 
 // New builds the Redfish service and the console commands. It runs no
@@ -208,8 +227,12 @@ func New(cfg Config) (*Unit, error) {
 			return nil, err
 		}
 		scfg := redfishbmc.DefaultServiceConfig()
-		scfg.Handler, scfg.Accounts = accountstore.Basic(h), accounts
-		scfg.Enabled = cfg.Cfg.RedfishEnabled
+		front, err := newFront(cfg, accountstore.Basic(h))
+		if err != nil {
+			return nil, err
+		}
+		scfg.Handler, scfg.Accounts = front, accounts
+		scfg.Enabled = front.enabled
 		scfg.WaitAddress = cfg.WaitAddress
 		scfg.Listen, scfg.Port = cfg.Listen, cfg.Port
 		scfg.TLSLevel = cfg.TLSLevel
@@ -217,25 +240,44 @@ func New(cfg Config) (*Unit, error) {
 		if u.Service, err = redfishbmc.NewService(scfg); err != nil {
 			return nil, err
 		}
-		status = func() string { return serviceStatus(u.Service) }
+		if u.Redirect, err = newRedirect(cfg, accounts, u.Service); err != nil {
+			return nil, err
+		}
+		status = func() string { return serviceStatus(u.Service) + front.offers(u.Service) }
 	}
 
-	var notify func()
-	if u.Service != nil {
-		notify = u.Service.Notify
-	}
 	u.Users = usercmd.Command(usercmd.Options{
 		Accounts:   accounts,
 		Damaged:    id.Damaged,
 		Remove:     id.RemoveDamaged,
 		Prompt:     cfg.Prompt,
 		Say:        cfg.Say,
-		Notify:     notify,
+		Notify:     u.notify,
 		Persistent: persistent,
 		Status:     status,
 	})
-	u.Toggle = redfishCommand(cfg.Cfg, notify, cfg.Kept, status)
+	u.Toggle = toggle{
+		name: "redfish", label: "Redfish",
+		help:    "Redfish over HTTPS is offered (on once an administrator exists and the network has an address)",
+		enabled: cfg.Cfg.RedfishEnabled, set: cfg.Cfg.SetRedfishEnabled, atBoot: cfg.Cfg.RedfishAtBoot,
+	}.command(u, cfg.Kept, status)
+	if cfg.WebUI != nil {
+		u.WebUI = toggle{
+			name: "webui", label: "Web UI",
+			help:    "the web UI is offered over HTTPS, under the same conditions as Redfish",
+			enabled: cfg.Cfg.WebUIEnabled, set: cfg.Cfg.SetWebUIEnabled, atBoot: cfg.Cfg.WebUIAtBoot,
+		}.command(u, cfg.Kept, status)
+	}
 	return u, nil
+}
+
+// notify tells the services that something they wait for may have changed.
+func (u *Unit) notify() {
+	for _, s := range []*redfishbmc.Service{u.Service, u.Redirect} {
+		if s != nil {
+			s.Notify()
+		}
+	}
 }
 
 // warnVolatile says what is lost at a restart.
@@ -258,48 +300,6 @@ func certificates(log *slog.Logger, cfg Config, blobs *blobkv.Store) func() ([]t
 		}
 		logCerts(log, res, time.Since(start))
 		return certs, nil
-	}
-}
-
-// redfishCommand shows or sets whether Redfish is offered, the opt-out for a
-// BMC that is not to be managed over the network. It takes effect at once, also
-// when the setting cannot be stored. kept says whether the configuration
-// survives a restart.
-func redfishCommand(cfg *config.Manager, notify func(), kept bool, status func() string) console.Command {
-	const usage = "usage: redfish [on|off]"
-	return console.Command{
-		Name: "redfish",
-		Help: "redfish [on|off] — show or set whether Redfish over HTTPS is offered (on once an administrator exists and the network has an address)",
-		Complete: func(prev []string, _ string) []string {
-			if len(prev) == 0 {
-				return []string{"on", "off"}
-			}
-			return nil
-		},
-		Run: func(args []string) (string, error) {
-			if len(args) > 1 {
-				return usage, nil
-			}
-			if len(args) == 0 {
-				return "Redfish: " + onOff(cfg.RedfishEnabled()) + "\nNetwork management: " + status(), nil
-			}
-			on := args[0] == "on"
-			if !on && args[0] != "off" {
-				return usage, nil
-			}
-			err := cfg.SetRedfishEnabled(on)
-			if notify != nil {
-				notify()
-			}
-			out := "Redfish: " + onOff(on)
-			if err != nil {
-				out += fmt.Sprintf("\nThe setting could not be stored: %v", err)
-			}
-			if next := cfg.RedfishAtBoot(kept); next != on {
-				out += "\nIt is not kept: Redfish is " + onOff(next) + " again after a restart"
-			}
-			return out, nil
-		},
 	}
 }
 

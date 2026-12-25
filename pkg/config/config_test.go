@@ -95,6 +95,44 @@ func TestRedfishEnabled(t *testing.T) {
 	}
 }
 
+func TestWebUIEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		def  Defaults
+		set  func(*Manager) error
+		want bool
+	}{
+		{"off by default", Defaults{}, nil, false},
+		{"on from the factory", Defaults{WebUIOn: true}, nil, true},
+		{"turned on", Defaults{}, func(m *Manager) error { return m.SetWebUIEnabled(true) }, true},
+		{"turned off", Defaults{WebUIOn: true}, func(m *Manager) error { return m.SetWebUIEnabled(false) }, false},
+		{"unreadable", Defaults{}, func(m *Manager) error { return m.setString("sys.webui", "maybe") }, false},
+		{"not Redfish", Defaults{}, func(m *Manager) error { return m.SetRedfishEnabled(true) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := cfgstore.OpenRAM(1 << 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := New(store, tc.def)
+			if tc.set != nil {
+				if err := tc.set(m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := m.WebUIEnabled(); got != tc.want {
+				t.Errorf("WebUIEnabled = %v, want %v", got, tc.want)
+			}
+			if got := m.WebUIAtBoot(false); got != tc.def.WebUIOn {
+				t.Errorf("WebUIAtBoot without a kept store = %v, want the default", got)
+			}
+			if !m.RedfishEnabled() {
+				t.Error("Redfish is off")
+			}
+		})
+	}
+}
+
 // TestRedfishChoiceNotStored: a store that takes no writes does not keep Redfish
 // on, until the restart that the choice does not survive.
 func TestRedfishChoiceNotStored(t *testing.T) {
