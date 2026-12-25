@@ -91,6 +91,14 @@ const (
 	tamagoGoURL = "https://github.com/usbarmory/tamago-go/releases/download/tamago-go1.27.5/tamago-go1.27.5.linux-amd64.tar.gz"
 	tamagoGoBin = "/usr/local/tamago-go/bin"
 
+	// facet, the web UI, changes when a commit here says so. It is built with a
+	// Node.js and a pnpm that have been out for two weeks, as its dependencies
+	// have to be; pnpmVersion is the one of its package.json.
+	facetRef     = "a9b427ceb0729051cd46ba979522f228bfe7bb48"
+	nodeImage    = "docker.io/library/node:26.15.0-trixie@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff"
+	pnpmVersion  = "11.3.0"
+	pnpmChecksum = "sha256:5ade1ef51cf36441f4a00931eaf9003654689eba3684939f70d7576b2dfb8474"
+
 	// golangci-lint is built from source with the container's Go. Its
 	// configuration and the commentcheck source checker come from
 	// kyanitecomputer/.github at orgRev, which is also what the Go workflow of
@@ -278,11 +286,17 @@ type srcRevision struct {
 type sources struct {
 	src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish *dagger.Directory
 	revisions                                                                    []srcRevision
+
+	// facet is the web UI and facetSchema the schema it is built with, which
+	// facet chooses. Only some builds have it, so its revision is not in
+	// revisions.
+	facet, facetSchema *dagger.Directory
+	facetRevision      srcRevision
 }
 
 // resolveSources fills every source not supplied by the caller from public
 // GitHub, pinned to a commit. revision is cairn's own, when known.
-func resolveSources(ctx context.Context, revision string, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish *dagger.Directory) (*sources, error) {
+func resolveSources(ctx context.Context, revision string, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet *dagger.Directory) (*sources, error) {
 	if revision == "" {
 		revision = "local"
 	}
@@ -318,22 +332,42 @@ func resolveSources(ctx context.Context, revision string, src, tamago, core, scr
 		}
 		s.revisions = append(s.revisions, srcRevision{d.name, d.symbol, rev})
 	}
+	s.facet, s.facetRevision = facet, srcRevision{"facet", "facetRev", "local"}
+	if facet == nil {
+		s.facet = dag.Git(orgGit + "facet").Commit(facetRef).Tree()
+		s.facetRevision.commit = facetRef
+	}
+	commit, err := s.facet.File("schema-commit").Contents(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("schema commit of facet: %w", err)
+	}
+	s.facetSchema = dag.Git(orgGit + "schema").Commit(strings.TrimSpace(commit)).Tree()
 	return s, nil
 }
 
-// xflags returns the linker flags that record the revisions in pkg/buildinfo.
-func (s *sources) xflags() string {
+// built returns the revisions of what a build with tags is made from.
+func (s *sources) built(tags string) []srcRevision {
+	if !hasFacet(tags) {
+		return s.revisions
+	}
+	return append(slices.Clone(s.revisions), s.facetRevision)
+}
+
+// xflags returns the linker flags that record the revisions of a build with
+// tags in pkg/buildinfo.
+func (s *sources) xflags(tags string) string {
 	var b strings.Builder
-	for _, r := range s.revisions {
+	for _, r := range s.built(tags) {
 		fmt.Fprintf(&b, " -X %s.%s=%s", buildinfoPkg, r.symbol, r.commit)
 	}
 	return b.String()
 }
 
-// revisionsFile lists the revisions, one "name commit" pair per line.
-func (s *sources) revisionsFile(extra ...srcRevision) string {
+// revisionsFile lists the revisions of a build with tags, one "name commit" pair
+// per line.
+func (s *sources) revisionsFile(tags string, extra ...srcRevision) string {
 	var b strings.Builder
-	for _, r := range append(slices.Clone(s.revisions), extra...) {
+	for _, r := range append(slices.Clone(s.built(tags)), extra...) {
 		fmt.Fprintf(&b, "%s %s\n", r.name, r.commit)
 	}
 	return b.String()
@@ -414,14 +448,14 @@ func withELF(ctr *dagger.Container, s *sources, t buildTarget, tags, out string)
 	if tags == "" {
 		tags = t.tags
 	}
-	return ctr.
+	return withFacet(ctr, s, tags).
 		WithEnvVariable("GOARCH", t.goarch).
 		WithEnvVariable("GOARM", t.goarm).
 		WithExec([]string{"mkdir", "-p", "/out"}).
 		WithExec([]string{
 			"go", "build", "-trimpath",
 			"-tags", tags,
-			"-ldflags", "-T " + t.text + " -R " + roAlign + s.xflags(),
+			"-ldflags", "-T " + t.text + " -R " + roAlign + s.xflags(tags),
 			"-o", out,
 			t.pkg,
 		})
@@ -460,6 +494,8 @@ func (m *Cairn) Build(
 	dmtf *dagger.Directory,
 	// +optional
 	redfish *dagger.Directory,
+	// +optional
+	facet *dagger.Directory,
 	// lab builds the diagnostics of the silicon test campaigns in.
 	// +optional
 	lab bool,
@@ -468,7 +504,7 @@ func (m *Cairn) Build(
 	if err != nil {
 		return nil, err
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return nil, err
 	}
@@ -498,16 +534,19 @@ func (m *Cairn) Test(
 	dmtf *dagger.Directory,
 	// +optional
 	redfish *dagger.Directory,
+	// +optional
+	facet *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return "", err
 	}
-	return m.base(s).
+	return withFacet(m.base(s), s, facetTag).
 		WithEnvVariable("GOOS", "linux").
 		WithEnvVariable("GOARCH", "amd64").
 		WithoutEnvVariable("GOARM").
 		WithExec([]string{"go", "test", "-tags", "user_linux", "./..."}).
+		WithExec([]string{"go", "test", "-tags", "user_linux," + facetTag, "./pkg/facetui/"}).
 		// The MJ11 image leaves HTTP/2 out, and what its listener offers
 		// depends on that.
 		WithExec([]string{"go", "test", "-tags", "user_linux,nethttpomithttp2", "./pkg/redfishbmc/", "./pkg/redfishunit/", "./target/sim/"}).
@@ -544,8 +583,10 @@ func (m *Cairn) Lint(
 	dmtf *dagger.Directory,
 	// +optional
 	redfish *dagger.Directory,
+	// +optional
+	facet *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return "", err
 	}
@@ -591,7 +632,7 @@ func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
 		}
 		for _, tags := range variants {
 			args := []string{"golangci-lint", "run", "--build-tags", tags, "--config", config, "./pkg/...", t.pkg + "/..."}
-			_, err := ctr.
+			_, err := withFacet(ctr, s, tags).
 				WithEnvVariable("GOARCH", t.goarch).
 				WithEnvVariable("GOARM", t.goarm).
 				WithExec(args).
@@ -610,6 +651,13 @@ func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
 		return "", fmt.Errorf("golangci-lint (sim without HTTP/2): %w", err)
 	}
 	out += "golangci-lint sim without HTTP/2: ok\n"
+
+	facetTags := withFacet(host, s, facetTag).
+		WithExec([]string{"golangci-lint", "run", "--build-tags", "user_linux," + facetTag, "--config", config, "./pkg/facetui/..."})
+	if _, err := facetTags.Sync(ctx); err != nil {
+		return "", fmt.Errorf("golangci-lint (with facet): %w", err)
+	}
+	out += "golangci-lint with facet: ok\n"
 
 	imgtools := ctr.
 		WithWorkdir("/build/cairn/tools/imgtools").
@@ -725,7 +773,7 @@ mkdir -p /out && cp "$1" /out/`})
 }
 
 // fstartOut builds the image of an fstart-booted target: the flash image,
-// cairn.elf, REVISIONS and SHA256SUMS.
+// cairn.elf, REVISIONS, SHA256SUMS and, if it has the web UI, the SBOM of that.
 func (m *Cairn) fstartOut(ctx context.Context, s *sources, t buildTarget, buildTags string, fstart *dagger.Directory) (*dagger.Directory, error) {
 	fstartRev := "local"
 	if fstart == nil {
@@ -736,11 +784,18 @@ func (m *Cairn) fstartOut(ctx context.Context, s *sources, t buildTarget, buildT
 	}
 	payload := withELF(m.base(s), s, t, buildTags, "/out/cairn.elf").
 		File("/out/cairn.elf")
-	return m.fstartImage(fstart, t.fstartBoard, payload).
+	if buildTags == "" {
+		buildTags = t.tags
+	}
+	image := m.fstartImage(fstart, t.fstartBoard, payload)
+	if hasFacet(buildTags) {
+		image = image.WithFile("/out/"+facetSBOM, facetBuild(s).File("/out/"+facetSBOM))
+	}
+	return image.
 		WithFile("/out/cairn.elf", payload).
 		WithFile("/usr/local/bin/imgtools", m.imgtools(s)).
 		WithExec([]string{"sh", "-c", "imgtools check-payload --elf /out/cairn.elf --image /out/*.pflash"}).
-		WithNewFile("/out/REVISIONS", s.revisionsFile(srcRevision{name: "fstart", commit: fstartRev})).
+		WithNewFile("/out/REVISIONS", s.revisionsFile(buildTags, srcRevision{name: "fstart", commit: fstartRev})).
 		WithWorkdir("/out").
 		WithExec([]string{"sh", "-c", "sha256sum * > SHA256SUMS"}).
 		Directory("/out"), nil
@@ -816,6 +871,8 @@ func (m *Cairn) Image(
 	// +optional
 	redfish *dagger.Directory,
 	// +optional
+	facet *dagger.Directory,
+	// +optional
 	bootMcuFmc *dagger.File,
 	// +optional
 	mcuRuntime *dagger.Directory,
@@ -844,7 +901,7 @@ func (m *Cairn) Image(
 	if err != nil {
 		return nil, err
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return nil, err
 	}
@@ -954,6 +1011,8 @@ func (m *Cairn) Smoke(
 	// +optional
 	redfish *dagger.Directory,
 	// +optional
+	facet *dagger.Directory,
+	// +optional
 	fstart *dagger.Directory,
 	// +optional
 	femu *dagger.Directory,
@@ -968,7 +1027,7 @@ func (m *Cairn) Smoke(
 	if t.femuMachine == "" {
 		return "", fmt.Errorf("smoke: no femu machine for %s", target)
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return "", err
 	}
@@ -1185,8 +1244,10 @@ func (m *Cairn) Ci(
 	dmtf *dagger.Directory,
 	// +optional
 	redfish *dagger.Directory,
+	// +optional
+	facet *dagger.Directory,
 ) (string, error) {
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return "", err
 	}
@@ -1208,7 +1269,7 @@ func (m *Cairn) Ci(
 		return "", fmt.Errorf("build sim: %w", err)
 	}
 	out += "build sim: ok\n"
-	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish); err != nil {
+	if _, err := m.Test(ctx, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet); err != nil {
 		return "", fmt.Errorf("test: %w", err)
 	}
 	out += "test: ok\n"
@@ -1224,7 +1285,7 @@ func (m *Cairn) Ci(
 	// The plain smoke test of the pipeline boots the production image, which
 	// has no fault injection; the lab image is booted here so that the
 	// diagnostics, and the fault matrix of the resilience gate, stay tested.
-	if _, err := m.Smoke(ctx, src, "gigabyte-mj11-ec1-bmc", revision, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, nil, nil, true); err != nil {
+	if _, err := m.Smoke(ctx, src, "gigabyte-mj11-ec1-bmc", revision, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet, nil, nil, true); err != nil {
 		return "", fmt.Errorf("smoke (lab): %w", err)
 	}
 	return out + "smoke gigabyte-mj11-ec1-bmc (lab): ok\n", nil
@@ -1356,8 +1417,10 @@ func (m *Cairn) Sim(
 	dmtf *dagger.Directory,
 	// +optional
 	redfish *dagger.Directory,
+	// +optional
+	facet *dagger.Directory,
 ) (*dagger.Service, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return nil, err
 	}
@@ -1401,11 +1464,13 @@ func (m *Cairn) RedfishValidate(
 	dmtf *dagger.Directory,
 	// +optional
 	redfish *dagger.Directory,
+	// +optional
+	facet *dagger.Directory,
 	// keepReports returns the reports of a failed validation instead of an error.
 	// +optional
 	keepReports bool,
 ) (*dagger.Directory, error) {
-	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	s, err := resolveSources(ctx, "", src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return nil, err
 	}
@@ -1483,6 +1548,8 @@ func (m *Cairn) RedfishValidateFemu(
 	// +optional
 	redfish *dagger.Directory,
 	// +optional
+	facet *dagger.Directory,
+	// +optional
 	fstart *dagger.Directory,
 	// +optional
 	femu *dagger.Directory,
@@ -1491,7 +1558,7 @@ func (m *Cairn) RedfishValidateFemu(
 	keepReports bool,
 ) (*dagger.Directory, error) {
 	t := targets["gigabyte-mj11-ec1-bmc"]
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return nil, err
 	}
