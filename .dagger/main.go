@@ -121,8 +121,9 @@ const (
 	smokeSharedSaved = "shared               (saved)"
 	// smokeDelay is what net delay prints in the lab image, and smokeFault
 	// what the log says when the supervisor contained the panic of fault
-	// panic-child there.
+	// panic-child there. smokeWatch is in the last line of gpio watch.
 	smokeDelay = "RGMII clock delay (SCU48)"
+	smokeWatch = "/s, longest gap "
 	smokeFault = `panicked: injected fault`
 	// faultMaxInstructions bounds the runs that inject faults: the one of
 	// faultSteps boots six times.
@@ -1019,7 +1020,8 @@ func (m *Cairn) Smoke(
 	last := smokeNCSILink
 	if lab {
 		steps = append(steps, last+`=net delay\r`)
-		steps = append(steps, smokeDelay+`=fault panic-child\r`)
+		steps = append(steps, smokeDelay+`=gpio watch 1\r`)
+		steps = append(steps, smokeWatch+`=fault panic-child\r`)
 		last = smokeFault
 	}
 	steps = append(steps,
@@ -1102,7 +1104,7 @@ func (m *Cairn) Smoke(
 
 // labHelp are the parts of the output of help that belong to the lab build:
 // the lines of its commands, and the net subcommands it adds.
-var labHelp = []string{"\n  fault ", "\n  md ", "\n  mw ", "\n  storestress ", "|delay]"}
+var labHelp = []string{"\n  fault ", "\n  gpio ", "\n  md ", "\n  mw ", "\n  storestress ", "|delay]"}
 
 // checkHelp reports a lab command that help shows in a production image, or one
 // that it lacks in the lab image.
