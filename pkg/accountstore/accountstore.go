@@ -52,7 +52,7 @@ func account(a identity.Account) auth.Account {
 func actor(ctx context.Context) identity.Actor {
 	by := identity.Actor{Source: auth.SourceFrom(ctx)}
 	if pr, ok := auth.PrincipalFrom(ctx); ok {
-		by.Name, by.Gen = pr.Account.UserName, pr.Account.Generation
+		by.Name, by.Gen, by.Session = pr.Account.UserName, pr.Account.Generation, pr.SessionID
 	}
 	return by
 }

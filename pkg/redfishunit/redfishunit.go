@@ -32,6 +32,7 @@ import (
 	"src.kyanite.computer/core/identity"
 	"src.kyanite.computer/core/passhash"
 	"src.kyanite.computer/core/pqtls"
+	"src.kyanite.computer/core/session"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/auth"
 )
@@ -130,6 +131,9 @@ type Unit struct {
 	// Identity is the account store itself, for the surfaces that are not
 	// Redfish.
 	Identity *identity.Store
+	// Sessions are the open sessions of Redfish and every other surface that
+	// has some.
+	Sessions *session.Table
 	// Eraser erases the password hashes and private keys that were replaced or
 	// deleted from the flash. Its Run is for the target to supervise, also
 	// without a network. Nil when the store is not kept.
@@ -170,7 +174,8 @@ func New(cfg Config) (*Unit, error) {
 		}
 	}
 	persistent := cfg.Kept && blobs != nil
-	id, err := openIdentity(log, cfg.Store, hasher, beginErase, &persistent)
+	audit := accountstore.NewAudit().Log
+	id, err := openIdentity(log, cfg.Store, hasher, audit, beginErase, &persistent)
 	if err != nil {
 		return nil, err
 	}
@@ -181,11 +186,20 @@ func New(cfg Config) (*Unit, error) {
 		warnVolatile(log, cfg.Certs != nil)
 	}
 
+	scfg := session.DefaultConfig()
+	scfg.Accounts, scfg.Audit = id, audit
+	sessions, err := session.New(scfg)
+	if err != nil {
+		return nil, err
+	}
+
 	accounts := accountstore.New(id)
-	u := &Unit{Accounts: accounts, Identity: id, Eraser: eraser}
+	u := &Unit{Accounts: accounts, Identity: id, Sessions: sessions, Eraser: eraser}
 	status := func() string { return "network not started" }
 	if cfg.Platform != nil {
-		h, err := redfishbmc.New(*cfg.Platform, accounts)
+		platform := *cfg.Platform
+		platform.Sessions = accountstore.Sessions{Table: sessions}
+		h, err := redfishbmc.New(platform, accounts)
 		if err != nil {
 			return nil, err
 		}
@@ -311,10 +325,10 @@ func openEraser(log *slog.Logger, cfg Config) (e *cfgstore.Eraser, begin func() 
 // when there is no store or it cannot be read; persistent is cleared then.
 // Accounts that are stored but unreadable are not replaced: they are left out
 // until the user deletes them.
-func openIdentity(log *slog.Logger, store *cfgstore.Store, hasher identity.Hasher, beginErase func() func(), persistent *bool) (*identity.Store, error) {
+func openIdentity(log *slog.Logger, store *cfgstore.Store, hasher identity.Hasher, audit func(identity.Event), beginErase func() func(), persistent *bool) (*identity.Store, error) {
 	cfg := identity.DefaultConfig()
 	cfg.Hasher = hasher
-	cfg.Audit = accountstore.NewAudit().Log
+	cfg.Audit = audit
 	if store != nil {
 		kept := cfg
 		kept.BeginErase = beginErase
