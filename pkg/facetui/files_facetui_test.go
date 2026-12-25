@@ -9,9 +9,14 @@ import (
 	"compress/gzip"
 	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"path"
+	"strconv"
 	"strings"
 	"testing"
+
+	"src.kyanite.computer/core/webui/static"
 )
 
 // maxSize is what the files may take of the 16 MiB that fstart loads. They have
@@ -72,5 +77,46 @@ func TestLicensesAreIn(t *testing.T) {
 	}
 	if !strings.Contains(string(text), "Mozilla Public License") {
 		t.Error("licenses.txt lacks the license of noVNC")
+	}
+}
+
+// TestServed serves the files like the BMC does.
+func TestServed(t *testing.T) {
+	h, err := static.New(Files())
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		return w
+	}
+	page := get("/")
+	csp := page.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "script-src 'self' 'sha256-", "frame-ancestors 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("policy %q lacks %q", csp, want)
+		}
+	}
+	if strings.Contains(csp, "unsafe-inline") {
+		t.Errorf("policy %q allows inline code", csp)
+	}
+
+	// What the server says of the size without unpacking has to be right.
+	err = fs.WalkDir(Files(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		w := get("/" + strings.TrimSuffix(p, ".gz"))
+		if got := w.Header().Get("Content-Length"); w.Code != http.StatusOK || got != strconv.Itoa(w.Body.Len()) {
+			t.Errorf("%s: status %d, Content-Length %s of %d bytes", p, w.Code, got, w.Body.Len())
+		}
+		if got := w.Header().Get("Content-Type"); got == "application/octet-stream" {
+			t.Errorf("%s has no content type", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

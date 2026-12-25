@@ -16,6 +16,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/pkg/facetui"
 	"src.kyanite.computer/cairn/pkg/fru"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishunit"
@@ -37,7 +38,7 @@ import (
 // enclosure sets its own.
 const mj11ChassisType = gen.ChassisTypeOther
 
-// startRedfish builds the Redfish unit of the board. It runs no network code:
+// startRedfish builds the unit of the board for Redfish and the web UI. It runs no network code:
 // the service opens no socket until an administrator exists. kept says
 // whether the store survives a restart, as the flash store does and its RAM
 // fallback does not; the accounts and certificates are then made again at
@@ -47,6 +48,7 @@ func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *m
 	ucfg.Cfg, ucfg.Store, ucfg.Kept = cfg, store, kept
 	ucfg.Entropy = ast2500.RNGError
 	ucfg.Prompt, ucfg.Say = sercon.SecretPrompt, sercon.Say
+	ucfg.WebUI = facetui.Files()
 	if mgmt != nil {
 		p := platform(cfg, mgmt, eep, ident, logs, host)
 		ucfg.Platform = &p

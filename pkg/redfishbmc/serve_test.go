@@ -628,9 +628,82 @@ func TestHeaderLimit(t *testing.T) {
 // listener and for connections that are closing.
 func TestDefaultMaxConns(t *testing.T) {
 	const stackSockets = 32 // default of core/netstack
-	if n := redfishbmc.DefaultServiceConfig().MaxConns; n != 24 || n >= stackSockets {
-		t.Errorf("MaxConns = %d, want 24 of the %d sockets", n, stackSockets)
+	n := redfishbmc.DefaultServiceConfig().MaxConns
+	plain := redfishbmc.ServiceConfig{Plain: true}
+	_ = plain.Normalize() // it has no handler
+	if n != 24 || plain.MaxConns != 2 || n+plain.MaxConns >= stackSockets {
+		t.Errorf("MaxConns = %d and %d, want 24 and 2 of the %d sockets", n, plain.MaxConns, stackSockets)
 	}
+	if plain.Port != 80 {
+		t.Errorf("plain port = %d", plain.Port)
+	}
+}
+
+// TestPlain: a plain service needs no certificates, answers one request per
+// connection and gives a silent client 2 s.
+func TestPlain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newSvcRig(t, func(c *redfishbmc.ServiceConfig, _ *svcRig) {
+			*c = redfishbmc.ServiceConfig{Name: "plain", Plain: true, Accounts: c.Accounts, Listen: c.Listen}
+			c.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+		})
+		if r.svc.Name() != "plain" {
+			t.Errorf("Name = %q", r.svc.Name())
+		}
+		r.addAdmin(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := r.run(ctx)
+		synctest.Wait()
+
+		start := time.Now()
+		c := r.ln.dial()
+		if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: bmc\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(c) // to the end of the connection
+		if err != nil || !strings.HasPrefix(string(got), "HTTP/1.1 418") {
+			t.Errorf("answer %q, %v", got, err)
+		}
+		if d := time.Since(start); d != 0 {
+			t.Errorf("the connection was kept for %v after the answer", d)
+		}
+
+		start = time.Now()
+		_, _ = io.ReadAll(r.ln.dial())
+		if d := time.Since(start); d != 2*time.Second {
+			t.Errorf("a silent client was kept for %v", d)
+		}
+		cancel()
+		<-done
+	})
+}
+
+// TestReset: a reset ends the connections and keeps the listener. One that comes
+// while nothing is open does nothing later.
+func TestReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newSvcRig(t, nil)
+		r.svc.Reset()
+		r.addAdmin(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := r.run(ctx)
+		synctest.Wait()
+		c := r.handshake(t)
+		closed := make(chan struct{})
+		go func() {
+			_, _ = io.Copy(io.Discard, c)
+			close(closed)
+		}()
+		r.svc.Reset()
+		<-closed
+		synctest.Wait()
+		if len(r.listens) != 1 || r.state() != redfishbmc.StateListening {
+			t.Errorf("%d listeners, state %q after a reset", len(r.listens), r.state())
+		}
+		r.handshake(t)
+		cancel()
+		<-done
+	})
 }
 
 // TestSilentClients: as many silent connections as the service takes keep a

@@ -15,6 +15,7 @@
 //	sys.mgmt_iface        port carrying the management address, a name the
 //	                      platform defines, e.g. "dedicated"
 //	sys.redfish           "on" or "off": Redfish over HTTPS, on by default
+//	sys.webui             "on" or "off": the web UI, off by default
 //
 // # Defaults
 //
@@ -60,6 +61,8 @@ type Defaults struct {
 	// on, which opens HTTPS once an administrator exists and the network has
 	// an address.
 	RedfishOff bool
+	// WebUIOn offers the web UI from the factory, under the same conditions.
+	WebUIOn bool
 }
 
 // DefaultDefaults returns the generic, platform-neutral factory defaults used
@@ -98,8 +101,9 @@ func (d *Defaults) Normalize() {
 type Manager struct {
 	store *cfgstore.Store
 	def   Defaults
-	// redfish is a choice the store refused, which holds until a restart.
-	redfish atomic.Pointer[bool]
+	// redfish and webUI are choices the store refused, which hold until a
+	// restart.
+	redfish, webUI atomic.Pointer[bool]
 }
 
 // New creates a Config Manager backed by the given cfgstore Store, using def as
@@ -182,39 +186,65 @@ func (m *Manager) SetMgmtInterface(name string) error {
 // RedfishEnabled tells whether Redfish over HTTPS may be offered. It is on
 // unless the platform's defaults, the store or a choice that could not be
 // stored say "off".
-func (m *Manager) RedfishEnabled() bool {
-	if on := m.redfish.Load(); on != nil {
-		return *on
-	}
-	return m.RedfishAtBoot(true)
-}
+func (m *Manager) RedfishEnabled() bool { return m.enabled(redfishKey, !m.def.RedfishOff, &m.redfish) }
 
 // RedfishAtBoot tells whether Redfish may be offered after a restart. kept says
 // whether the store survives one; the platform's default applies otherwise.
 func (m *Manager) RedfishAtBoot(kept bool) bool {
-	if !kept {
-		return !m.def.RedfishOff
-	}
-	def := "on"
-	if m.def.RedfishOff {
-		def = "off"
-	}
-	return m.getString("sys.redfish", def) != "off"
+	return m.atBoot(redfishKey, !m.def.RedfishOff, kept)
 }
 
 // SetRedfishEnabled stores the choice to offer Redfish or not. The choice holds
 // until the next restart even when the store refuses it, which the error says:
 // a flash that cannot be written must not keep an operator from closing a port.
-func (m *Manager) SetRedfishEnabled(on bool) error {
+func (m *Manager) SetRedfishEnabled(on bool) error { return m.setEnabled(redfishKey, on, &m.redfish) }
+
+// WebUIEnabled tells whether the web UI may be offered, by the rules of
+// [Manager.RedfishEnabled]. Without a choice it is as the platform's defaults
+// say.
+func (m *Manager) WebUIEnabled() bool { return m.enabled(webUIKey, m.def.WebUIOn, &m.webUI) }
+
+// WebUIAtBoot is [Manager.RedfishAtBoot] for the web UI.
+func (m *Manager) WebUIAtBoot(kept bool) bool { return m.atBoot(webUIKey, m.def.WebUIOn, kept) }
+
+// SetWebUIEnabled is [Manager.SetRedfishEnabled] for the web UI.
+func (m *Manager) SetWebUIEnabled(on bool) error { return m.setEnabled(webUIKey, on, &m.webUI) }
+
+const (
+	redfishKey = "sys.redfish"
+	webUIKey   = "sys.webui"
+)
+
+func (m *Manager) enabled(key string, factory bool, unstored *atomic.Pointer[bool]) bool {
+	if on := unstored.Load(); on != nil {
+		return *on
+	}
+	return m.atBoot(key, factory, true)
+}
+
+func (m *Manager) atBoot(key string, factory, kept bool) bool {
+	if !kept {
+		return factory
+	}
+	switch m.getString(key, "") {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	return factory
+}
+
+func (m *Manager) setEnabled(key string, on bool, unstored *atomic.Pointer[bool]) error {
 	val := "off"
 	if on {
 		val = "on"
 	}
-	if err := m.setString("sys.redfish", val); err != nil {
-		m.redfish.Store(&on)
+	if err := m.setString(key, val); err != nil {
+		unstored.Store(&on)
 		return err
 	}
-	m.redfish.Store(nil)
+	unstored.Store(nil)
 	return nil
 }
 

@@ -156,16 +156,19 @@ const (
 	// smokeNoAdmin is what user list prints while no administrator exists,
 	// and the HTTPS service therefore listens for nothing.
 	smokeNoAdmin = "Network management: waiting for an administrator account"
-	// smokeOptOut is the log line of redfish off closing the listener, and
+	// smokeOptOut is the log line of redfish off, while the web UI is off as it
+	// is from the factory, closing the listener, and
 	// smokeDisabled what user list prints when an administrator exists, the
 	// network has an address and Redfish is opted out: the service stays
 	// closed.
-	smokeOptOut   = "Redfish was disabled, closing the listener"
+	smokeOptOut   = "disabled, closing the listener"
 	smokeDisabled = "Network management: disabled by configuration"
 	// smokeServing is the log line of the HTTPS listener coming up, and
 	// smokeListening what user list prints from then on.
-	smokeServing   = "serving Redfish over HTTPS"
+	smokeServing   = "serving HTTPS"
 	smokeListening = "Network management: listening"
+	// smokeRedirect is the log line of port 80 coming up, with the web UI.
+	smokeRedirect = "serving plain HTTP"
 	// smokeCertsKept is the log line of the second boot that finds the
 	// certificates of the first in the store.
 	smokeCertsKept = "TLS certificates loaded from the store"
@@ -226,7 +229,7 @@ var targets = map[string]buildTarget{
 		goarm:  "6,softfloat",
 		// nethttpomithttp2 leaves HTTP/2 out of net/http: Redfish clients
 		// speak HTTP/1.1, and the bundle is 0.35 MiB of the image.
-		tags:        "nethttpomithttp2",
+		tags:        "nethttpomithttp2," + facetTag,
 		text:        "0x80010000",
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
 		femuMachine: "ast2500",
@@ -546,7 +549,7 @@ func (m *Cairn) Test(
 		WithEnvVariable("GOARCH", "amd64").
 		WithoutEnvVariable("GOARM").
 		WithExec([]string{"go", "test", "-tags", "user_linux", "./..."}).
-		WithExec([]string{"go", "test", "-tags", "user_linux," + facetTag, "./pkg/facetui/"}).
+		WithExec([]string{"go", "test", "-tags", "user_linux,nethttpomithttp2," + facetTag, "./pkg/facetui/", "./target/sim/"}).
 		// The MJ11 image leaves HTTP/2 out, and what its listener offers
 		// depends on that.
 		WithExec([]string{"go", "test", "-tags", "user_linux,nethttpomithttp2", "./pkg/redfishbmc/", "./pkg/redfishunit/", "./target/sim/"}).
@@ -653,7 +656,7 @@ func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
 	out += "golangci-lint sim without HTTP/2: ok\n"
 
 	facetTags := withFacet(host, s, facetTag).
-		WithExec([]string{"golangci-lint", "run", "--build-tags", "user_linux," + facetTag, "--config", config, "./pkg/facetui/..."})
+		WithExec([]string{"golangci-lint", "run", "--build-tags", "user_linux," + facetTag, "--config", config, "./pkg/facetui/...", "./target/sim/..."})
 	if _, err := facetTags.Sync(ctx); err != nil {
 		return "", fmt.Errorf("golangci-lint (with facet): %w", err)
 	}
@@ -1099,9 +1102,10 @@ func (m *Cairn) Smoke(
 		`Type 'help' for commands.=config get hostname\r`,
 		smokeSaved+`=\r`,
 		`INF network: DHCP lease=user list\r`,
-		smokeDisabled+`=redfish on\r`)
+		smokeDisabled+`=redfish on\r`,
+		smokeServing+`=webui on\r`)
 	dedicated, err := runner.WithExec([]string{"sh", "-c",
-		femuArgs + " --bmc-hostfwd tcp::8443-:443" + serialSends(steps) +
+		femuArgs + " --bmc-hostfwd tcp::8443-:443 --bmc-hostfwd tcp::8080-:80" + serialSends(steps) +
 			" /image/*.pflash > /tmp/femu.log 2>&1 &\n" + smokeHTTPS}).
 		Stdout(ctx)
 	if err != nil {
@@ -1194,7 +1198,8 @@ func serialSends(steps []string) string {
 
 // smokeHTTPS is the shell script that waits for the second boot of the femu in
 // the background to serve Redfish, and then asks it for the service root, which
-// needs no login, and for a resource that does. curl offers h2, which a listener
+// needs no login, and for a resource that does, then for the page and the script of
+// the web UI, and port 80 for its redirect. curl offers h2, which a listener
 // that advertises it without serving it leaves hanging. The certificates are
 // self-signed and not checked here, the validators do that.
 const smokeHTTPS = `femu=$!
@@ -1206,12 +1211,26 @@ done
 grep -q '` + smokeCertsKept + `' /tmp/femu.log || fail "the second boot did not find the certificates of the first"
 get() {
 	start=$(date +%s)
-	got=$(curl -ksS --max-time 120 -o /dev/null -w '%{http_code} HTTP/%{http_version}' "https://127.0.0.1:8443$1" 2>&1)
+	got=$(curl -ksS --compressed --max-time 120 -o /tmp/body -w '%{http_code} HTTP/%{http_version}' "https://127.0.0.1:8443$1" 2>&1)
 	echo "smoke: GET $1: $got after $(($(date +%s) - start)) s" >> /tmp/femu.log
 	[ "$got" = "$2 HTTP/1.1" ] || fail "GET $1 gave $got, want $2 over HTTP/1.1"
 }
 get /redfish/v1/ 200
 get /redfish/v1/Systems 401
+until grep -q '` + smokeRedirect + `' /tmp/femu.log; do
+	kill -0 $femu 2>/dev/null || fail "femu ended before port 80 was open"
+	sleep 0.2
+done
+get / 200
+script=$(grep -o '/_app/immutable/bundle[^"]*js' /tmp/body | head -n 1)
+[ -n "$script" ] || fail "the page of the web UI names no script"
+get "$script" 200
+get /_app/immutable/gone.js 404
+got=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: bmc.test:80' http://127.0.0.1:8080/nodes?x=1 2>&1)
+[ "$got" = "307 https://bmc.test/nodes?x=1" ] || fail "port 80 gave $got"
+got=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -d x=1 http://127.0.0.1:8080/redfish/v1/ 2>&1)
+[ "$got" = 403 ] || fail "a POST to port 80 gave $got"
+echo "smoke: port 80: ok" >> /tmp/femu.log
 kill $femu
 cat /tmp/femu.log
 `
@@ -1370,13 +1389,13 @@ tail -n 3 /reports/validate.log
 // out like the image of the board, so that clients negotiate what they would
 // with the BMC.
 func (m *Cairn) simBinary(s *sources) *dagger.File {
-	return m.base(s).
+	return withFacet(m.base(s), s, facetTag).
 		WithEnvVariable("GOOS", "linux").
 		WithEnvVariable("GOARCH", "amd64").
 		WithEnvVariable("CGO_ENABLED", "0").
 		WithoutEnvVariable("GOARM").
 		WithExec([]string{"mkdir", "-p", "/out"}).
-		WithExec([]string{"go", "build", "-trimpath", "-tags", "nethttpomithttp2", "-o", "/out/cairn-sim", "./target/sim"}).
+		WithExec([]string{"go", "build", "-trimpath", "-tags", "nethttpomithttp2," + facetTag, "-o", "/out/cairn-sim", "./target/sim"}).
 		File("/out/cairn-sim")
 }
 
@@ -1388,7 +1407,7 @@ func (m *Cairn) simBinary(s *sources) *dagger.File {
 //
 //	dagger call sim --password env:CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
 //
-// and open https://localhost:8443/redfish/v1/. The console of the simulator
+// and open https://localhost:8443/ or https://localhost:8443/redfish/v1/. The console of the simulator
 // needs a terminal; `go run ./target/sim` has one.
 func (m *Cairn) Sim(
 	ctx context.Context,
@@ -1579,8 +1598,8 @@ femu --machine ast2500 --no-trace --max-instructions 2000000000000 --bmc-hostfwd
 	--serial-send 'New password for admin: =` + redfishPassword + `\r' \
 	--serial-send 'Repeat the password: =` + redfishPassword + `\r' \
 	/image/*.pflash > /reports/femu.log 2>&1 &
-for i in $(seq 1 600); do grep -q 'serving Redfish over HTTPS' /reports/femu.log && break; kill -0 $! || break; sleep 1; done
-grep -q 'serving Redfish over HTTPS' /reports/femu.log || { echo 'the BMC never served' > /reports/STATUS; exit 0; }
+for i in $(seq 1 600); do grep -q '` + smokeServing + `' /reports/femu.log && break; kill -0 $! || break; sleep 1; done
+grep -q '` + smokeServing + `' /reports/femu.log || { echo 'the BMC never served' > /reports/STATUS; exit 0; }
 : > /tmp/ca.pem
 for alg in "" "-sigalgs ECDSA+SHA384"; do
 	openssl s_client -connect 127.0.0.1:8443 -servername mj11-ec1-bmc $alg </dev/null 2>/dev/null | openssl x509 >> /tmp/ca.pem
