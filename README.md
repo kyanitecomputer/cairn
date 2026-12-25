@@ -135,6 +135,11 @@ dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 # campaigns; production images do not carry them.
 dagger call image --target gigabyte-mj11-ec1-bmc --lab export --path ./out-lab
 
+# cairn closes the host's ways into the BMC at every start (iLPC2AHB, PCIe, debug
+# UART). An image that leaves them open, for work on the board from its host with
+# tools such as culvert. Whoever controls the host then owns the BMC.
+dagger call image --target gigabyte-mj11-ec1-bmc --open-bridges export --path ./out-open
+
 # Boot that image in femu (ArthurHeymans/femu) and check the network and the
 # store over a reboot. With --lab it is the lab image, which also gets faults
 # from the console: contained panics, a stalled supervisor and runtime crashes,
