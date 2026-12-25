@@ -170,6 +170,20 @@ another check for 1 minute from the last one, unless its account changes or is
 locked meanwhile (`pkg/accountstore`). Clients that send more than a few
 requests should create a session; its token costs nothing to check.
 
+## Sessions
+
+Redfish and the web UI share one table (`core/session`): 32 sessions, 8 per
+account. A session ends after the `SessionTimeout` of the SessionService
+without use, 30 minutes by default, after 12 h in any case, at a restart, and
+when its account is deleted, disabled or gets another password or role. The
+session that changes its own password stays.
+
+A login is never refused for want of room. The 9th session of an account ends
+the one it has not used for the longest time, so a script that never logs out
+should have an account of its own: with that of a person it ends the person's
+sessions. When the table is full, the account with the most sessions gives one
+up.
+
 ## Accounts after an update
 
 Redfish needs an administrator, which only the serial console can create first:

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -588,7 +589,29 @@ func (s *memCerts) Set(key string, val []byte) error {
 	return nil
 }
 
+// syncBuffer is a log that is read while it is written.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestServe(t *testing.T) {
+	var buf syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
 	c := newConfig(t)
 	c.Platform = platform()
 	c.Hosts = func() []string { return []string{"unit.test"} }
@@ -632,6 +655,24 @@ func TestServe(t *testing.T) {
 		if len(certs.m[key]) == 0 {
 			t.Errorf("certificate %q is not in the store", key)
 		}
+	}
+
+	// A login of Redfish is in the table of the unit, and its end in the log.
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	defer client.CloseIdleConnections()
+	resp, err := client.Post("https://"+ln.Addr().String()+auth.SessionsURI, "application/json",
+		strings.NewReader(`{"UserName":"admin","Password":"`+testPassword+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	list := u.Sessions.List()
+	if resp.StatusCode != http.StatusCreated || len(list) != 1 || list[0].Account != "admin" || list[0].Source != "127.0.0.1" {
+		t.Fatalf("login: status %d, sessions %+v", resp.StatusCode, list)
+	}
+	u.Sessions.End(list[0].ID, identity.Actor{})
+	if !strings.Contains(buf.String(), "event=session-ended subject=admin") {
+		t.Errorf("the end of the session is not in the log:\n%s", buf.String())
 	}
 	if st, _ := u.Service.Status(); st != redfishbmc.StateListening {
 		t.Errorf("Status = %q", st)

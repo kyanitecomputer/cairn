@@ -150,6 +150,9 @@ type Logs interface {
 type Config struct {
 	Identity Identity
 	Firmware Firmware
+	// Sessions keeps the sessions, for a BMC whose other surfaces have some
+	// too. Nil means the handler has its own.
+	Sessions auth.SessionStore
 	// Chassis tells the power state of the host; nil reports none.
 	Chassis bmcdev.Chassis
 	// PowerControl offers ComputerSystem.Reset, which drives Chassis. A
@@ -253,6 +256,7 @@ func New(cfg Config, accounts auth.AccountStore) (*Handler, error) {
 		id.UUID = UUID(id.Manufacturer, id.Model, id.SerialNumber)
 	}
 	h := &Handler{cfg: cfg, mux: http.NewServeMux(), authn: auth.New(accounts)}
+	h.authn.Sessions = cfg.Sessions
 	h.register()
 	return h, nil
 }
