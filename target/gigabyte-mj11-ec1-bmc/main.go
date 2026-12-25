@@ -30,7 +30,7 @@ import (
 	// through the TamaGo board package.
 	board "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/board"
 
-	// Baseboard-management driver (stub implementation of pkg/bmcdev.Chassis).
+	// Chassis driver: the power state of the host.
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chassis"
 
 	// Watchdog timer, and the crash record kept across its resets.
@@ -176,7 +176,12 @@ func main() {
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "system config",
 		append([]slog.Attr{slog.String(keys.Component, "cfg")}, cfg.LogAttrs()...)...)
 
-	chassisDrv := chassis.New(board.Model())
+	chassisCfg := chassis.DefaultConfig()
+	chassisCfg.Model, chassisCfg.PowerGood = board.Model(), board.PowerGood()
+	chassisDrv, err := chassis.New(chassisCfg)
+	if err != nil {
+		panic(err) // the configuration is built here; only a code change can break it
+	}
 	slog.Info("chassis driver ready",
 		slog.String(keys.Component, "bmc"),
 		slog.String("model", chassisDrv.Model()),
@@ -202,12 +207,13 @@ func main() {
 	labSvcs, lab := labSetup(func() *operator.Operator { return op })
 
 	mgmt := startNet(cfg, ident)
-	redfish := startRedfish(cfg, store, flashStore != nil && flashStore.KV() != nil, mgmt, eeprom, ident, logbook)
+	redfish := startRedfish(cfg, store, flashStore != nil && flashStore.KV() != nil, mgmt, eeprom, ident, logbook, chassisDrv)
 
 	svcs := []operator.Service{
 		operator.Permanent(logger),
 		operator.PermanentFunc("irq", serviceInterrupts),
 		operator.Permanent(feeder),
+		operator.PermanentFunc("chassis", chassisDrv.Run),
 	}
 	svcs = append(svcs, labSvcs...)
 	svcs = append(svcs,

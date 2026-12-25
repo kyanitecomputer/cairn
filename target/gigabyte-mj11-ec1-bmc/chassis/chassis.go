@@ -1,38 +1,179 @@
-// Package chassis is the Gigabyte MJ11-EC1 BMC baseboard-management driver.
-//
-// It is the platform-layer implementation of pkg/bmcdev.Chassis, the analog of
-// vein's target/vega/sw switch driver. This is a structural stub: it satisfies
-// the interface with in-memory state and performs no hardware access. The real
-// GPIO/PMBus/I2C power sequencing lands during hardware enablement; keeping the
-// interface wired now lets the target's main and any shared services be
-// assembled and supervised today.
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Copyright (c) The Kyanite Authors
+
+// Package chassis is the chassis driver of the MJ11-EC1 BMC, the
+// implementation of pkg/bmcdev.Chassis for the board. It reads whether the
+// host has power and cannot switch it yet.
 package chassis
 
-import "src.kyanite.computer/cairn/pkg/bmcdev"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync/atomic"
+	"time"
 
-// Driver is the stub MJ11-EC1 chassis manager. It tracks power state in
-// memory only.
-type Driver struct {
-	model string
-	power bmcdev.PowerState
+	"src.kyanite.computer/cairn/pkg/bmcdev"
+	"src.kyanite.computer/core/telemetry/keys"
+)
+
+const (
+	defaultPoll   = 100 * time.Millisecond
+	defaultSettle = 10 * time.Millisecond
+
+	// logBurst changes are logged one by one. After that they are counted,
+	// and logEvery apart one record tells how many there were: an input that
+	// flaps must not push everything else out of the logbook.
+	logBurst = 16
+	logEvery = 15 * time.Minute
+)
+
+// ErrConfig reports a [Config] without a power good input.
+var ErrConfig = errors.New("chassis: no power good input")
+
+// Input is a digital input.
+type Input interface {
+	// IsHigh reports the level of the input.
+	IsHigh() (bool, error)
 }
 
-// Compile-time assertion that *Driver satisfies the management contract.
+// Config configures a [Driver].
+type Config struct {
+	// Model is the board model.
+	Model string
+	// PowerGood is high while the supplies of the host are up.
+	PowerGood Input
+	// Poll is the time between two looks at the power good input.
+	Poll time.Duration
+	// Settle is how long the input must keep a level that differs from the
+	// known state.
+	Settle time.Duration
+	// Log receives the changes. The default is the default logger.
+	Log *slog.Logger
+}
+
+// DefaultConfig returns the times for the board. PowerGood has to be set.
+func DefaultConfig() Config { return Config{Poll: defaultPoll, Settle: defaultSettle} }
+
+// Normalize fills defaults and reports whether the configuration is usable.
+func (c *Config) Normalize() error {
+	if c.PowerGood == nil {
+		return ErrConfig
+	}
+	if c.Poll <= 0 {
+		c.Poll = defaultPoll
+	}
+	if c.Settle <= 0 {
+		c.Settle = defaultSettle
+	}
+	if c.Log == nil {
+		c.Log = slog.Default()
+	}
+	return nil
+}
+
+// Driver is the chassis of the MJ11-EC1.
+type Driver struct {
+	cfg   Config
+	state atomic.Uint32 // a bmcdev.PowerState
+}
+
 var _ bmcdev.Chassis = (*Driver)(nil)
 
-// New returns a stub chassis driver reporting the given model. Power starts in
-// the unknown state, as no hardware has been queried.
-func New(model string) *Driver {
-	return &Driver{model: model, power: bmcdev.PowerUnknown}
+// New returns the driver with the level that the input has now. It does not
+// wait for a second look, as it runs before the interrupts are served:
+// [Driver.Run] takes that and corrects the state.
+func New(cfg Config) (*Driver, error) {
+	if err := cfg.Normalize(); err != nil {
+		return nil, err
+	}
+	d := &Driver{cfg: cfg}
+	d.state.Store(uint32(d.level()))
+	return d, nil
 }
 
-// Model returns the board/chassis model identifier.
-func (d *Driver) Model() string { return d.model }
+// Model returns the board model.
+func (d *Driver) Model() string { return d.cfg.Model }
 
-// Power reports the host power state, which the stub cannot observe: it is
-// always unknown until a driver reads it from the hardware.
-func (d *Driver) Power() bmcdev.PowerState { return d.power }
+// Power returns the power state of the host.
+func (d *Driver) Power() bmcdev.PowerState { return bmcdev.PowerState(d.state.Load()) }
 
-// SetPower refuses: the stub has no way to switch the host, and pretending
-// otherwise would make Power report a state nobody checked.
-func (d *Driver) SetPower(bool) error { return bmcdev.ErrPowerUnsupported }
+// SetPower refuses: the driver has no power control yet.
+func (*Driver) SetPower(bool) error { return bmcdev.ErrPowerUnsupported }
+
+// Run follows the power state and logs its changes until ctx ends.
+func (d *Driver) Run(ctx context.Context) error {
+	t := time.NewTicker(d.cfg.Poll)
+	defer t.Stop()
+	changes := changeLog{log: d.cfg.Log}
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+		changes.flush(ctx, d.Power())
+		is := d.level()
+		if is == d.Power() {
+			continue
+		}
+		time.Sleep(d.cfg.Settle)
+		if d.level() != is {
+			continue
+		}
+		was := bmcdev.PowerState(d.state.Swap(uint32(is)))
+		changes.change(ctx, was, is)
+	}
+}
+
+// changeLog logs the changes of the power state, within logBurst and logEvery.
+// What matters is in the messages, as the logbook keeps no attributes.
+type changeLog struct {
+	log     *slog.Logger
+	paid    time.Time // until when the records written so far use up logEvery
+	counted int       // changes since the last record
+}
+
+func (l *changeLog) change(ctx context.Context, from, to bmcdev.PowerState) {
+	if l.counted > 0 || !l.pay() {
+		l.counted++
+		return
+	}
+	l.log.LogAttrs(ctx, slog.LevelInfo, "host power changed to "+to.String(),
+		slog.String(keys.Component, "chassis"),
+		slog.String("from", from.String()), slog.String("to", to.String()))
+}
+
+// flush writes how many changes were counted, once a record is due again.
+func (l *changeLog) flush(ctx context.Context, is bmcdev.PowerState) {
+	if l.counted == 0 || !l.pay() {
+		return
+	}
+	l.log.LogAttrs(ctx, slog.LevelWarn, fmt.Sprintf("host power changed %d more times", l.counted),
+		slog.String(keys.Component, "chassis"), slog.String("to", is.String()))
+	l.counted = 0
+}
+
+func (l *changeLog) pay() bool {
+	now := time.Now()
+	if l.paid.Before(now) {
+		l.paid = now
+	}
+	if l.paid.Sub(now) > (logBurst-1)*logEvery {
+		return false
+	}
+	l.paid = l.paid.Add(logEvery)
+	return true
+}
+
+func (d *Driver) level() bmcdev.PowerState {
+	on, err := d.cfg.PowerGood.IsHigh()
+	switch {
+	case err != nil:
+		return bmcdev.PowerUnknown
+	case on:
+		return bmcdev.PowerOn
+	}
+	return bmcdev.PowerOff
+}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
 
+	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/fru"
@@ -31,8 +32,8 @@ import (
 // mj11ChassisType is what the board says of its enclosure to Redfish. The
 // vendor FRU of the unit has chassis type 0x17, a rack-mount chassis, but
 // RackMount makes the OCP Baseline profile require of Chassis what this
-// target cannot yet give (PowerState from a real chassis driver, Health, an
-// indicator LED), so it stays Other until it can. A board in a known
+// target cannot yet give (Health, an indicator LED), so it stays Other until it
+// can. A board in a known
 // enclosure sets its own.
 const mj11ChassisType = gen.ChassisTypeOther
 
@@ -41,13 +42,13 @@ const mj11ChassisType = gen.ChassisTypeOther
 // whether the store survives a restart, as the flash store does and its RAM
 // fallback does not; the accounts and certificates are then made again at
 // every boot, and say so.
-func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *mjnet.Net, eep io.ReaderAt, ident sku.Identity, logs *redfishbmc.Logbook) *redfishunit.Unit {
+func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *mjnet.Net, eep io.ReaderAt, ident sku.Identity, logs *redfishbmc.Logbook, host bmcdev.Chassis) *redfishunit.Unit {
 	ucfg := redfishunit.DefaultConfig()
 	ucfg.Cfg, ucfg.Store, ucfg.Kept = cfg, store, kept
 	ucfg.Entropy = ast2500.RNGError
 	ucfg.Prompt, ucfg.Say = sercon.SecretPrompt, sercon.Say
 	if mgmt != nil {
-		p := platform(cfg, mgmt, eep, ident, logs)
+		p := platform(cfg, mgmt, eep, ident, logs, host)
 		ucfg.Platform = &p
 		ucfg.WaitAddress = func(ctx context.Context) bool { return mgmt.WaitReady(ctx).IsValid() }
 	}
@@ -59,7 +60,7 @@ func startRedfish(cfg *config.Manager, store *cfgstore.Store, kept bool, mgmt *m
 }
 
 // platform describes the board to the Redfish resources.
-func platform(cfg *config.Manager, mgmt *mjnet.Net, eep io.ReaderAt, ident sku.Identity, logs *redfishbmc.Logbook) redfishbmc.Config {
+func platform(cfg *config.Manager, mgmt *mjnet.Net, eep io.ReaderAt, ident sku.Identity, logs *redfishbmc.Logbook, host bmcdev.Chassis) redfishbmc.Config {
 	c := redfishbmc.DefaultConfig()
 	id := readIdentity(eep)
 	if id.Manufacturer == "" {
@@ -83,8 +84,8 @@ func platform(cfg *config.Manager, mgmt *mjnet.Net, eep io.ReaderAt, ident sku.I
 	c.Logs = logs
 	c.Restart = crash.Restart
 	c.Log = func(msg string, args ...any) { slog.Info(msg, append(args, slog.String(keys.Component, "redfish"))...) }
-	// The chassis driver is a stub that only remembers what it was told, so
-	// its power state is not reported and ComputerSystem.Reset is not offered.
+	// The driver cannot switch the host yet: no ComputerSystem.Reset.
+	c.Chassis = host
 	return c
 }
 

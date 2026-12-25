@@ -85,6 +85,7 @@ func TestLogbookSize(t *testing.T) {
 // records for the groups of the logbook, as they are written.
 var (
 	recSystem  = []slog.Attr{slog.String(keys.Component, "net")}
+	recPower   = []slog.Attr{slog.String(keys.Component, "chassis"), slog.String("from", "on"), slog.String("to", "off")}
 	recFailed  = event("login-failed", "root", "")
 	recLogin   = event("login", "op", "")
 	recEnded   = event("session-ended", "op", "root")
@@ -107,7 +108,7 @@ func event(kind, subject, actor string) []slog.Attr {
 // were written: those of its own group make room, the others do not.
 func TestLogbookGroups(t *testing.T) {
 	groups := [][][]slog.Attr{
-		{recSystem, nil, {slog.String(keys.Component, "identity")}},
+		{recSystem, recPower, nil, {slog.String(keys.Component, "identity")}},
 		{recFailed},
 		{recLogin, recEnded, recOwn},
 		{recChanged, recConsole, recCreated, recAction},

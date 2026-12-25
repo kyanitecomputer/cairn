@@ -137,6 +137,8 @@ const (
 	// smokeNCSILink what show net prints for the shared port then.
 	smokeNCSI     = "State:     active, package 0 channel 0"
 	smokeNCSILink = "Shared:    up, 1000 Mbit/s full duplex on NC-SI package 0 channel 0"
+	// smokePower is what power status prints: the host of femu is off.
+	smokePower = "chassis power: off"
 	// smokeSharedMAC is the address of MAC1 in the synthetic SKU image
 	// (skutest.SharedMAC), which the shared image's stack uses.
 	smokeSharedMAC = "02:4b:59:00:00:02 (MAC1, RMII, NC-SI)"
@@ -997,8 +999,8 @@ func (m *Cairn) Smoke(
 	// in at the first prompt, show net once the DHCP server of femu leased
 	// an address, net ping to its gateway when show net lists it, ncsi when
 	// all three requests were answered, show net once the NC-SI sideband of
-	// the emulated host NIC is active and lists its link, and user list,
-	// which must say that Redfish waits for an administrator. An
+	// the emulated host NIC is active and lists its link, power status, and
+	// user list, which must say that Redfish waits for an administrator. An
 	// administrator is made and the HTTPS listener has to come up, then
 	// Redfish is opted out, a hostname set and everything saved, and the
 	// reboot comes. The second boot has to read the hostname back and report
@@ -1016,8 +1018,9 @@ func (m *Cairn) Smoke(
 		smokeLease + `=net ping 10.0.2.2\r`,
 		smokePing + `=ncsi\r`,
 		smokeNCSI + `=show net\r`,
+		smokeNCSILink + `=power status\r`,
 	}
-	last := smokeNCSILink
+	last := smokePower
 	if lab {
 		steps = append(steps, last+`=net delay\r`)
 		steps = append(steps, smokeDelay+`=gpio watch 1\r`)
