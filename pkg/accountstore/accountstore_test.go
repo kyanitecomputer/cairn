@@ -5,12 +5,16 @@ package accountstore
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
 	"testing"
+	"time"
 
 	"src.kyanite.computer/core/identity"
 	"src.kyanite.computer/core/passhash"
 	"src.kyanite.computer/redfish/auth"
 	"src.kyanite.computer/redfish/auth/authtest"
+	"src.kyanite.computer/redfish/server"
 )
 
 func newStore(t *testing.T) (Store, *identity.Memory) {
@@ -26,7 +30,7 @@ func newStore(t *testing.T) (Store, *identity.Memory) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(id), mem
+	return New(id, func(identity.Event) {}), mem
 }
 
 func TestAccountStore(t *testing.T) {
@@ -41,4 +45,15 @@ func TestStorageFailure(t *testing.T) {
 		s, mem := newStore(t)
 		return s, func() { mem.FailWith(errors.New("flash write error")) }
 	})
+}
+
+func TestTooManyChanges(t *testing.T) {
+	err := changeFailed(fmt.Errorf("change: %w", &identity.ThrottledError{RetryAfter: time.Minute}), "op")
+	se, ok := errors.AsType[*server.Error](err)
+	if !ok || se.Status != http.StatusServiceUnavailable || se.RetryAfter != time.Minute {
+		t.Errorf("error %#v, want 503 with a time to retry", err)
+	}
+	if err := changeFailed(identity.ErrForbidden, "op"); errors.Is(err, se) || err == nil {
+		t.Errorf("another error: %v", err)
+	}
 }

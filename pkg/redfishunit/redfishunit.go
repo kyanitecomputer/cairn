@@ -174,8 +174,12 @@ func New(cfg Config) (*Unit, error) {
 		}
 	}
 	persistent := cfg.Kept && blobs != nil
-	audit := accountstore.NewAudit().Log
-	id, err := openIdentity(log, cfg.Store, hasher, audit, beginErase, &persistent)
+	var id *identity.Store
+	audit := accountstore.NewAudit(func(name string) bool {
+		_, ok := id.Get(name)
+		return ok
+	}).Log
+	id, err = openIdentity(log, cfg.Store, hasher, audit, beginErase, &persistent)
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +197,7 @@ func New(cfg Config) (*Unit, error) {
 		return nil, err
 	}
 
-	accounts := accountstore.New(id)
+	accounts := accountstore.New(id, audit)
 	u := &Unit{Accounts: accounts, Identity: id, Sessions: sessions, Eraser: eraser}
 	status := func() string { return "network not started" }
 	if cfg.Platform != nil {

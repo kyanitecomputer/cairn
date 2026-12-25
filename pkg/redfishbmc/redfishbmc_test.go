@@ -426,13 +426,13 @@ func TestActionsAreLogged(t *testing.T) {
 		var lines []string
 		r := newRig(t, func(c *redfishbmc.Config) {
 			c.Log = func(msg string, args ...any) {
-				lines = append(lines, msg+" "+args[len(args)-1].(string))
+				lines = append(lines, msg+" "+args[0].(string))
 			}
 		})
 		r.do("admin", "POST", "/redfish/v1/Managers/bmc/Actions/Manager.Reset", `{"ResetType":"ForceRestart"}`)
 		r.do("admin", "POST", "/redfish/v1/Managers/bmc/LogServices/Log/Actions/LogService.ClearLog", `{}`)
 		synctest.Wait()
-		want := []string{"redfish: BMC restart requested admin", "redfish: log cleared admin"}
+		want := []string{`redfish: BMC restart requested (ForceRestart) by "admin" user`, `redfish: log cleared by "admin" user`}
 		if strings.Join(lines, "|") != strings.Join(want, "|") {
 			t.Errorf("logged %q, want %q", lines, want)
 		}

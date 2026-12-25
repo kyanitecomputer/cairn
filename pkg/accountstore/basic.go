@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -63,8 +64,9 @@ type digest = [sha256.Size]byte
 // that could be used. A name or address that is throttled gets no hit, as
 // guesses would otherwise be free.
 type verified struct {
-	id  *identity.Store
-	key [sha256.Size]byte
+	id    *identity.Store
+	audit func(identity.Event)
+	key   [sha256.Size]byte
 
 	mu      sync.Mutex
 	entries map[string]entry // by user name
@@ -77,6 +79,8 @@ type entry struct {
 	acc     identity.Account
 	since   time.Time // before the check, for Recheck
 	checked time.Time // after it
+	// sources are the addresses whose login the log has, at most maxSources.
+	sources []string
 }
 
 // check is one that is running. ok and entry are set before done is closed.
@@ -86,8 +90,8 @@ type check struct {
 	entry entry
 }
 
-func newVerified(id *identity.Store) *verified {
-	v := &verified{id: id, entries: map[string]entry{}, checks: map[digest]*check{}}
+func newVerified(id *identity.Store, audit func(identity.Event)) *verified {
+	v := &verified{id: id, audit: audit, entries: map[string]entry{}, checks: map[digest]*check{}}
 	_, _ = rand.Read(v.key[:])
 	return v
 }
@@ -112,6 +116,7 @@ func (v *verified) login(ctx context.Context, name, password, source string) (id
 	v.mu.Lock()
 	if acc, ok := v.hit(name, sum); ok {
 		v.mu.Unlock()
+		v.report(acc.Name, source)
 		return acc, nil
 	}
 	if c := v.checks[sum]; c != nil {
@@ -135,7 +140,7 @@ func (v *verified) login(ctx context.Context, name, password, source string) (id
 	since := time.Now()
 	acc, err := v.id.Authenticate(name, password, source)
 	c.ok = err == nil && !acc.MustChange
-	c.entry = entry{sum: sum, acc: acc, since: since, checked: time.Now()}
+	c.entry = entry{sum: sum, acc: acc, since: since, checked: time.Now(), sources: []string{identity.SourceKey(source)}}
 	return acc, err
 }
 
@@ -150,10 +155,28 @@ func (v *verified) join(ctx context.Context, c *check, name, password, source st
 	}
 	if c.ok && !v.id.Throttled(name, source) {
 		if acc, ok := v.id.Recheck(c.entry.acc, c.entry.since); ok {
+			v.report(acc.Name, source)
 			return acc, nil
 		}
 	}
 	return v.id.Authenticate(name, password, source)
+}
+
+// report tells of a login that the store did not see, if it is the first of the
+// account from that address since the password was checked.
+func (v *verified) report(name, source string) {
+	key := identity.SourceKey(source)
+	v.mu.Lock()
+	e, ok := v.entries[name]
+	known := slices.Contains(e.sources, key)
+	if ok && !known && len(e.sources) < maxSources {
+		e.sources = append(e.sources, key)
+		v.entries[name] = e
+	}
+	v.mu.Unlock()
+	if !known {
+		v.audit(identity.Event{Time: time.Now(), Kind: identity.EventLogin, Subject: name, Source: source})
+	}
 }
 
 // hit returns the account of name if sum is that of its remembered password.

@@ -16,7 +16,7 @@ import (
 // logDescription says what the log is and is not, so that a reader does not
 // mistake a RAM ring for an audit trail.
 const (
-	logDescriptionRAM    = "The log of this boot only: records are kept in RAM and are lost when the BMC restarts, and the oldest are dropped when the log is full. The BMC has no real-time clock yet: until its time is set, times count from 1970-01-01 at every start."
+	logDescriptionRAM    = "The log of this boot only: records are kept in RAM and are lost when the BMC restarts, and when the log is full, the oldest of the kind there is most of is dropped. The BMC has no real-time clock yet: until its time is set, times count from 1970-01-01 at every start."
 	logDescriptionStored = "The log of the BMC. The BMC has no real-time clock yet: until its time is set, times count from 1970-01-01 at every start."
 )
 
@@ -73,7 +73,7 @@ func (p *provider) ClearLogLogService(ctx context.Context, prm server.Params, _ 
 		return nil, notFound(prm)
 	}
 	p.cfg.Logs.Clear()
-	p.cfg.Log("redfish: log cleared", "user", actor(ctx))
+	p.log(ctx, "log cleared")
 	return nil, nil
 }
 
