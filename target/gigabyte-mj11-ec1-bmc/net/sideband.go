@@ -38,6 +38,7 @@ type Sideband struct {
 	st      LinkState
 	status  ncsi.Status
 	chans   []ncsi.ChannelInfo
+	other   OtherChanges
 	sendErr string
 	changed chan struct{}
 }
@@ -91,17 +92,31 @@ type SidebandStatus struct {
 	ncsi.Status
 	// Channels are the channels the last probe found.
 	Channels []ncsi.ChannelInfo
+	// LinkChanges counts how often the LAN link went up or down.
+	LinkChanges uint64
+	// Other is what changed in the link status without a log line.
+	Other OtherChanges
 	// SendErr is the last failure to send a frame, until the next success.
 	SendErr string
 	// Config is the manager's configuration.
 	Config ncsi.Config
 }
 
+// OtherChanges counts the changes of the link status that touch nothing the
+// log shows. Bits has every bit set that was seen to change in them.
+type OtherChanges struct {
+	Count uint64
+	Bits  ncsi.LinkStatus
+}
+
 // Status returns a snapshot of the manager.
 func (s *Sideband) Status() SidebandStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return SidebandStatus{Status: s.status, Channels: append([]ncsi.ChannelInfo(nil), s.chans...), SendErr: s.sendErr, Config: s.cfg}
+	return SidebandStatus{
+		Status: s.status, Channels: append([]ncsi.ChannelInfo(nil), s.chans...),
+		LinkChanges: s.st.Changes, Other: s.other, SendErr: s.sendErr, Config: s.cfg,
+	}
 }
 
 // Run drives the manager until ctx ends: it sends the commands that come due,
@@ -110,7 +125,7 @@ func (s *Sideband) Run(ctx context.Context) error {
 	buf := make([]byte, ncsi.HeaderSize+ncsi.MaxPayload+ncsi.ChecksumSize)
 	timer := time.NewTimer(0)
 	defer timer.Stop()
-	var logged uint64
+	var logged sidebandEvent
 	for {
 		s.pump(buf)
 		logged = s.publish(logged)
@@ -169,10 +184,11 @@ func (s *Sideband) receive(frame []byte) {
 	}
 }
 
-// publish copies the manager's state for readers, logs what changed since
-// the status numbered logged, and returns the number it saw.
-func (s *Sideband) publish(logged uint64) uint64 {
+// publish copies the manager's state for readers, logs it if it differs from
+// what was logged last, and returns what is logged now.
+func (s *Sideband) publish(logged sidebandEvent) sidebandEvent {
 	st := s.mgr.Status()
+	event := newSidebandEvent(st)
 	up := st.State == ncsi.StateActive && st.HaveLink && st.Link.Up()
 	var chans []ncsi.ChannelInfo
 	for ci := range s.mgr.Channels() {
@@ -181,6 +197,9 @@ func (s *Sideband) publish(logged uint64) uint64 {
 
 	s.mu.Lock()
 	was := s.st
+	if event == logged && st.HaveLink && s.status.HaveLink {
+		s.other.note(s.status.Link, st.Link)
+	}
 	s.status, s.chans = st, chans
 	s.st.PHYFound = st.HaveChannel
 	s.st.Err = ""
@@ -202,8 +221,8 @@ func (s *Sideband) publish(logged uint64) uint64 {
 	changed := s.st != was
 	s.mu.Unlock()
 
-	if st.Seq != logged {
-		logSideband(st)
+	if event != logged {
+		event.log()
 	}
 	if changed {
 		select {
@@ -211,20 +230,59 @@ func (s *Sideband) publish(logged uint64) uint64 {
 		default:
 		}
 	}
-	return st.Seq
+	return event
 }
 
-func logSideband(st ncsi.Status) {
-	attrs := []any{"state", st.State.String()}
+// note counts a change from was to is, if there is one.
+func (o *OtherChanges) note(was, is ncsi.LinkStatus) {
+	if was == is {
+		return
+	}
+	o.Count++
+	o.Bits.Status |= was.Status ^ is.Status
+	o.Bits.Other |= was.Other ^ is.Other
+	o.Bits.OEM |= was.OEM ^ is.OEM
+}
+
+// sidebandEvent is what a log line says about the manager. The manager's own
+// change counter is no measure for a new line: it also counts the bits of the
+// link status that are not in here, and the I210 changes some of those about
+// once a minute while its port has no cable.
+type sidebandEvent struct {
+	state            ncsi.State
+	haveChannel      bool
+	pkg, channel     uint8
+	haveLink, linkUp bool
+	speedMbps        int
+	fullDuplex       bool
+	hostDriver       bool
+	err              string
+}
+
+func newSidebandEvent(st ncsi.Status) sidebandEvent {
+	e := sidebandEvent{state: st.State, haveChannel: st.HaveChannel, haveLink: st.HaveLink}
 	if st.HaveChannel {
-		attrs = append(attrs, "package", st.Package, "channel", st.Channel)
+		e.pkg, e.channel = st.Package, st.Channel
 	}
 	if st.HaveLink {
-		attrs = append(attrs, "link_up", st.Link.Up(), "speed_mbps", st.Link.Speed(), "full_duplex", st.Link.FullDuplex(),
-			"host_driver", st.Link.HostDriver())
+		e.linkUp, e.speedMbps, e.fullDuplex, e.hostDriver = st.Link.Up(), st.Link.Speed(), st.Link.FullDuplex(), st.Link.HostDriver()
 	}
 	if st.Err != nil {
-		attrs = append(attrs, "err", st.Err.Error())
+		e.err = st.Err.Error()
+	}
+	return e
+}
+
+func (e sidebandEvent) log() {
+	attrs := []any{"state", e.state.String()}
+	if e.haveChannel {
+		attrs = append(attrs, "package", e.pkg, "channel", e.channel)
+	}
+	if e.haveLink {
+		attrs = append(attrs, "link_up", e.linkUp, "speed_mbps", e.speedMbps, "full_duplex", e.fullDuplex, "host_driver", e.hostDriver)
+	}
+	if e.err != "" {
+		attrs = append(attrs, "err", e.err)
 	}
 	slog.Info("ncsi", attrs...)
 }
@@ -259,7 +317,12 @@ func (st SidebandStatus) Format() string {
 		if st.Link.HostDriver() {
 			driver = "running"
 		}
-		fmt.Fprintf(&b, "Link:      %s; host NIC driver %s\n", formatNCSILink(st.Link), driver)
+		fmt.Fprintf(&b, "Link:      %s; host NIC driver %s; %d changes\n", formatNCSILink(st.Link), driver, st.LinkChanges)
+		fmt.Fprintf(&b, "Link raw:  %s; %d changes not logged", formatRawLink(st.Link), st.Other.Count)
+		if st.Other.Count > 0 {
+			fmt.Fprintf(&b, ", of the bits %s", formatRawLink(st.Other.Bits))
+		}
+		b.WriteString("\n")
 	}
 	for _, ci := range st.Channels {
 		formatChannel(&b, ci)
@@ -275,6 +338,10 @@ func (st SidebandStatus) Format() string {
 		s.Commands, s.Responses, s.Retries, s.Timeouts, s.Rejected, s.Malformed, s.Unexpected)
 	fmt.Fprintf(&b, "Probes:    %d, failures %d\n", s.Probes, s.Failures)
 	return b.String()
+}
+
+func formatRawLink(l ncsi.LinkStatus) string {
+	return fmt.Sprintf("status %08x other %08x OEM %08x", l.Status, l.Other, l.OEM)
 }
 
 func formatNCSILink(l ncsi.LinkStatus) string {

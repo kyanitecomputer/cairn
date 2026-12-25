@@ -4,9 +4,11 @@
 package net
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -167,6 +169,80 @@ func TestSidebandFollowsTheLAN(t *testing.T) {
 	})
 }
 
+// captureLog returns a function that gives the log lines written since its
+// last call.
+func captureLog(t *testing.T) func() []string {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return func() []string {
+		lines := strings.Split(buf.String(), "\n")
+		buf.Reset()
+		return lines[:len(lines)-1]
+	}
+}
+
+// The I210 of the board changes link status bits that the log does not show,
+// about once a minute for one poll while its port has no cable.
+func TestSidebandLogsOnlyWhatChanged(t *testing.T) {
+	lines := captureLog(t)
+	synctest.Test(t, func(t *testing.T) {
+		nic := &fakeNIC{link: ncsi.LinkStatusAutoNegotiate}
+		sb := newTestSideband(t, nic)
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() { _ = sb.Run(ctx) }()
+		synctest.Wait()
+		if got := lines(); len(got) != 2 || !strings.Contains(got[1], "state=active") || !strings.Contains(got[1], "link_up=false") {
+			t.Fatalf("log of the start: %q", got)
+		}
+		poll := func(link uint32) {
+			nic.setLink(link)
+			time.Sleep(ncsi.DefaultLinkPoll + time.Millisecond)
+			synctest.Wait()
+		}
+
+		for range 50 {
+			poll(ncsi.LinkStatusAutoNegotiate | ncsi.LinkStatusAutoNegDone)
+			poll(ncsi.LinkStatusAutoNegotiate)
+		}
+		if got := lines(); len(got) != 0 {
+			t.Errorf("%d lines without a change in them, the first: %s", len(got), got[0])
+		}
+		st := sb.Status()
+		if want := (OtherChanges{Count: 100, Bits: ncsi.LinkStatus{Status: ncsi.LinkStatusAutoNegDone}}); st.Other != want || st.LinkChanges != 0 {
+			t.Errorf("other changes %+v, want %+v; link changes %d", st.Other, want, st.LinkChanges)
+		}
+		if got, want := st.Format(), "100 changes not logged, of the bits status 00000040 other 00000000 OEM 00000000\n"; !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+
+		// A link that flaps is logged and counted every time.
+		for range 5 {
+			poll(fakeLinkUp)
+			poll(ncsi.LinkStatusAutoNegotiate)
+		}
+		got := lines()
+		if len(got) != 10 || !strings.Contains(got[0], "link_up=true speed_mbps=1000") || !strings.Contains(got[1], "link_up=false") {
+			t.Errorf("log of the flapping link: %q", got)
+		}
+		if st := sb.Status(); st.LinkChanges != 10 || st.Other.Count != 100 {
+			t.Errorf("link changes %d, other %d", st.LinkChanges, st.Other.Count)
+		}
+
+		// So is a NIC that lost its configuration, although it ends as before.
+		nic.aen(ncsi.AENTypeConfigRequired, nil)
+		time.Sleep(ncsi.DefaultConfigDelay + time.Second)
+		synctest.Wait()
+		if got := lines(); len(got) != 2 || !strings.Contains(got[0], "state=configuring") || !strings.Contains(got[1], "state=active") {
+			t.Errorf("log of the new configuration: %q", got)
+		}
+		cancel()
+		synctest.Wait()
+	})
+}
+
 func TestSidebandWithoutANIC(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		nic := &fakeNIC{link: fakeLinkUp, silent: true}
@@ -239,7 +315,8 @@ func TestSidebandStatusFormat(t *testing.T) {
 		got := sb.Status().Format()
 		for _, want := range []string{
 			"State:     active, package 0 channel 0",
-			"Link:      up, 1000 Mbit/s full duplex; host NIC driver not running",
+			"Link:      up, 1000 Mbit/s full duplex; host NIC driver not running; 1 changes",
+			"Link raw:  status 0000000f other 00000000 OEM 00000000; 0 changes not logged\n",
 			"Channel:   package 0 channel 0 (in use), up, 1000 Mbit/s full duplex",
 			`NIC:       NC-SI 1.2.0, firmware "fake NIC"`,
 			"Offers:    1 unicast, 0 multicast, 0 mixed MAC filters, 0 VLAN filters, 1 channels; global multicast filter true",
