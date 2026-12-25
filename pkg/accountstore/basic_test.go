@@ -78,7 +78,7 @@ func newBasic(t *testing.T) *basicFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Store = New(id)
+	f.Store = New(id, cfg.Audit)
 	for name, role := range map[string]identity.Role{"admin": identity.Administrator, "op": identity.Operator} {
 		if _, err := id.Create(identity.NewAccount{Name: name, Password: pwOp, Role: role}, identity.Actor{}); err != nil {
 			t.Fatal(err)
@@ -440,8 +440,8 @@ func TestBasicParallel(t *testing.T) {
 				if n != tt.checks {
 					t.Errorf("%d checks, want %d", n, tt.checks)
 				}
-				if got := f.events[identity.EventLogin]; tt.ok && got != 1 {
-					t.Errorf("%d login events for one check", got)
+				if got := f.events[identity.EventLogin]; tt.ok && got != 4 {
+					t.Errorf("%d login events for logins from 4 addresses", got)
 				}
 				if len(f.verified.checks) != 0 {
 					t.Error("a finished check is still there")
@@ -521,12 +521,58 @@ func TestBasicBounded(t *testing.T) {
 	})
 }
 
+// TestBasicFromAnotherAddressIsReported uses a remembered password from
+// several addresses: each leaves one event, although nothing is checked.
+func TestBasicFromAnotherAddressIsReported(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newBasic(t)
+		f.remember(t)
+		login := func(source string, events int) {
+			t.Helper()
+			before := f.events[identity.EventLogin]
+			if n := f.checksOf(func() {
+				if err := f.basic(t, "op", pwOp, source); err != nil {
+					t.Error(err)
+				}
+			}); n != 0 {
+				t.Errorf("%s: %d checks", source, n)
+			}
+			if got := f.events[identity.EventLogin] - before; got != events {
+				t.Errorf("%s: %d events, want %d", source, got, events)
+			}
+		}
+		login("192.0.2.1", 0)
+		login("192.0.2.2", 1)
+		login("192.0.2.2", 0)
+		login("2001:db8::1", 1)
+		login("2001:db8::2", 0)
+		login("192.0.2.1", 0)
+		for i := range 2 * maxSources {
+			login(fmt.Sprintf("198.51.100.%d", i), 1)
+		}
+		if n := len(f.verified.entries["op"].sources); n != maxSources {
+			t.Errorf("%d addresses are remembered", n)
+		}
+		time.Sleep(BasicLifetime)
+		// Two at once share the check, but not the address.
+		before := f.events[identity.EventLogin]
+		var wg sync.WaitGroup
+		for _, source := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.2"} {
+			wg.Go(func() { _ = f.basic(t, "op", pwOp, source) })
+		}
+		wg.Wait()
+		if got := f.events[identity.EventLogin] - before; got != 2 {
+			t.Errorf("%d events for logins from 2 addresses at once", got)
+		}
+	})
+}
+
 func TestDigestIsUnambiguous(t *testing.T) {
-	v := newVerified(nil)
+	v := newVerified(nil, nil)
 	if v.digest("ab", "c") == v.digest("a", "bc") {
 		t.Error("two logins have the same digest")
 	}
-	if v.digest("ab", "c") == newVerified(nil).digest("ab", "c") {
+	if v.digest("ab", "c") == newVerified(nil, nil).digest("ab", "c") {
 		t.Error("the key is the same after a restart")
 	}
 }

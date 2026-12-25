@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"src.kyanite.computer/core/identity"
 	"src.kyanite.computer/core/session"
 	"src.kyanite.computer/core/telemetry"
+	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/auth"
 	"src.kyanite.computer/redfish/auth/authtest"
 )
@@ -37,14 +39,26 @@ func TestSessions(t *testing.T) {
 }
 
 // journal writes what is logged to a logbook, as the telemetry logger does.
-type journal struct{ *redfishbmc.Logbook }
+type journal struct {
+	*redfishbmc.Logbook
+	attrs []slog.Attr
+}
 
 func (journal) Enabled(context.Context, slog.Level) bool { return true }
 func (j journal) Handle(_ context.Context, r slog.Record) error {
-	return j.Append(telemetry.Entry{Time: r.Time, Level: r.Level, Message: r.Message})
+	attrs := slices.Clone(j.attrs)
+	r.Attrs(func(a slog.Attr) bool { attrs = append(attrs, a); return true })
+	return j.Append(telemetry.Entry{Time: r.Time, Level: r.Level, Message: r.Message, Attrs: attrs})
 }
-func (j journal) WithAttrs([]slog.Attr) slog.Handler { return j }
-func (j journal) WithGroup(string) slog.Handler      { return j }
+func (j journal) WithAttrs(attrs []slog.Attr) slog.Handler { return journal{j.Logbook, attrs} }
+func (j journal) WithGroup(string) slog.Handler            { return j }
+
+// bookAudit returns an Audit that writes to the logbook.
+func bookAudit(book *redfishbmc.Logbook, known func(string) bool) *Audit {
+	a := NewAudit(known)
+	a.log = slog.New(journal{Logbook: book}).With(slog.String(keys.Component, "identity"))
+	return a
+}
 
 // quickHasher hashes in no time, for tests with many logins.
 type quickHasher struct{ identity.Hasher }
@@ -64,8 +78,7 @@ func TestLoginLoopLeavesTheLogbook(t *testing.T) {
 		t.Run(pace.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				book := redfishbmc.NewLogbook(0)
-				audit := NewAudit()
-				audit.log = slog.New(journal{book})
+				audit := bookAudit(book, func(name string) bool { return name != "nobody" })
 				cfg := identity.DefaultConfig()
 				cfg.Storage, cfg.Hasher, cfg.Audit = &identity.Memory{}, quickHasher{}, audit.Log
 				id, err := identity.New(cfg)
@@ -76,7 +89,7 @@ func TestLoginLoopLeavesTheLogbook(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				svc := auth.New(New(id))
+				svc := auth.New(New(id, audit.Log))
 				svc.Sessions = Sessions{Table: table}
 				mux := http.NewServeMux()
 				svc.Register(mux)
@@ -111,7 +124,8 @@ func TestLoginLoopLeavesTheLogbook(t *testing.T) {
 				synctest.Wait()
 				count := map[string]int{}
 				for _, e := range book.Entries() {
-					count[e.Message]++
+					what, _, _ := strings.Cut(e.Message, ":")
+					count[what]++
 				}
 				if count["account account-created"] < 3 || count["account login-failed"] != 1 {
 					t.Errorf("the logbook has %v", count)

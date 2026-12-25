@@ -184,6 +184,21 @@ should have an account of its own: with that of a person it ends the person's
 sessions. When the table is full, the account with the most sessions gives one
 up.
 
+## Log
+
+The Redfish log service has the last 256 records of this boot. A quarter of
+them is for failed logins, one for what any account can do (logins, ends of
+sessions, changes of the own password), one for changes by an Administrator, an
+Operator or the console, and one for the system. A kind may use the room that
+others leave and loses its oldest records when they need it, so numbers can be
+missing in the list; they stay in the order of time.
+
+Logins are not all written one by one. After 4 to one account, or 16 failed
+ones from anywhere, the next are counted, and a record says how many there were
+after 15 or 5 minutes. An address that an account did not use before is
+written at once, for 8 of them. A failed login has the name only if there is
+such an account, as people type passwords in the wrong field.
+
 ## Accounts after an update
 
 Redfish needs an administrator, which only the serial console can create first:

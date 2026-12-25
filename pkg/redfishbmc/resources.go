@@ -5,6 +5,7 @@ package redfishbmc
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"reflect"
 
@@ -58,6 +59,13 @@ func actor(ctx context.Context) string {
 		return p.Account.UserName
 	}
 	return "unknown"
+}
+
+// log writes what the user of the request did. The message has the name, as
+// the [Logbook] keeps nothing else.
+func (p *provider) log(ctx context.Context, what string) {
+	user := actor(ctx)
+	p.cfg.Log(fmt.Sprintf("redfish: %s by %q", what, user), logUser, user)
 }
 
 // --- ServiceRoot ----------------------------------------------------------
@@ -249,7 +257,7 @@ func (p *provider) ResetComputerSystem(ctx context.Context, prm server.Params, p
 	if err := p.cfg.Chassis.SetPower(on); err != nil {
 		return nil, &server.Error{Status: http.StatusInternalServerError, MessageID: odata.MsgInternalError, Message: "The power change failed: " + err.Error()}
 	}
-	p.cfg.Log("redfish: system reset", "type", string(rt), "user", actor(ctx))
+	p.log(ctx, "system reset ("+string(rt)+")")
 	return nil, nil
 }
 
@@ -317,7 +325,7 @@ func (p *provider) ResetManager(ctx context.Context, prm server.Params, params *
 	if rt != gen.ResourceResetTypeForceRestart && rt != gen.ResourceResetTypeGracefulRestart {
 		return nil, badResetType("Manager", rt)
 	}
-	p.cfg.Log("redfish: BMC restart requested", "type", string(rt), "user", actor(ctx))
+	p.log(ctx, "BMC restart requested ("+string(rt)+")")
 	if restart, ok := ctx.Value(restartKey{}).(*bool); ok {
 		*restart = true
 	}

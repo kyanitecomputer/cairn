@@ -16,10 +16,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 
 	"src.kyanite.computer/core/identity"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/auth"
+	"src.kyanite.computer/redfish/odata"
+	"src.kyanite.computer/redfish/server"
 )
 
 // Store is an auth.AccountStore on an identity.Store. New makes one.
@@ -30,9 +33,10 @@ type Store struct {
 
 // New returns the Store on id. Its Login remembers right passwords only for
 // requests that went through Basic. The Config.Now of id must be time.Now, as
-// the Store compares its own times with those of id.
-func New(id *identity.Store) Store {
-	return Store{id: id, verified: newVerified(id)}
+// the Store compares its own times with those of id. audit gets the logins that
+// id does not see because the password is remembered.
+func New(id *identity.Store, audit func(identity.Event)) Store {
+	return Store{id: id, verified: newVerified(id, audit)}
 }
 
 var _ auth.AccountStore = Store{}
@@ -164,7 +168,22 @@ func (s Store) ChangeAccount(ctx context.Context, name string, req auth.AccountC
 		e.Role = new(identity.Role(*req.RoleID))
 	}
 	b, a, err := s.id.Update(name, e, actor(ctx))
-	return account(b), account(a), fail(err, name, false)
+	return account(b), account(a), changeFailed(err, name)
+}
+
+// changeFailed is fail for a change of an account. One that is throttled is not
+// a failed login, but an account that changed its own password too often.
+func changeFailed(err error, name string) error {
+	te, ok := errors.AsType[*identity.ThrottledError](err)
+	if !ok {
+		return fail(err, name, false)
+	}
+	return &server.Error{
+		Status:     http.StatusServiceUnavailable,
+		MessageID:  odata.MsgServiceTemporarilyUnavailable,
+		Message:    "The service is temporarily unavailable. The account changed its password too often; retry later.",
+		RetryAfter: te.RetryAfter,
+	}
 }
 
 // DeleteAccount implements auth.AccountStore.
