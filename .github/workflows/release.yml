@@ -17,7 +17,7 @@ jobs:
       attestations: write
       contents: write
       id-token: write
-    uses: kyanitecomputer/.github/.github/workflows/release.yml@8bd9761c8d24b7a4a7aa8fbd924543e511ff96dd # main
+    uses: kyanitecomputer/.github/.github/workflows/release.yml@d1d0e2cf14f8d33c9a4b9cbf1cc36ce7a966fe8b # main
     with:
       dagger-version: "1.0.0"
       dagger-function: image --target gigabyte-mj11-ec1-bmc
