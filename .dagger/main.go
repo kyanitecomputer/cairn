@@ -184,11 +184,12 @@ const (
 	// at a fixed commit of the OCP repository, and the OCP Server profile for
 	// the report of what a server BMC would still need.
 	validatorImage   = "docker.io/library/python:3.13-slim-trixie"
-	ocpProfiles      = "https://raw.githubusercontent.com/opencomputeproject/HWMgmt-OCP-Profiles/ed8ad669df0c28106ec55c43f3a01abf8f6da29c/"
-	ocpProfileURL    = ocpProfiles + "OCPBaselineHardwareManagement.v1_1_1.json"
-	ocpServerProfile = ocpProfiles + "OCPServerHardwareManagement.v1_0_0.json"
+	ocpProfilesGit   = "https://github.com/opencomputeproject/HWMgmt-OCP-Profiles"
+	ocpProfilesRef   = "ed8ad669df0c28106ec55c43f3a01abf8f6da29c"
+	ocpProfile       = "OCPBaselineHardwareManagement.v1_1_1.json"
+	ocpServerProfile = "OCPServerHardwareManagement.v1_0_0.json"
 	// The Server profile requires the Baseline profile in at least 1.0.1.
-	ocpBaseline101 = ocpProfiles + "OCPBaselineHardwareManagement.v1_0_1.json"
+	ocpBaseline101 = "OCPBaselineHardwareManagement.v1_0_1.json"
 	// redfishPassword is the password of the administrator the validators log
 	// in with, on the host simulator and on the emulated BMC alike.
 	redfishPassword = "correct horse battery"
@@ -1393,6 +1394,7 @@ socket.socket.connect = connect
 // tree installed, and the profiles. Its working directory is the redfish
 // tree, where scripts/validate.sh expects to be.
 func validatorBase(s *sources) *dagger.Container {
+	profiles := dag.Git(ocpProfilesGit).Commit(ocpProfilesRef).Tree()
 	return dag.Container().
 		From(validatorImage).
 		WithMountedCache("/root/.cache/pip", dag.CacheVolume("cairn-pip")).
@@ -1405,9 +1407,9 @@ func validatorBase(s *sources) *dagger.Container {
 		// the certificate of the emulated BMC carries from Python itself.
 		WithNewFile("/tmp/sitecustomize.py", sitecustomize).
 		WithExec([]string{"sh", "-c", "cp /tmp/sitecustomize.py $(third_party/.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')/"}).
-		WithFile("/redfish/profiles/OCPBaselineHardwareManagement.v1_1_1.json", dag.HTTP(ocpProfileURL)).
-		WithFile("/profiles/OCPBaselineHardwareManagement.v1_0_1.json", dag.HTTP(ocpBaseline101)).
-		WithFile("/profiles/OCPServerHardwareManagement.v1_0_0.json", dag.HTTP(ocpServerProfile)).
+		WithFile("/redfish/profiles/OCPBaselineHardwareManagement.v1_1_1.json", profiles.File(ocpProfile)).
+		WithFile("/profiles/OCPBaselineHardwareManagement.v1_0_1.json", profiles.File(ocpBaseline101)).
+		WithFile("/profiles/OCPServerHardwareManagement.v1_0_0.json", profiles.File(ocpServerProfile)).
 		// The profile writes its version "1,0,0", which its own schema refuses.
 		WithExec([]string{"sed", "-i", `s/"1,0,0"/"1.0.0"/`, "/profiles/OCPServerHardwareManagement.v1_0_0.json"})
 }
