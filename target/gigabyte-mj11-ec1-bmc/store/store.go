@@ -57,6 +57,10 @@ type Config struct {
 	// Tick is called after every erase and program, so that a long format
 	// can keep the watchdog from resetting the BMC.
 	Tick func()
+	// WatchdogLeft returns the time until the watchdog resets the BMC. An
+	// erase or a program waits until that is [MinWatchdog]. It is nil if
+	// there is no watchdog.
+	WatchdogLeft func() time.Duration
 	// Checksum returns the sum of the words of the n bytes at off in the
 	// flash, as the controller adds them up. It is optional.
 	Checksum func(off int64, n int) (uint32, error)
@@ -96,6 +100,9 @@ func (c *Config) Normalize() error {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
+	if c.Sleep == nil {
+		c.Sleep = time.Sleep
+	}
 	if c.Bus == nil {
 		return errors.New("store: no flash bus")
 	}
@@ -134,6 +141,13 @@ func Attach(cfg Config) (*Store, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}
+	if cfg.WatchdogLeft != nil {
+		g := &guard{Bus: cfg.Bus, left: cfg.WatchdogLeft, sleep: cfg.Sleep, checksum: cfg.Checksum, turn: make(chan struct{}, 1)}
+		cfg.Bus = g
+		if cfg.Checksum != nil {
+			cfg.Checksum = g.sum
+		}
+	}
 	ncfg := spinor.DefaultConfig()
 	ncfg.Bus = cfg.Bus
 	ncfg.Size = cfg.ChipSize
@@ -150,7 +164,6 @@ func Attach(cfg Config) (*Store, error) {
 		size:     cfg.Region.Size,
 		pageSize: cfg.WriteUnit,
 		tick:     cfg.Tick,
-		busy:     make(chan struct{}, 1),
 	}
 	dev, err := blkdev.NewNOR(win)
 	if err != nil {
@@ -197,23 +210,6 @@ func (s *Store) Format() error {
 		return ErrMounted
 	}
 	return flashstore.Format(s.dev)
-}
-
-// quiesceTimeout is longer than the chip takes for an erase, 1 s at most, and
-// short enough not to run into the watchdog.
-const quiesceTimeout = 2 * time.Second
-
-// Quiesce waits for the erase or write that is under way and keeps all later
-// ones from starting, for good: the BMC is about to be reset, and boots from
-// this chip, which does not answer reads while it erases. It gives up after 2 s
-// and reports whether the chip is idle.
-func (s *Store) Quiesce() bool {
-	select {
-	case s.win.busy <- struct{}{}:
-		return true
-	case <-time.After(quiesceTimeout):
-		return false
-	}
 }
 
 // Status describes the store for the console.
@@ -324,8 +320,6 @@ type window struct {
 	size     int64
 	pageSize int
 	tick     func()
-	// busy holds a token during an erase or a write.
-	busy chan struct{}
 
 	reads, programs, erases atomic.Uint64
 	readBytes, programBytes atomic.Uint64
@@ -364,7 +358,6 @@ func (w *window) WriteAt(src []byte, addr int64) (int, error) {
 	w.programs.Add(1)
 	w.programBytes.Add(uint64(len(src)))
 	defer w.ticked()
-	defer w.acquire()()
 	return w.nor.WriteAt(src, w.base+addr)
 }
 
@@ -375,15 +368,7 @@ func (w *window) EraseBlock(addr int64) error {
 	w.erases.Add(1)
 	w.lastErase.Store(addr)
 	defer w.ticked()
-	defer w.acquire()()
 	return w.nor.EraseBlock(w.base + addr)
-}
-
-// acquire takes the token of busy and returns what gives it back, to defer, as
-// a service that panicked in the driver starts again.
-func (w *window) acquire() (release func()) {
-	w.busy <- struct{}{}
-	return func() { <-w.busy }
 }
 
 func (w *window) ticked() {

@@ -6,24 +6,37 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/goos"
+	"time"
 
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/wdt"
+	"src.kyanite.computer/aspeed-go/reg"
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashidle"
 	"src.kyanite.computer/core/crashrec"
 )
 
 // RegionSize is the part of the board's retained memory that holds the record.
 const RegionSize = 64 << 10
 
-var (
-	store   *crashrec.Store
-	quiesce = func() bool { return true }
-)
+var store *crashrec.Store
 
-// Quiesce sets what [Restart] and [Fail] call before the reset, to leave the
-// boot flash idle. It must return soon. The other resets, by the watchdog or
-// when the runtime exits, do without it.
-func Quiesce(fn func() bool) { quiesce = fn }
+// flash is what [Reset] waits for. It exists before any crash, as the crash
+// path cannot allocate.
+var flash = flashidle.Flash{Registers: reg.Memory{}, Memory: window{}, Watchdog: timer{}}
+
+// window is byte access to the flash window.
+type window struct{}
+
+func (window) Read8(addr uint32) uint8 { return reg.Read8(uintptr(addr)) }
+
+func (window) Write8(addr uint32, b uint8) { reg.Write8(uintptr(addr), b) }
+
+// timer is WDT1.
+type timer struct{}
+
+func (timer) Start(timeout time.Duration) { tboard.WDT1.Start(timeout, wdt.ResetSoC) }
+
+func (timer) Remaining() time.Duration { return tboard.WDT1.Remaining() }
 
 // Install opens the crash record region, and from then on records what the
 // runtime prints into it. It resets the SoC when the runtime exits, which a
@@ -62,22 +75,24 @@ func Fail(err error) {
 		fmt.Fprintf(w, "supervisor failed: %v\n\n", err)
 		_, _ = w.Write(stacks)
 	}
-	quiesce()
 	Reset()
 }
 
 // Restart resets the SoC through WDT1 as a deliberate restart, which the next
 // boot reports as one. It does not return.
 func Restart() {
-	quiesce()
 	if store != nil {
 		store.Restart()
 	}
 	Reset()
 }
 
-// Reset resets the SoC through WDT1 within a millisecond and waits for it.
+// Reset leaves the boot flash idle, resets the SoC through WDT1 and waits for
+// it. An erase that runs delays the reset by a second at most, a chip that hangs
+// by three. Every reset cairn makes comes through here, as a boot from a busy
+// chip may hang for good.
 func Reset() {
+	flash.Wait()
 	tboard.WDT1.Reset(wdt.ResetSoC)
 	for { //nolint:revive,staticcheck // park the CPU until the watchdog reset lands
 	}
