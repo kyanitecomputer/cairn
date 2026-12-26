@@ -33,6 +33,9 @@ import (
 	// Chassis driver: the power state of the host.
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chassis"
 
+	// Supply rails and fan speed.
+	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sensors"
+
 	// The host's ways into the BMC, closed at the start.
 	"src.kyanite.computer/aspeed-go/hal/hostbridge"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/hostlink"
@@ -196,6 +199,13 @@ func main() {
 		slog.String("model", chassisDrv.Model()),
 		slog.String("power", chassisDrv.Power().String()))
 
+	senseCfg := sensors.DefaultConfig()
+	senseCfg.Host = chassisDrv.Power
+	sense, err := sensors.New(senseCfg)
+	if err != nil {
+		panic(err) // the list of the sensors is a constant
+	}
+
 	banner.System(console, info)
 
 	if err := ast2500.RNGError(); err != nil {
@@ -223,6 +233,8 @@ func main() {
 		operator.PermanentFunc("irq", serviceInterrupts),
 		operator.Permanent(feeder),
 		operator.PermanentFunc("chassis", chassisDrv.Run),
+		operator.PermanentFunc("rails", sense.RunRails),
+		operator.PermanentFunc("fans", sense.RunFans),
 	}
 	svcs = append(svcs, labSvcs...)
 	svcs = append(svcs,
@@ -240,6 +252,7 @@ func main() {
 			Identity: ident,
 			EEPROM:   eeprom,
 			Net:      mgmt,
+			Sensors:  sense.Readings,
 			Commands: redfish.Commands(),
 		})))
 	if mgmt != nil {

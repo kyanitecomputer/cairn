@@ -102,7 +102,9 @@ var faultNoCrash = [][2]string{
 // check found after the boot.
 var (
 	stressStored = regexp.MustCompile(`stored (\d+)\r?\n`)
-	stressLast   = regexp.MustCompile(`store stress: ok, last record (\d+)`)
+	// smokeRail is a standby rail in show sensors, there without the host.
+	smokeRail  = regexp.MustCompile(`P_3V3A +3\.[1-5]\d\d V  ok`)
+	stressLast = regexp.MustCompile(`store stress: ok, last record (\d+)`)
 )
 
 // checkStress compares the last record that was acknowledged before the

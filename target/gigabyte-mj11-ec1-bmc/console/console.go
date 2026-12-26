@@ -29,6 +29,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/pwprompt"
+	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sku"
@@ -64,6 +65,8 @@ type Options struct {
 	EEPROM io.ReaderAt
 	// Net is the management port, nil if it did not start.
 	Net *mjnet.Net
+	// Sensors returns the last measurements of the board.
+	Sensors func() []sensor.Reading
 	// Commands are further commands of the target, such as the one that
 	// manages the accounts.
 	Commands []console.Command
@@ -79,6 +82,7 @@ func NewShell(opt Options) *console.Shell {
 	cfg.Sections = []bmccmd.Section{
 		bmccmd.System(func() bmccmd.SystemInfo { return systemInfo(opt) }),
 		bmccmd.Tree(opt.Tree),
+		bmccmd.Sensors(opt.Sensors),
 		{Name: "sku", Help: "board identity", Text: func() string { return showSKU(opt.Identity) }},
 		{Name: "net", Help: "management ports", Text: func() string { return netText(opt.Net) }},
 	}
