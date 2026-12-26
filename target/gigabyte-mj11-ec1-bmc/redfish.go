@@ -116,10 +116,7 @@ func readIdentity(eep io.ReaderAt) fru.Identity {
 func firmware() redfishbmc.Firmware {
 	var fw redfishbmc.Firmware
 	for _, c := range buildinfo.Components() {
-		rev := c.Revision
-		if len(rev) > 12 && c.Revision != buildinfo.Unknown {
-			rev = rev[:12]
-		}
+		rev := buildinfo.Short(c.Revision)
 		fw.Components = append(fw.Components, redfishbmc.Component{Name: c.Name, Revision: rev})
 		if c.Name == "cairn" {
 			fw.Version = rev

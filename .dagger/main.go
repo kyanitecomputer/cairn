@@ -819,8 +819,21 @@ func (m *Cairn) fstartOut(ctx context.Context, s *sources, t buildTarget, buildT
 		WithExec([]string{"sh", "-c", "imgtools check-payload --elf /out/cairn.elf --image /out/*.pflash"}).
 		WithNewFile("/out/REVISIONS", s.revisionsFile(buildTags, srcRevision{name: "fstart", commit: fstartRev})).
 		WithWorkdir("/out").
+		WithExec([]string{"sh", "-c", markOpenBridges(t, buildTags)}).
 		WithExec([]string{"sh", "-c", "sha256sum * > SHA256SUMS"}).
 		Directory("/out"), nil
+}
+
+// markOpenBridges returns the shell commands that tell the files of an image
+// that leaves the bridges open from those of every other: by their names, and
+// by the revision of cairn, as the running image reports it.
+func markOpenBridges(t buildTarget, buildTags string) string {
+	if !t.hostBridges || !slices.Contains(strings.Split(buildTags, ","), openBridgesTag) {
+		return "true"
+	}
+	return `set -e
+for f in cairn.elf *.pflash; do mv "$f" "${f%.*}-` + openBridgesTag + `.${f##*.}"; done
+sed -i '/^cairn /s/$/+` + openBridgesTag + `/' REVISIONS`
 }
 
 // femuBinary builds femu from src.

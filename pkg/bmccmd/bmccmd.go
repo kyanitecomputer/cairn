@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
+	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/configcmd"
 	"src.kyanite.computer/core/console"
@@ -151,6 +152,7 @@ func SystemText(i SystemInfo) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hostname:    %s\n", i.Hostname)
 	fmt.Fprintf(&b, "Chassis:     %s (power %s)\n", i.Chassis.Model(), i.Chassis.Power())
+	fmt.Fprintf(&b, "Firmware:    cairn %s\n", buildinfo.Version())
 	fmt.Fprintf(&b, "Boot:        %s\n", i.Boot)
 	fmt.Fprintf(&b, "Uptime:      %s\n", time.Since(i.Start).Round(time.Second))
 	if i.CPUIdle != nil {

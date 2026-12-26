@@ -135,9 +135,11 @@ dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 # campaigns; production images do not carry them.
 dagger call image --target gigabyte-mj11-ec1-bmc --lab export --path ./out-lab
 
-# cairn closes the host's ways into the BMC at every start (iLPC2AHB, PCIe, debug
-# UART). An image that leaves them open, for work on the board from its host with
-# tools such as culvert. Whoever controls the host then owns the BMC.
+# cairn closes the host's ways into the BMC when it starts (iLPC2AHB, PCIe, debug
+# UART). From power-on until then they are open: a host that is quick enough can
+# change the BMC's flash. An image that never closes them, for work on the board
+# from its host with tools such as culvert. Whoever controls the host then owns the
+# BMC. The names of its files, REVISIONS and the version it reports say openbridges.
 dagger call image --target gigabyte-mj11-ec1-bmc --open-bridges export --path ./out-open
 
 # Boot that image in femu (ArthurHeymans/femu) and check the network and the

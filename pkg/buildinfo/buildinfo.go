@@ -11,7 +11,10 @@
 // records for the main module; anything else unset reads "unknown".
 package buildinfo
 
-import "runtime/debug"
+import (
+	"runtime/debug"
+	"strings"
+)
 
 // Set by the linker (-X).
 var (
@@ -55,22 +58,48 @@ func Components() []Component {
 	if facetRev != "" {
 		cs = append(cs, Component{"facet", facetRev})
 	}
-	return resolve(cs, vcsRevision())
+	return resolve(cs, vcsRevision(), variant)
 }
 
 // resolve fills in missing revisions: cairn's from vcs, the rest as Unknown.
-func resolve(cs []Component, vcs string) []Component {
+func resolve(cs []Component, vcs, variant string) []Component {
 	for i := range cs {
-		if cs[i].Revision != "" {
-			continue
+		rev := &cs[i].Revision
+		if *rev == "" && cs[i].Name == "cairn" {
+			*rev = vcs
 		}
-		if cs[i].Name == "cairn" && vcs != "" {
-			cs[i].Revision = vcs
-			continue
+		if *rev == "" {
+			*rev = Unknown
 		}
-		cs[i].Revision = Unknown
+		if cs[i].Name == "cairn" {
+			*rev += variant
+		}
 	}
 	return cs
+}
+
+// Version returns the revision of cairn in its short form.
+func Version() string {
+	for _, c := range Components() {
+		if c.Name == "cairn" {
+			return Short(c.Revision)
+		}
+	}
+	return Unknown
+}
+
+// Short cuts the commit of a revision to 12 digits and keeps what marks a
+// special build.
+func Short(rev string) string {
+	const digits = 12
+	commit, mark, marked := strings.Cut(rev, "+")
+	if len(commit) > digits {
+		commit = commit[:digits]
+	}
+	if marked {
+		return commit + "+" + mark
+	}
+	return commit
 }
 
 // vcsRevision returns the main module's VCS revision, suffixed with -dirty
