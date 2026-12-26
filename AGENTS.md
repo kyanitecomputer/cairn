@@ -12,7 +12,8 @@ It shares the `src.kyanite.computer/core` microkernel with `vein`.
 
 ## Layout
 
-- `target/<platform>/` — platform-specific code and the entry point (`main.go`).
+- `cairn.go`, `main.go`, `shell.go` — package `cairn`: `cairn.Main` runs the BMC that a `cairn.Config` describes.
+- `target/<board>/` — the entry point (`main.go`) with the config of the board.
   The AST2700 DC-SCM target is `target/ast2700-dcscm-evb`; the Gigabyte MJ11-EC1
   BMC (AST2500, booted by fstart) is `target/gigabyte-mj11-ec1-bmc`.
 - `platform/<chip>/` — code for a SoC that any board with it can use: network, flash store, watchdog,

@@ -8,6 +8,7 @@ require (
 	github.com/soypat/lneto v0.4.1-0.20261222195253-4a1a0a057bc1
 	github.com/usbarmory/tamago v0.0.0-00010101000000-000000000000
 	golang.org/x/sys v0.51.0
+	google.golang.org/protobuf v1.36.12
 	src.kyanite.computer/aspeed-go v0.0.0-20261226112955-8ece443be73a
 	src.kyanite.computer/core v0.0.0-20261226211851-de56fc3081e7
 	src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170
@@ -34,7 +35,6 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 	src.kyanite.computer/scree/jetstream v0.0.0-20261224221030-096490ba59d0 // indirect
 )
 

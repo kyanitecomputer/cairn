@@ -201,10 +201,12 @@ const (
 // buildTarget is one cairn firmware target: the main package and how the
 // TamaGo compiler builds it.
 type buildTarget struct {
-	pkg    string
-	goarch string
-	goarm  string
-	tags   string
+	pkg string
+	// platform is the package of its chip, to lint with it.
+	platform string
+	goarch   string
+	goarm    string
+	tags     string
 	// lab says that the target has diagnostics for the lab tag, so that ci
 	// builds and lints both variants.
 	lab bool
@@ -226,14 +228,16 @@ var targets = map[string]buildTarget{
 	// binary end and the stack — the layout proven by the cmd/nats validation.
 	// linkcpuinit brings up the CA35 secondary-init path.
 	"ast2700-dcscm-evb": {
-		pkg:    "./target/ast2700-dcscm-evb",
-		goarch: "arm64",
-		tags:   "linkcpuinit,ast2700dcscm",
-		text:   "0x404000000",
+		pkg:      "./target/ast2700-dcscm-evb",
+		platform: "./platform/ast2700",
+		goarch:   "arm64",
+		tags:     "linkcpuinit,ast2700dcscm",
+		text:     "0x404000000",
 	},
 	// The ARM1176JZ-S is ARMv6 and has no VFP unit.
 	"gigabyte-mj11-ec1-bmc": {
 		pkg:         "./target/gigabyte-mj11-ec1-bmc",
+		platform:    "./platform/ast2500",
 		lab:         true,
 		hostBridges: true,
 		goarch:      "arm",
@@ -248,6 +252,7 @@ var targets = map[string]buildTarget{
 	// Checks the resilience primitives of the runtime on the same hardware.
 	"gigabyte-mj11-ec1-bmc-r11probe": {
 		pkg:         "./target/gigabyte-mj11-ec1-bmc/r11probe",
+		platform:    "./platform/ast2500",
 		goarch:      "arm",
 		goarm:       "6,softfloat",
 		text:        "0x80010000",
@@ -662,7 +667,7 @@ func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
 			variants = append(variants, addTag(t, "", openBridgesTag))
 		}
 		for _, tags := range variants {
-			args := []string{"golangci-lint", "run", "--build-tags", tags, "--config", config, "./pkg/...", t.pkg + "/..."}
+			args := []string{"golangci-lint", "run", "--build-tags", tags, "--config", config, ".", "./pkg/...", t.platform + "/...", t.pkg + "/..."}
 			_, err := withFacet(ctr, s, tags).
 				WithEnvVariable("GOARCH", t.goarch).
 				WithEnvVariable("GOARM", t.goarm).
