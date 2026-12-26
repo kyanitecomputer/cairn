@@ -95,6 +95,10 @@ func redfishPower(s bmcdev.PowerState) gen.ResourcePowerState {
 		return gen.ResourcePowerStateOn
 	case bmcdev.PowerOff:
 		return gen.ResourcePowerStateOff
+	case bmcdev.PoweringOn:
+		return gen.ResourcePowerStatePoweringOn
+	case bmcdev.PoweringOff:
+		return gen.ResourcePowerStatePoweringOff
 	}
 	return ""
 }
