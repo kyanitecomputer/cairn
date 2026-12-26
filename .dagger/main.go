@@ -35,7 +35,7 @@
 //	dagger call image --bmc-pb ../bmc-pb --silicon a1 export --path ./out
 //	dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 //	dagger call smoke                                  # boot the MJ11 image in femu
-//	dagger call sim --password env:CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
+//	dagger call sim --password env://CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
 //	                                                   # the host simulator on https://localhost:8443
 //
 // Only the AST2700-A1 image needs --bmc-pb (the non-redistributable vendor
@@ -1466,7 +1466,7 @@ func (m *Cairn) simBinary(s *sources) *dagger.File {
 // device certificates are kept between runs, so that a browser exception for
 // them stays valid. Run it with
 //
-//	dagger call sim --password env:CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
+//	dagger call sim --password env://CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
 //
 // and open https://localhost:8443/ or https://localhost:8443/redfish/v1/. The console of the simulator
 // needs a terminal; `go run ./target/sim` has one.
