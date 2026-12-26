@@ -44,6 +44,7 @@ target/sim/                 The MJ11 wiring on the host (GOOS=linux): fake board
 pkg/                        SHAREABLE across cairn targets; hardware-agnostic (deps on interfaces).
   bmcdev/                     baseboard-management interface + shared value types
   bmccmd/                     the console shell and the show, config and power commands
+  sensor/                     measurements judged by limits, with their last values
   config/                     typed configuration layer (Defaults + Normalize pattern)
   redfishunit/                Redfish accounts, device certificates, service and console commands
 

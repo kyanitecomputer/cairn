@@ -18,6 +18,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/configcmd"
+	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/supervise"
 )
@@ -180,6 +181,31 @@ func TreeText(t supervise.Tree) string {
 		fmt.Fprintf(&b, "\n  %-10s %-9s %-9s starts %d", c.Name, c.State, c.Restart, c.Starts)
 	}
 	return b.String()
+}
+
+// Sensors returns the section that shows the measurements of the board.
+func Sensors(readings func() []sensor.Reading) Section {
+	return Section{
+		Name: "sensors",
+		Help: "voltages, fans and temperatures",
+		Text: func() string { return SensorsText(readings()) },
+	}
+}
+
+// SensorsText lists the readings, with the reason for those that failed.
+func SensorsText(readings []sensor.Reading) string {
+	lines := make([]string, len(readings))
+	for i, r := range readings {
+		value := r.Text()
+		if r.State == sensor.Unavailable {
+			value = "-"
+		}
+		lines[i] = fmt.Sprintf("%-12s %10s  %s", r.Sensor.Name, value, r.State)
+		if r.Err != nil {
+			lines[i] += fmt.Sprintf(" (%v)", r.Err)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Power returns the power command, which drives the chassis.

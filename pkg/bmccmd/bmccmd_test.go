@@ -14,6 +14,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
+	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/supervise"
@@ -169,6 +170,23 @@ func newConfig(t *testing.T) bmccmd.Config {
 	c.Chassis = &redfishtest.Chassis{}
 	c.Sections = sections()
 	return c
+}
+
+func TestSensorsText(t *testing.T) {
+	volts, fan := &sensor.Sensor{Name: "P_12V", Unit: sensor.Volts}, &sensor.Sensor{Name: "CPU_FAN", Unit: sensor.RPM}
+	got := bmccmd.Sensors(func() []sensor.Reading {
+		return []sensor.Reading{
+			{Sensor: volts, State: sensor.OK, Value: 12.0088},
+			{Sensor: fan, State: sensor.Critical},
+			{Sensor: fan, Value: 7, Err: errors.New("no answer")},
+		}
+	}).Text()
+	want := "P_12V          12.009 V  ok\n" +
+		"CPU_FAN           0 rpm  critical\n" +
+		"CPU_FAN               -  unavailable (no answer)"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
 }
 
 func TestNewShell(t *testing.T) {

@@ -142,6 +142,8 @@ const (
 	// that server answered all three echo requests.
 	smokeLease = "Address:   10.0.2.15/24 (dhcp"
 	smokePing  = "3 sent, 3 received"
+	// smokeSensor is the last line of show sensors.
+	smokeSensor = "CPU_FAN  "
 	// smokeNCSI is what ncsi prints once its manager enabled the channel, and
 	// smokeNCSILink what show net prints for the shared port then.
 	smokeNCSI     = "State:     active, package 0 channel 0"
@@ -1104,11 +1106,11 @@ func (m *Cairn) Smoke(
 	// in at the first prompt, show net once the DHCP server of femu leased
 	// an address, net ping to its gateway when show net lists it, ncsi when
 	// all three requests were answered, show net once the NC-SI sideband of
-	// the emulated host NIC is active and lists its link, power status, and
-	// user list, which must say that Redfish waits for an administrator. An
-	// administrator is made and the HTTPS listener has to come up, then
-	// Redfish is opted out, a hostname set and everything saved, and the
-	// reboot comes. The second boot has to read the hostname back and report
+	// the emulated host NIC is active and lists its link, power status, show
+	// sensors, and user list, which must say that Redfish waits for an
+	// administrator. An administrator is made and the HTTPS listener has to
+	// come up, then Redfish is opted out, a hostname set and everything saved,
+	// and the reboot comes. The second boot has to read the hostname back and report
 	// Redfish disabled with the account still there, and serve again, with the
 	// certificates of the first boot, once it is turned on. Then smokeHTTPS
 	// asks it over the network. A BMC without a lease, a working ping or an
@@ -1125,7 +1127,8 @@ func (m *Cairn) Smoke(
 		smokeNCSI + `=show net\r`,
 		smokeNCSILink + `=power status\r`,
 	}
-	last := smokePower
+	steps = append(steps, smokePower+`=show sensors\r`)
+	last := smokeSensor
 	if lab {
 		steps = append(steps, last+`=net delay\r`)
 		steps = append(steps, smokeDelay+`=gpio watch 1\r`)
@@ -1159,6 +1162,10 @@ func (m *Cairn) Smoke(
 	}
 	if n := strings.Count(dedicated, smokeBridges); t.hostBridges && n != 2 {
 		return "", fmt.Errorf("smoke: %d of 2 boots closed the host bridges\n%s", n, dedicated)
+	}
+
+	if !smokeRail.MatchString(dedicated) {
+		return "", fmt.Errorf("smoke: show sensors has no plausible P_3V3A\n%s", dedicated)
 	}
 
 	// The shared port selected in the store of the same image: the setting
