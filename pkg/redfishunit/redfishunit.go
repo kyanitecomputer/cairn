@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"slices"
 	"time"
 
@@ -227,7 +228,7 @@ func New(cfg Config) (*Unit, error) {
 			return nil, err
 		}
 		scfg := redfishbmc.DefaultServiceConfig()
-		front, err := newFront(cfg, accountstore.Basic(h))
+		front, err := newFront(cfg, accountstore.Basic(h), func() http.Handler { return newAPI(id, sessions) })
 		if err != nil {
 			return nil, err
 		}

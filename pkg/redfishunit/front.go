@@ -19,17 +19,18 @@ import (
 type front struct {
 	cfg     *config.Manager
 	redfish http.Handler
-	ui      http.Handler // nil if the image has none
+	// ui and api, what is below /api, are nil if the image has no web UI.
+	ui, api http.Handler
 }
 
-func newFront(cfg Config, redfish http.Handler) (*front, error) {
+func newFront(cfg Config, redfish http.Handler, api func() http.Handler) (*front, error) {
 	f := &front{cfg: cfg.Cfg, redfish: redfish}
 	if cfg.WebUI != nil {
 		ui, err := static.New(cfg.WebUI)
 		if err != nil {
 			return nil, err
 		}
-		f.ui = ui
+		f.ui, f.api = ui, api()
 	}
 	return f, nil
 }
@@ -66,7 +67,7 @@ func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.redfish.ServeHTTP(w, r)
 	case under(r.URL.Path, "/api"):
-		http.NotFound(w, r)
+		f.api.ServeHTTP(w, r)
 	default:
 		f.ui.ServeHTTP(w, r)
 	}

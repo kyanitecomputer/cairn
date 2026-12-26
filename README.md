@@ -186,18 +186,35 @@ The web UI is on in the sim and needs its files, see "Build": export them and ad
 `webui on` offers facet, the web UI, on the same HTTPS port as Redfish, and
 `webui off` and `redfish off` turn off one of the two. The port closes when both are
 off, and opens only once an administrator exists and the network has an address.
-The web UI is off by default for now, as it has no login yet.
+The web UI is off by default for now.
 
 | Path | Goes to |
 |------|---------|
 | `/redfish` and below | Redfish, or 404 while it is off |
-| `/api` and below | 404, until the web UI has its API there |
+| `/api` and below | the API of the web UI |
 | anything else | the web UI |
 
 While the web UI is off, Redfish answers all paths, as before there was one. While
 it is on, port 80 sends browsers to HTTPS. It answers only GET and HEAD that way
 and others with 403, so that a script that sends a password in clear text fails.
 It takes 2 connections at a time, beside the 24 of the HTTPS port.
+
+The API at `/api/connect` has the login of the web UI so far
+(`schema.v1.AuthService`). It has the accounts and sessions of Redfish, but a
+session is good only where it was opened, and the API works with Redfish off.
+
+## Passwords that must be changed
+
+Whoever has a password that somebody else set can do nothing before changing it,
+over Redfish and the web UI alike, also in sessions that are open when an
+Administrator sets `PasswordChangeRequired`. Allowed are:
+
+- Redfish, as DSP0266 13.5.4 asks: log in, read the own account, change its
+  password, end own sessions, and what needs no login, such as the service root.
+  Anything else is 403 `PasswordChangeRequired`.
+- The API of the web UI: log in and out, read the current user, change the
+  password, list the single sign-on providers. Anything else is
+  `permission_denied`.
 
 ## Basic authentication
 
