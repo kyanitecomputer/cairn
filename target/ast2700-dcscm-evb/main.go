@@ -49,17 +49,11 @@ import (
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/core/cfgstore"
 
-	// Inter-core IPC to the BootMCU Root-of-Trust over the hardware mailbox.
-	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/ipc"
-
 	// Platform network bring-up (FTGMAC + lneto → net.SocketFunc).
 	dcscmnet "src.kyanite.computer/cairn/target/ast2700-dcscm-evb/net"
 
 	// Platform storage (Scree over FMC SPI NOR).
 	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/store"
-
-	// Optional DisplayPort console (built only with the ast2700video tag).
-	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/video"
 
 	// slog/telemetry.
 	"src.kyanite.computer/core/telemetry"
@@ -129,11 +123,6 @@ var ast2700Defaults = config.Defaults{
 func main() {
 	startTime = time.Now()
 
-	// Hardware flash diagnostic short-circuit. With the `flashdiag` build tag
-	// this runs the read-only FMC/SPI-NOR probe suite and never returns; normal
-	// boot is skipped. Without the tag it is a no-op (see diaghook_*.go).
-	maybeRunFlashDiag()
-
 	// Telemetry first, so all subsequent log calls are captured. Its queues
 	// are drained inline until the operator starts the logger as a service.
 	logCfg := telemetry.DefaultConfig()
@@ -156,10 +145,6 @@ func main() {
 	initAccess(keysOK && netSvcs != nil)
 	initStore()
 	initMgmt()
-
-	// Bring up the DisplayPort console (no-op unless the ast2700video tag is
-	// set). Done after DRAM/storage so the GFX scanout grant is in place.
-	video.Init()
 
 	banner.System(console, info)
 
@@ -192,10 +177,6 @@ func main() {
 
 	banner.Services(console, op.Tree())
 	slog.Info("all services started")
-
-	// In the background: if the IPC1 window is not mapped for the CA35 the
-	// probe faults, and that must not keep the console and SSH from coming up.
-	go ipc.Probe()
 
 	// Nothing cancels the context on hardware, so Run blocks forever.
 	_ = op.Run(context.Background())
@@ -323,7 +304,6 @@ func consoleOptions() sercon.Options {
 		Format: func(volume string) error {
 			return store.Format(store.Volume(volume), store.DefaultNORSize)
 		},
-		Extra: video.Commands(),
 	}
 }
 
@@ -334,8 +314,8 @@ func serialOptions() sercon.Options {
 	return opt
 }
 
-// heartbeatLoop is a supervised placeholder service: it periodically polls for
-// monitor hotplug and publishes uptime/power over the authorized bus, exercising
+// heartbeatLoop is a supervised placeholder service: it periodically
+// publishes uptime/power over the authorized bus, exercising
 // the operator/service and LOCAL auth patterns until real management loops
 // replace it. It does not log to the console — the interactive shell is the
 // liveness signal — and returns promptly on ctx cancel.
@@ -347,8 +327,6 @@ func heartbeatLoop(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			// Re-acquire the display on monitor hotplug (no-op without video).
-			video.PollHotplug()
 			// Publish over the authorized bus when the management plane is up,
 			// exercising the LOCAL auth path end to end.
 			if beatConn != nil {

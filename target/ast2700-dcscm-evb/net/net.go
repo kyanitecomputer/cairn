@@ -44,9 +44,6 @@ func Start(hostname string) ([6]byte, error) {
 	if err != nil {
 		return mac, fmt.Errorf("nic init: %w", err)
 	}
-	// Optional raw-frame probe (built only with the netdiag tag).
-	diagnose(dev)
-
 	s, err := netstack.New(netstack.Config{Hostname: hostname, MAC: mac})
 	if err != nil {
 		return mac, err
