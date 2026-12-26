@@ -63,8 +63,8 @@ src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1 h1:C+hiI
 src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1/go.mod h1:i7ykeA6qEmr+l61i/CbZPw42uCQ0eu3vnCttcvEuwbs=
 src.kyanite.computer/redfish v0.0.0-20261225152540-ca0394563bd9 h1:jkZ3kIAln1bia8PsYJjOm8BCgeegzyBSkS8RyBXPUNY=
 src.kyanite.computer/redfish v0.0.0-20261225152540-ca0394563bd9/go.mod h1:96VevWMc5aq8+Yki2AROMltfjjmvUeZwcNSvl277clM=
-src.kyanite.computer/schema/gen/go v0.0.0-20261225162420-d7907658d023 h1:mwAxSxbpE7jCF0RCWr6KiuHA/4MGzGHekLsU4Hau0qA=
-src.kyanite.computer/schema/gen/go v0.0.0-20261225162420-d7907658d023/go.mod h1:07a7Vrp33XvdHBTqMiEto2o7/lQSnIPO7ORlyEoTlMA=
+src.kyanite.computer/schema/gen/go v0.0.0-20261226210140-fd6d3c87b867 h1:s9Wtrg2Wo2nSp+SkUMjyzkUxnUCQn7ni7E8t+/3h9jA=
+src.kyanite.computer/schema/gen/go v0.0.0-20261226210140-fd6d3c87b867/go.mod h1:07a7Vrp33XvdHBTqMiEto2o7/lQSnIPO7ORlyEoTlMA=
 src.kyanite.computer/scree v0.0.0-20261225152653-db10a46eca59 h1:NQJt6IyhKRG4S1ep310V6yMeKd3TBOb0l7D1SsGcJpQ=
 src.kyanite.computer/scree v0.0.0-20261225152653-db10a46eca59/go.mod h1:96m3iP58pNMQE/nite6SIenXu2KTckc0Mb6EM0jWQn0=
 src.kyanite.computer/scree/jetstream v0.0.0-20261224221030-096490ba59d0 h1:Qk0WrIovxr7U3zSNeWmg4HAYSUu+Mg0/RnN2wQg4+yA=
