@@ -95,7 +95,7 @@ const (
 	// facet, the web UI, changes when a commit here says so. It is built with a
 	// Node.js and a pnpm that have been out for two weeks, as its dependencies
 	// have to be; pnpmVersion is the one of its package.json.
-	facetRef     = "a9b427ceb0729051cd46ba979522f228bfe7bb48"
+	facetRef     = "21b461bd08d6bd90e59c35459febb2a6ef54fce5"
 	nodeImage    = "docker.io/library/node:26.15.0-trixie@sha256:dbb2466ce9312874d6fb2e7424c0b85a11ba3da17d1c322d0760c78c47d031ff"
 	pnpmVersion  = "11.3.0"
 	pnpmChecksum = "sha256:5ade1ef51cf36441f4a00931eaf9003654689eba3684939f70d7576b2dfb8474"
