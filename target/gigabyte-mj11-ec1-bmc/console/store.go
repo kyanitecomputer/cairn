@@ -11,8 +11,8 @@ import (
 
 	"src.kyanite.computer/core/console"
 
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashmap"
-	mjstore "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/store"
+	"src.kyanite.computer/cairn/platform/ast2500/flashmap"
+	mjstore "src.kyanite.computer/cairn/platform/ast2500/store"
 )
 
 // storeCmd reports on the flash store, adds up the boot area to show that

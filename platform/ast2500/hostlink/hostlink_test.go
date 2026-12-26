@@ -13,7 +13,7 @@ import (
 
 	"src.kyanite.computer/aspeed-go/hal/hostbridge"
 	"src.kyanite.computer/aspeed-go/hal/scu"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/hostlink"
+	"src.kyanite.computer/cairn/platform/ast2500/hostlink"
 )
 
 const (

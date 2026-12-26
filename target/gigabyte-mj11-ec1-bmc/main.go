@@ -38,19 +38,19 @@ import (
 
 	// The host's ways into the BMC, closed at the start.
 	"src.kyanite.computer/aspeed-go/hal/hostbridge"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/hostlink"
+	"src.kyanite.computer/cairn/platform/ast2500/hostlink"
 
 	// Watchdog timer, and the crash record kept across its resets.
+	"src.kyanite.computer/cairn/platform/ast2500/watchdog"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/crash"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 
 	// Fallback MAC from the chip unique ID.
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chipid"
+	"src.kyanite.computer/cairn/platform/ast2500/chipid"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sku"
 
 	// Management ports: MAC2 with its RTL8211E PHY, and MAC1 on the NC-SI
 	// sideband of the host NIC.
-	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
+	mjnet "src.kyanite.computer/cairn/platform/ast2500/net"
 
 	// Interactive serial console (core/console engine over UART5).
 	sercon "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/console"

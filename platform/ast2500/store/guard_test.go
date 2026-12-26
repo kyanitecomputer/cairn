@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"src.kyanite.computer/aspeed-go/hal/spinor/spinortest"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashidle"
+	"src.kyanite.computer/cairn/platform/ast2500/flashidle"
 )
 
 // countdown is a watchdog that nobody feeds after the last kick.

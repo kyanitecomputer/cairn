@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (c) The Kyanite Authors
 
-// Package hostlink sets up what the MJ11-EC1 BMC shares with its host at the
+// Package hostlink sets up what an AST2500 BMC shares with its host at the
 // start of the BMC: it closes the host's ways into the BMC, and does for the
 // host what its firmware used to do through one of them.
 package hostlink

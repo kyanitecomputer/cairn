@@ -20,7 +20,7 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/spinor"
 	"src.kyanite.computer/aspeed-go/hal/spinor/spinortest"
 	"src.kyanite.computer/cairn/pkg/config"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashmap"
+	"src.kyanite.computer/cairn/platform/ast2500/flashmap"
 )
 
 // A 32 MiB chip keeps the tests light; the store sits at its top, above the

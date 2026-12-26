@@ -16,7 +16,7 @@ import (
 
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 
-	mjstore "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/store"
+	mjstore "src.kyanite.computer/cairn/platform/ast2500/store"
 	"src.kyanite.computer/core/console"
 )
 

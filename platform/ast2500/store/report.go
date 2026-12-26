@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/flashstore"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashmap"
+	"src.kyanite.computer/cairn/platform/ast2500/flashmap"
 )
 
 // Report describes the state of the store in the words of the console.

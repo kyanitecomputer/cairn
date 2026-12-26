@@ -11,7 +11,7 @@ import (
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/wdt"
 	"src.kyanite.computer/aspeed-go/reg"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashidle"
+	"src.kyanite.computer/cairn/platform/ast2500/flashidle"
 	"src.kyanite.computer/core/crashrec"
 )
 
