@@ -198,7 +198,7 @@ func TestNewShell(t *testing.T) {
 	}{
 		{"complete", func(*bmccmd.Config) {}, true},
 		{"no configuration", func(c *bmccmd.Config) { c.Cfg = nil }, false},
-		{"no chassis", func(c *bmccmd.Config) { c.Chassis = nil }, false},
+		{"no chassis", func(c *bmccmd.Config) { c.Chassis = nil }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := full

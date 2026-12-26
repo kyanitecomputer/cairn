@@ -1,11 +1,13 @@
 # Architecture
 
-Cairn is split into three layers by how widely the code is shared. No layer imports
+Cairn is split into layers by how widely the code is shared. No layer imports
 one above it. Vein has the same split.
 
 | Layer | Holds |
 |---|---|
-| `target/<board>/` | Everything specific to one board: the entry point, bring-up, drivers, flash layout |
+| `target/<board>/` | A `main.go` that says what the board has, and what no other board can use |
+| `platform/<chip>/` | What a chip gives to every board with it: console, flash store, network |
+| `cairn` (the root) | The BMC itself. `cairn.Main` starts everything in its own order: store, bus, network, Redfish, SSH, console |
 | `pkg/` | What all BMC targets share. It knows interfaces, not hardware |
 | [`core`](https://github.com/kyanitecomputer/core) | What Cairn and Vein share: supervision, logging, configuration store, network stack, TLS, SSH, accounts |
 
@@ -34,9 +36,12 @@ one above it. Vein has the same split.
 
 ## Adding a board
 
-1. Create `target/<board>/` with a `main.go` that assembles its services through
-   `core/operator`. The MJ11 is the most complete example.
-2. Implement `pkg/bmcdev.Chassis` for it.
+1. Create `target/<board>/main.go`, which fills in a `cairn.Config` and calls `cairn.Main`.
+   The [AST2700 board](../target/ast2700-dcscm-evb/main.go) shows how. The MJ11 still starts its services by
+   hand and is being moved over.
+2. If its chip is new, implement `cairn.Platform` in `platform/<chip>/`.
 3. Add it to `targets` in `.dagger/main.go`, with its GOARCH, link address and tags.
 
-`pkg/` and `core` should need no change. If they do, that is worth an issue.
+A part that is left out of the config is not there: no service, no command, no Redfish resource.
+A board never brings its own console, SSH or web server. If something is missing in the shared code,
+that is worth an issue.
