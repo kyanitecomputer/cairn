@@ -197,6 +197,18 @@ func (l *Linker) fail(err error) {
 	l.update(func(st *LinkState) { st.Err = msg })
 }
 
+// note records a problem, or with nil that the last one is over.
+func (l *Linker) note(err error) {
+	if err != nil {
+		l.fail(err)
+		return
+	}
+	l.mu.Lock()
+	l.lastErr = ""
+	l.mu.Unlock()
+	l.update(func(st *LinkState) { st.Err = "" })
+}
+
 func (l *Linker) update(f func(*LinkState)) {
 	l.mu.Lock()
 	before := l.st

@@ -10,14 +10,12 @@ import (
 	"fmt"
 	stdnet "net"
 	"net/netip"
-	"sync"
 	"time"
 
 	"src.kyanite.computer/aspeed-go/hal/ast2500net"
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
 	"src.kyanite.computer/aspeed-go/hal/mdio"
 	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
-	"src.kyanite.computer/aspeed-go/hal/scu"
 	"src.kyanite.computer/core/netstack"
 	"src.kyanite.computer/core/operator"
 )
@@ -47,7 +45,8 @@ type Net struct {
 	pinger *Pinger
 	arp    *ARPProbe
 
-	enable, enableShared sync.Once
+	// start and startShared each belong to the service of their port.
+	start, startShared macStart
 }
 
 // idleLink is the link of a port that is not there: never up, never changing.
@@ -79,6 +78,7 @@ func Start(cfg Config) (*Net, error) {
 		stack: stack,
 	}
 	n.link = NewLinker(cfg, n.bus.finder(cfg), n.nic)
+	n.start = macStart{index: macIndex, note: n.link.note, retryMin: cfg.RetryMin, retryMax: cfg.RetryMax}
 	var shared LinkSource = idleLink{}
 	nics := []*nic{n.nic}
 	devs := []frameDev{n.nic}
@@ -88,6 +88,13 @@ func Start(cfg Config) (*Net, error) {
 			return nil, err
 		}
 		n.nic1.SetControl(n.side.Deliver)
+		n.startShared = macStart{
+			index:    sidebandMAC,
+			begin:    func() error { return n.nic1.SetLink(Link{SpeedMbps: 100, FullDuplex: true}) },
+			note:     func(err error) { n.side.note("ncsi: sideband not started", err) },
+			retryMin: cfg.RetryMin,
+			retryMax: cfg.RetryMax,
+		}
 		shared, nics, devs = n.side, append(nics, n.nic1), append(devs, n.nic1)
 	}
 	n.sel = NewSelector(cfg.Mode, n.link, shared)
@@ -128,28 +135,14 @@ func (n *Net) Services() []operator.Service {
 // runLink releases MAC2 from reset, then serves the link. The reset sequence
 // sleeps, which needs the interrupt service of the operator to be running.
 func (n *Net) runLink(ctx context.Context) error {
-	var err error
-	n.enable.Do(func() { err = enableMAC(scu.Unit{}, macIndex) })
-	if err != nil {
-		return fmt.Errorf("net: start MAC%d: %w", macIndex, err)
-	}
-	return n.link.Run(ctx)
+	return n.start.serve(ctx, n.link.Run)
 }
 
 // runSideband releases MAC1 from reset and starts it for the fixed link of
 // the sideband, which RMII fixes at 100 Mbit/s full duplex, then serves the
 // NC-SI manager.
 func (n *Net) runSideband(ctx context.Context) error {
-	var err error
-	n.enableShared.Do(func() {
-		if err = enableMAC(scu.Unit{}, sidebandMAC); err == nil {
-			err = n.nic1.SetLink(Link{SpeedMbps: 100, FullDuplex: true})
-		}
-	})
-	if err != nil {
-		return fmt.Errorf("net: start MAC%d: %w", sidebandMAC, err)
-	}
-	return n.side.Run(ctx)
+	return n.startShared.serve(ctx, n.side.Run)
 }
 
 // Status returns the state of the ports.
