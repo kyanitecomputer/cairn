@@ -18,7 +18,11 @@ number generator. They are deleted once, and the board makes new ones.
 
 Redfish has only been built and started in an emulator without a network so far.
 
-Not working yet: any hardware management. The chassis driver is a stub.
+Not working yet: any hardware management, a restart of the BMC, and its watchdog. The network needs a
+link within ten seconds of the start.
+
+`show state` on the console tells what did not start. A store that cannot be read is left alone;
+`store format` erases it.
 
 [Images](../../docs/building.md#ast2700) for this board need prebuilt files from ASPEED.
 There are separate ones for A1 and A2 silicon.

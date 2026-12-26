@@ -24,8 +24,8 @@ import (
 )
 
 // ErrNoConfig is returned by [Config.Normalize] for a configuration without
-// the system configuration or the chassis.
-var ErrNoConfig = errors.New("bmccmd: no system configuration or chassis")
+// the system configuration.
+var ErrNoConfig = errors.New("bmccmd: no system configuration")
 
 // Config configures the console of a target.
 type Config struct {
@@ -33,7 +33,8 @@ type Config struct {
 	Cfg *config.Manager
 	// Persistent says whether a saved configuration survives a restart.
 	Persistent bool
-	// Chassis is what the power command drives.
+	// Chassis is what the power command drives. Without one there is no such
+	// command.
 	Chassis bmcdev.Chassis
 	// Sections are the topics of the show command, in the order that its
 	// help lists them.
@@ -45,7 +46,7 @@ type Config struct {
 }
 
 // DefaultConfig returns a configuration with the defaults, for the caller to
-// fill in the system configuration and the chassis.
+// fill in the system configuration.
 func DefaultConfig() Config {
 	var c Config
 	_ = c.Normalize()
@@ -55,7 +56,7 @@ func DefaultConfig() Config {
 // Normalize fills unset fields with their defaults and reports whether the
 // configuration is usable.
 func (c *Config) Normalize() error {
-	if c.Cfg == nil || c.Chassis == nil {
+	if c.Cfg == nil {
 		return ErrNoConfig
 	}
 	return nil
@@ -70,7 +71,9 @@ func NewShell(cfg Config) (*console.Shell, error) {
 	cmds := []console.Command{
 		Show(cfg.Sections...),
 		configcmd.Command(cfg.Cfg.NewEditor(), configcmd.Options{Persistent: cfg.Persistent}),
-		Power(cfg.Chassis),
+	}
+	if cfg.Chassis != nil {
+		cmds = append(cmds, Power(cfg.Chassis))
 	}
 	return console.New(console.Config{
 		Prompt:   "cairn# ",
@@ -152,9 +155,13 @@ func SystemText(i SystemInfo) string {
 	runtime.ReadMemStats(&ms)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hostname:    %s\n", i.Hostname)
-	fmt.Fprintf(&b, "Chassis:     %s (power %s)\n", i.Chassis.Model(), i.Chassis.Power())
+	if i.Chassis != nil {
+		fmt.Fprintf(&b, "Chassis:     %s (power %s)\n", i.Chassis.Model(), i.Chassis.Power())
+	}
 	fmt.Fprintf(&b, "Firmware:    cairn %s\n", buildinfo.Version())
-	fmt.Fprintf(&b, "Boot:        %s\n", i.Boot)
+	if i.Boot != "" {
+		fmt.Fprintf(&b, "Boot:        %s\n", i.Boot)
+	}
 	fmt.Fprintf(&b, "Uptime:      %s\n", time.Since(i.Start).Round(time.Second))
 	if i.CPUIdle != nil {
 		fmt.Fprintf(&b, "CPU idle:    %s of %s\n", i.CPUIdle().Round(time.Millisecond), time.Since(i.Start).Round(time.Millisecond))

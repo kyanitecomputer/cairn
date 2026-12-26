@@ -421,6 +421,21 @@ func TestManagerResetNotOffered(t *testing.T) {
 	}
 }
 
+func TestNoHostNoSystem(t *testing.T) {
+	r := newRig(t, func(c *redfishbmc.Config) { c.Chassis = nil })
+	if m := r.get(t, "admin", "/redfish/v1/Systems")["Members"].([]any); len(m) != 0 {
+		t.Errorf("systems of a BMC without a host: %v", m)
+	}
+	if got := r.do("admin", "GET", "/redfish/v1/Systems/1", "").Code; got != http.StatusNotFound {
+		t.Errorf("GET of its system: %d", got)
+	}
+	for path, link := range map[string]string{"/redfish/v1/Managers/bmc": "ManagerForServers", "/redfish/v1/Chassis/1": "ComputerSystems"} {
+		if links := r.get(t, "admin", path)["Links"].(map[string]any); links[link] != nil {
+			t.Errorf("%s links to %v", path, links[link])
+		}
+	}
+}
+
 func TestActionsAreLogged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var lines []string
