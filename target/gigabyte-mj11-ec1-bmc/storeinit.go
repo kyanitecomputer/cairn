@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"src.kyanite.computer/cairn/platform/ast2500/flashmap"
+	mjstore "src.kyanite.computer/cairn/platform/ast2500/store"
+	"src.kyanite.computer/cairn/platform/ast2500/watchdog"
 	board "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/board"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashmap"
-	mjstore "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/store"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/watchdog"
 
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/operator"

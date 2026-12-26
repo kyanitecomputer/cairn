@@ -2,7 +2,7 @@
 // Copyright (c) The Kyanite Authors
 
 // Package store keeps cairn's persistent data on the boot flash of the
-// MJ11-EC1 BMC: a Scree volume on the store area at the top of the chip, and
+// AST2500 BMC: a Scree volume on the store area at the top of the chip, and
 // the configuration store on it.
 //
 // The flash is the one fstart boots from, so the package is careful. The
@@ -22,7 +22,7 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/flash"
 	"src.kyanite.computer/aspeed-go/hal/spinor"
 	"src.kyanite.computer/cairn/pkg/flashstore"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/flashmap"
+	"src.kyanite.computer/cairn/platform/ast2500/flashmap"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/scree"
 	"src.kyanite.computer/scree/blkdev"

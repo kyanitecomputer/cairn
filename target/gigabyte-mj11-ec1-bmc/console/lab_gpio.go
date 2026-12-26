@@ -12,7 +12,7 @@ import (
 
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/gpiowatch"
+	"src.kyanite.computer/cairn/platform/ast2500/gpiowatch"
 	"src.kyanite.computer/core/console"
 )
 

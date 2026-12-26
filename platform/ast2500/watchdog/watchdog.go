@@ -1,4 +1,4 @@
-// Package watchdog arms the SoC watchdog timer of the MJ11-EC1 BMC and hands
+// Package watchdog arms the SoC watchdog timer of an AST2500 BMC and hands
 // it to the watchdog feeder of core/watchdog: the timer resets the BMC unless
 // the feeder keeps restarting it, which it only does while the supervisor loop
 // is alive.

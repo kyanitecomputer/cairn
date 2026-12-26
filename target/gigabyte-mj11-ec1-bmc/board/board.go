@@ -18,7 +18,7 @@ import (
 	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 	"github.com/usbarmory/tamago/soc/aspeed/ast2500"
 	"src.kyanite.computer/aspeed-go/reg"
-	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/chipid"
+	"src.kyanite.computer/cairn/platform/ast2500/chipid"
 	"src.kyanite.computer/core/crashrec"
 )
 

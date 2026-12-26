@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (c) The Kyanite Authors
 
-// Package net brings up the dedicated management port of the MJ11-EC1 BMC,
+// Package net brings up the dedicated management port of an AST2500 BMC,
 // MAC2 with an RTL8211E PHY over RGMII, as a set of supervised services.
 //
 // The link service finds the PHY, negotiates and follows the link in both

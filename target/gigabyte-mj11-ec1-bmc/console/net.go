@@ -16,7 +16,7 @@ import (
 
 	"src.kyanite.computer/core/console"
 
-	mjnet "src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/net"
+	mjnet "src.kyanite.computer/cairn/platform/ast2500/net"
 )
 
 const (
