@@ -453,6 +453,12 @@ func withLab(t buildTarget, tags string, lab bool) string {
 	return addTag(t, tags, labTag)
 }
 
+// commaTags returns tags separated by commas. Go also accepts spaces, but not
+// both, and what looks for a tag here or adds one expects commas.
+func commaTags(tags string) string {
+	return strings.Join(strings.FieldsFunc(tags, func(r rune) bool { return r == ',' || r == ' ' }), ",")
+}
+
 // addTag returns tags, or the target's, plus tag.
 func addTag(t buildTarget, tags, tag string) string {
 	if tags == "" {
@@ -948,7 +954,7 @@ func (m *Cairn) Image(
 	if err != nil {
 		return nil, err
 	}
-	buildTags = withLab(t, buildTags, lab)
+	buildTags = withLab(t, commaTags(buildTags), lab)
 	if openBridges {
 		if !t.hostBridges {
 			return nil, fmt.Errorf("image: %s has no host bridges to leave open", target)
