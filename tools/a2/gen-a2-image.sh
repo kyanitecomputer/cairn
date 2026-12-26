@@ -33,24 +33,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CAIRN="$(cd "$HERE/../.." && pwd)"
 
-# DIAG=1 builds the read-only FMC/SPI-NOR hardware diagnostic payload
-# (`flashdiag` tag) instead of the normal management-plane payload, and writes
-# the image to cairn_ast2700_a2_flashdiag.bin. DIAGDMA=1 additionally enables
-# the opt-in DMA-scaling probe (`flashdiagdma`); DIAGWRITE=1 enables the
-# destructive write/erase validation (`flashdiagwrite`, operates only on a
-# scratch sector above the boot image). Everything else in the A2 pipeline
-# (BootMCU, prebuilts, SoC manifest regeneration, FLSH stitch) is identical, so
-# the diagnostic boots exactly like the real payload.
-DIAG="${DIAG:-0}"
-DIAGDMA="${DIAGDMA:-0}"
-DIAGWRITE="${DIAGWRITE:-0}"
-if [ "$DIAG" = "1" ]; then
-	IMAGE_NAME="cairn_ast2700_a2_flashdiag.bin"
-	PAYLOAD_ELF="$CAIRN/bin/cairn-flashdiag.elf"
-else
-	IMAGE_NAME="cairn_ast2700_a2.bin"
-	PAYLOAD_ELF="$CAIRN/bin/cairn.elf"
-fi
+IMAGE_NAME="cairn_ast2700_a2.bin"
+PAYLOAD_ELF="$CAIRN/bin/cairn.elf"
 
 TAMAGO="${TAMAGO:-tamago}"
 CPTRA_IMGTOOL="${CPTRA_IMGTOOL:-$CAIRN/../cptra_imgtool}"
@@ -95,28 +79,17 @@ echo "==> 1/4 build cairn CA35 payload"
 # Cross-compile the CA35 payload ELF with the host TamaGo compiler. The CA35
 # cores are Cortex-A35 (ARMv8.0-A, no FEAT_LSE), so pin GOARM64=v8.0 to keep the
 # compiler from emitting large-system atomics (which trap on this core). The
-# payload links at the CA35-view DRAM text base (0x404000000). VIDEO=1 compiles
-# in the DisplayPort framebuffer console; FACETUI=1 embeds the facet SPA.
+# payload links at the CA35-view DRAM text base (0x404000000). FACETUI=1
+# embeds the facet SPA.
 build_payload() {
 	( cd "$CAIRN" && GOOS=tamago GOARCH=arm64 GOARM64=v8.0 \
 	    GOOSPKG=github.com/usbarmory/tamago GOTOOLCHAIN=local \
 	    "$TAMAGO" build -trimpath -tags "$1" \
 	    -ldflags "-T 0x404000000 -R 0x1000" -o "$2" ./target/ast2700-dcscm-evb )
 }
-if [ "$DIAG" = "1" ]; then
-	# Read-only FMC/SPI-NOR hardware diagnostic payload (flashdiag tag).
-	TAGS="ast2700dcscm,linkcpuinit,flashdiag"
-	[ "$DIAGDMA" = "1" ] && TAGS="$TAGS,flashdiagdma"
-	[ "$DIAGWRITE" = "1" ] && TAGS="$TAGS,flashdiagwrite"
-	[ -n "${FACETUI:-}" ] && TAGS="$TAGS,facetui"
-	echo "    DIAG build: tags=$TAGS"
-	build_payload "$TAGS" "$PAYLOAD_ELF"
-else
-	TAGS="linkcpuinit,ast2700dcscm"
-	[ "${VIDEO:-}" = "1" ] && TAGS="$TAGS,ast2700video,linkprintk"
-	[ -n "${FACETUI:-}" ] && TAGS="$TAGS,facetui"
-	build_payload "$TAGS" "$PAYLOAD_ELF"
-fi
+TAGS="linkcpuinit,ast2700dcscm"
+[ -n "${FACETUI:-}" ] && TAGS="$TAGS,facetui"
+build_payload "$TAGS" "$PAYLOAD_ELF"
 llvm-objcopy -O binary "$PAYLOAD_ELF" "$STAGE/cairn.payload.bin"
 
 echo "==> 2/4 build imgtools (host)"

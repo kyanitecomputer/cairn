@@ -25,8 +25,13 @@ It shares the `src.kyanite.computer/core` microkernel with `vein`.
   board: put details in `docs/`, and update its table when a feature lands.
 - `.dagger/` — Dagger CI/build module.
 
-No layer imports one above it. A new platform adds a sibling `target/<platform>/`
-implementing the `pkg/bmcdev` interface and reuses `pkg/` and `core/` unchanged.
+No layer imports one above it. Every board is built the same way:
+
+- `target/<board>/` has a `main.go` with the configuration, and only what no other board can use.
+- Console, SSH, Redfish, web UI, accounts and store are shared. A board configures them and never
+  brings its own. The targets that still wire them by hand are being moved over.
+- Code for bringing up hardware, such as probes and register pokes, stays out of this repository.
+- Firmware for auxiliary cores (ColdFire, SSP, TSP, BootMCU) belongs into `mcu-runtime`.
 
 ## Build & test
 
