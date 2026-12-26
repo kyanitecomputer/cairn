@@ -135,8 +135,8 @@ const (
 	smokeWatch = "/s, longest gap "
 	smokeFault = `panicked: injected fault`
 	// faultMaxInstructions bounds the runs that inject faults: the one of
-	// faultSteps boots six times.
-	faultMaxInstructions = "6000000000"
+	// faultSteps boots six times, for which 6G are not enough.
+	faultMaxInstructions = "9000000000"
 	// smokeLease is what show net prints once femu's DHCP server (10.0.2.2
 	// leases 10.0.2.15/24) answered, and smokePing what net ping prints when
 	// that server answered all three echo requests.
