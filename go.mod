@@ -4,6 +4,7 @@ go 1.27.2
 
 require (
 	connectrpc.com/connect/v2 v2.2.0
+	github.com/nats-io/nats.go v1.55.0
 	github.com/soypat/lneto v0.4.1-0.20261222195253-4a1a0a057bc1
 	github.com/usbarmory/tamago v0.0.0-00010101000000-000000000000
 	golang.org/x/sys v0.51.0
@@ -13,7 +14,7 @@ require (
 	src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170
 	src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1
 	src.kyanite.computer/redfish v0.0.0-20261225152540-ca0394563bd9
-	src.kyanite.computer/schema/gen/go v0.0.0-20261225162420-d7907658d023
+	src.kyanite.computer/schema/gen/go v0.0.0-20261226210140-fd6d3c87b867
 	src.kyanite.computer/scree v0.0.0-20261225152653-db10a46eca59
 )
 
@@ -27,7 +28,6 @@ require (
 	github.com/minio/highwayhash v1.0.4 // indirect
 	github.com/nats-io/jwt/v2 v2.9.1 // indirect
 	github.com/nats-io/nats-server/v2 v2.15.4 // indirect
-	github.com/nats-io/nats.go v1.55.0 // indirect
 	github.com/nats-io/nkeys v0.5.1 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/planetscale/vtprotobuf v0.6.0 // indirect
