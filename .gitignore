@@ -11,3 +11,7 @@
 # Generated Dagger SDK glue (regenerated with `dagger develop`)
 .dagger/dagger.gen.go
 .dagger/internal/
+
+# A local workspace, to build against checkouts next to this one.
+/go.work
+/go.work.sum
