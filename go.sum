@@ -16,8 +16,8 @@ github.com/klauspost/compress v1.21.0 h1:sGk6j2IOVftytfzKQhHFlCqk29knNsn5S4tp4k0
 github.com/klauspost/compress v1.21.0/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/kyanitecomputer/nats-server/v2 v2.0.0-20261217133753-9d4ff6715d84 h1:a/2RLq1f5d0xDLl7A6GcLmznHqVMNiVLreaImWRWPik=
 github.com/kyanitecomputer/nats-server/v2 v2.0.0-20261217133753-9d4ff6715d84/go.mod h1:6Xv7yIatdWlcqIzqFkW1uC78c5o8vG3dBrhazEF8WDA=
-github.com/kyanitecomputer/tamago v0.0.0-20261219163926-6e5a1051bf0b h1:lLFIqhsr71/TmMPPtMj0MuAnYFyipfburUMjZ0g0ing=
-github.com/kyanitecomputer/tamago v0.0.0-20261219163926-6e5a1051bf0b/go.mod h1:b21U5w+p2GDthzkYOIIFN5xOxgwR3Yx22L4LBGRWjKg=
+github.com/kyanitecomputer/tamago v0.0.0-20261226210212-d4df49ceabae h1:SRMoIUvuj6TGNhRwV3Xan60hSfqgIMvwoUVH1lE57as=
+github.com/kyanitecomputer/tamago v0.0.0-20261226210212-d4df49ceabae/go.mod h1:b21U5w+p2GDthzkYOIIFN5xOxgwR3Yx22L4LBGRWjKg=
 github.com/minio/highwayhash v1.0.4 h1:asJizugGgchQod2ja9NJlGOWq4s7KsAWr5XUc9Clgl4=
 github.com/minio/highwayhash v1.0.4/go.mod h1:GGYsuwP/fPD6Y9hMiXuapVvlIUEhFhMTh0rxU3ik1LQ=
 github.com/nats-io/jwt/v2 v2.9.1 h1:LR8ZF+fcRyMva3mhD9hPbS2biOY00lltFwEWTKGB82E=
@@ -55,8 +55,8 @@ google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fw
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 src.kyanite.computer/aspeed-go v0.0.0-20261226112955-8ece443be73a h1:Is1xP4O3BAED5xUMmAI4/Qhqiqf/d0mwvl/o2/tdkNg=
 src.kyanite.computer/aspeed-go v0.0.0-20261226112955-8ece443be73a/go.mod h1:nhEI4KVl76bOyzhouBDyFj6p3M0bC6dYaqNL5colXkU=
-src.kyanite.computer/core v0.0.0-20261226133623-c3a3569e9545 h1:bAZUUWZdU3MP5PV109Oy4+wgyeiDMUke0NUNCh/O3BY=
-src.kyanite.computer/core v0.0.0-20261226133623-c3a3569e9545/go.mod h1:bVY4DbcQZqHA6tvKoe770XGqtcsoYxPsLRJJaWCcXpQ=
+src.kyanite.computer/core v0.0.0-20261226211851-de56fc3081e7 h1:OYJAh3VZ0An6Sv+zYrTYYKBhVjL/Fk9qHjfUcgA0LLc=
+src.kyanite.computer/core v0.0.0-20261226211851-de56fc3081e7/go.mod h1:bVY4DbcQZqHA6tvKoe770XGqtcsoYxPsLRJJaWCcXpQ=
 src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170 h1:hoof+Z/Od3e96Z8XjdXxvan22rXZCCriwiHyEPlmJsE=
 src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170/go.mod h1:5If3jb+nuz76SQgLb8QXH4hBQDfdFC7kjU7NCwfCQRA=
 src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1 h1:C+hiIRQMBlP5NN15NGhBwlN7toO6ZY17K8m17LMmtp0=
