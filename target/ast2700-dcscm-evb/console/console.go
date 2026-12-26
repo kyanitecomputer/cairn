@@ -31,6 +31,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/flashstore"
+	"src.kyanite.computer/cairn/pkg/pwprompt"
 )
 
 // mdMaxWords caps a single md read so a typo cannot dump megabytes of MMIO.
@@ -877,4 +878,17 @@ func (uartRW) Read(p []byte) (int, error) {
 func (uartRW) Write(p []byte) (int, error) {
 	tboard.UART12.Write(p)
 	return len(p), nil
+}
+
+// SecretPrompt reads a line from the console without echoing it, for commands
+// that ask for a password. It is called from a command, while the shell is not
+// reading, so that it has the UART to itself.
+func SecretPrompt(prompt string) (string, error) {
+	return pwprompt.Read(uartRW{}, uartRW{}, prompt)
+}
+
+// Say writes a line to the console at once, for a command that wants to show
+// progress before it returns its output.
+func Say(line string) {
+	_, _ = uartRW{}.Write([]byte(line + "\r\n"))
 }

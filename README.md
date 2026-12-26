@@ -22,19 +22,16 @@ It is the management half of [Kyanite](https://github.com/kyanitecomputer).
 | Serial console | yes | yes |
 | Ethernet with DHCP | yes | yes |
 | Settings survive a restart | yes | yes |
-| Redfish over HTTPS | yes | no |
+| Redfish over HTTPS | yes | yes, not yet tried on the board |
 | SSH | no | yes |
 | Host power | shows the state | no |
 | Sensors | supply rails and the CPU fan | no |
-| Web UI | off by default, little more than signing in | yes |
+| Web UI | off by default, little more than signing in | no |
 | Firmware update over the network | no | no |
 
 A service that panics is restarted on its own, and the watchdog resets the MJ11 if
-the supervisor itself hangs. The MJ11 has no default password: the network stays closed
+the supervisor itself hangs. There is no default password: the network services stay closed
 until you create an administrator on the serial console.
-
-> **The AST2700 image still accepts `admin` with the password `admin`** over SSH and in the
-> web UI. Only connect it to a network you trust.
 
 ## Try it without a board
 

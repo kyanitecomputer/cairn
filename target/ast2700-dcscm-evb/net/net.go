@@ -21,8 +21,10 @@ import (
 	"log/slog"
 	stdnet "net"
 	"net/netip"
+	"sync/atomic"
 
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
+	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/core/netstack"
 	"src.kyanite.computer/core/operator"
 )
@@ -30,6 +32,7 @@ import (
 var (
 	nic   *ftgmac100.Device
 	stack *netstack.Stack
+	lease atomic.Pointer[netstack.Lease] // nil without one
 )
 
 // Start brings up the FTGMAC NIC, creates the lneto stack and installs
@@ -71,6 +74,13 @@ func Services() []operator.Service {
 func logLease(ev netstack.LeaseEvent) {
 	addr := netip.PrefixFrom(ev.Lease.Addr, ev.Lease.SubnetBits)
 	switch ev.Change {
+	case netstack.LeaseAcquired, netstack.LeaseRenewed:
+		l := ev.Lease
+		lease.Store(&l)
+	case netstack.LeaseLost:
+		lease.Store(nil)
+	}
+	switch ev.Change {
 	case netstack.LeaseAcquired:
 		fmt.Printf("Network: DHCP IP=%s gateway=%s\n", addr, ev.Lease.Gateway)
 	case netstack.LeaseRenewed:
@@ -93,4 +103,19 @@ func WaitReady(ctx context.Context) netip.Addr {
 		return netip.Addr{}
 	}
 	return stack.WaitReady(ctx)
+}
+
+// Interface describes the management port to Redfish.
+func Interface() redfishbmc.Interface {
+	i := redfishbmc.Interface{ID: "eth0", DHCP: true, Origin: redfishbmc.OriginNone}
+	if nic == nil || stack == nil {
+		return i
+	}
+	i.MAC = nic.MAC
+	// NewNIC returned with a link; the driver does not watch it afterwards.
+	i.Up, i.SpeedMbps, i.FullDuplex = true, nic.Link.SpeedMbps, nic.Link.FullDuplex
+	if l := lease.Load(); l != nil {
+		i.Address, i.Gateway, i.Origin = netip.PrefixFrom(l.Addr, l.SubnetBits), l.Gateway, redfishbmc.OriginDHCP
+	}
+	return i
 }

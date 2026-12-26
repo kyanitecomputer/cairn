@@ -28,6 +28,7 @@ import (
 	"io"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"time"
 
 	// Board import provides CA35 hardware bring-up (UART/GIC/timer) and the
@@ -60,9 +61,6 @@ import (
 	// Optional DisplayPort console (built only with the ast2700video tag).
 	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/video"
 
-	// Optional HTTPS facet web UI (:443 + :80 redirect).
-	"src.kyanite.computer/cairn/target/ast2700-dcscm-evb/webui"
-
 	// slog/telemetry.
 	"src.kyanite.computer/core/telemetry"
 	"src.kyanite.computer/core/telemetry/keys"
@@ -73,9 +71,6 @@ import (
 	"src.kyanite.computer/core/mgmt"
 	"src.kyanite.computer/core/natscore"
 
-	// SSH management server (shared core/sshd bridged to the core/console shell).
-	"src.kyanite.computer/core/sshd"
-
 	// Microkernel assembly: declarative service set supervised together.
 	"src.kyanite.computer/core/operator"
 )
@@ -84,21 +79,6 @@ import (
 // board has 1 GB DRAM; cap the Go heap to leave headroom for the (future)
 // management-plane budget.
 const cairnMemoryLimit = 256 * 1024 * 1024
-
-// platform is the central switch operators flip to include or omit optional
-// management surfaces for this build/target. Serving the facet web UI further
-// requires bundling it at build time (the `facetui` tag); when WebUI is enabled
-// but the SPA is not bundled, the :443 server runs but has no UI to serve.
-type platform struct {
-	SSH   bool // SSH management console on :22
-	WebUI bool // HTTPS facet web UI on :443 (+ :80 redirect)
-}
-
-// enabled is this target's feature selection.
-var enabled = platform{
-	SSH:   true,
-	WebUI: true,
-}
 
 // logger is the central logger; console is its writer for the boot banner.
 var (
@@ -109,8 +89,11 @@ var (
 // startTime is set at the start of main() for uptime calculation.
 var startTime time.Time
 
-// configStore is the raw KV store.
-var configStore *cfgstore.Store
+// configStore is the raw KV store, and configKept whether it survives a restart.
+var (
+	configStore *cfgstore.Store
+	configKept  bool
+)
 
 // cfg is the typed config manager (RAM-backed KV; replace with SPI-NOR for
 // persistence during hardware enablement).
@@ -168,7 +151,9 @@ func main() {
 
 	initConfig()
 	initChassis()
+	keysOK := removeWeakKeys()
 	netSvcs := initNet()
+	initAccess(keysOK && netSvcs != nil)
 	initStore()
 	initMgmt()
 
@@ -183,22 +168,12 @@ func main() {
 	svcs := []operator.Service{
 		operator.Permanent(logger),
 		operator.PermanentFunc("heartbeat", heartbeatLoop),
-		operator.PermanentFunc("console", sercon.Service(consoleOptions())),
+		operator.PermanentFunc("console", sercon.Service(serialOptions())),
 	}
 	svcs = append(svcs, netSvcs...)
 
-	// SSH management server (port 22), sharing the console command set over an
-	// encrypted channel. Non-fatal if it cannot start; serial console remains.
-	if enabled.SSH {
-		if svc, ok := initSSH(); ok {
-			svcs = append(svcs, svc)
-		}
-	}
-
-	// HTTPS facet web UI on :443 with an HTTP→HTTPS redirect on :80. Non-fatal
-	// if the certificate cannot be materialised.
-	if enabled.WebUI {
-		svcs = append(svcs, initWebUI()...)
+	if keysOK && netSvcs != nil {
+		svcs = append(svcs, accessServices()...)
 	}
 
 	// The management plane is a supervised child when it came up.
@@ -231,16 +206,16 @@ func main() {
 // — and falls back to a RAM store if the flash volume is unavailable.
 func initConfig() {
 	if s, err := store.OpenConfig(store.DefaultNORSize); err == nil {
-		configStore = s
+		configStore, configKept = s, true
 		slog.Info("config store ready",
 			slog.String(keys.Component, "cfg"),
 			slog.String("backend", "scree over FMC SPI NOR (persistent)"))
 	} else {
 		slog.Warn("cfg: flash config volume unavailable — using RAM store", "err", err)
-		s, err := cfgstore.OpenRAM(2 * 1024 * 1024)
+		s, err := cfgstore.OpenRAMPage(2*1024*1024, cfgstore.MaxRAMPageSize)
 		if err != nil {
 			slog.Error("cfg: store open error — using defaults", "err", err)
-			s, _ = cfgstore.OpenRAM(2 * 1024 * 1024)
+			s, _ = cfgstore.OpenRAMPage(2*1024*1024, cfgstore.MaxRAMPageSize)
 		}
 		configStore = s
 	}
@@ -352,60 +327,11 @@ func consoleOptions() sercon.Options {
 	}
 }
 
-// initSSH builds the SSH management server (port 22) and returns it as a
-// supervised service. The server generates (or loads) an Ed25519 host key from
-// the config store and authenticates with the stored password (default:
-// "admin"). Each session gets its own console shell instance over the SSH
-// channel. If the server cannot be created it returns ok=false, and SSH is
-// disabled while the serial console remains available.
-func initSSH() (operator.Service, bool) {
+// serialOptions are those of the serial console, which alone manages the accounts.
+func serialOptions() sercon.Options {
 	opt := consoleOptions()
-	srv, err := sshd.New(configStore, func(rw io.ReadWriter) {
-		// Fresh shell per session: console.Shell carries per-session line and
-		// history state and is not safe to share across concurrent sessions.
-		sercon.NewShell(opt).Run(rw)
-	})
-	if err != nil {
-		slog.Error("ssh: server init failed — serial console still available", "err", err)
-		return operator.Service{}, false
-	}
-	slog.Info("ssh: management server registered (port 22, Ed25519, password auth)")
-	return operator.PermanentFunc("ssh", func(ctx context.Context) error {
-		dcscmnet.WaitReady(ctx) // bind only once the stack has an address
-		srv.ListenAndServe(22)
-		return nil // unreachable on hardware; restart if the listener exits
-	}), true
-}
-
-// initWebUI builds the HTTPS web-UI server and returns it as supervised
-// services (HTTPS on :443 and an HTTP→HTTPS redirect on :80). It serves the
-// facet SPA when bundled (facetui build tag) and otherwise runs with no UI
-// resource. Returns nil (no services) if the TLS certificate cannot be
-// materialised; the node keeps running without the web UI.
-func initWebUI() []operator.Service {
-	srv, err := webui.New(webui.Options{
-		Store: configStore,
-		Hosts: []string{cfg.Hostname(), cfg.MgmtIP().Addr().String()},
-	})
-	if err != nil {
-		slog.Error("webui: server init failed — web UI disabled", "err", err)
-		return nil
-	}
-	if webui.Bundled() {
-		slog.Info("webui: HTTPS server registered (port 443, facet SPA bundled)")
-	} else {
-		slog.Info("webui: HTTPS server registered (port 443, API only — build with facetui to bundle the SPA)")
-	}
-	return []operator.Service{
-		operator.PermanentFunc("https", func(ctx context.Context) error {
-			dcscmnet.WaitReady(ctx) // bind only once the stack has an address
-			return srv.HTTPS(ctx)
-		}),
-		operator.PermanentFunc("http-redirect", func(ctx context.Context) error {
-			dcscmnet.WaitReady(ctx)
-			return srv.Redirect(ctx)
-		}),
-	}
+	opt.Extra = append(slices.Clone(opt.Extra), access.Commands()...)
+	return opt
 }
 
 // heartbeatLoop is a supervised placeholder service: it periodically polls for
