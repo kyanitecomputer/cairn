@@ -4,6 +4,7 @@
 package net
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -29,6 +30,55 @@ var (
 	errNoMAC  = errors.New("net: no such MAC")
 	errMACOff = errors.New("net: the MAC stays off")
 )
+
+// macStart starts the MAC of a service before the service runs. It outlives
+// the service, so that a restart finds the MAC running and leaves it alone.
+type macStart struct {
+	scu   scu.Unit
+	index int
+	// begin starts the MAC after its reset, if the service does not.
+	begin func() error
+	// note takes each failure, and nil once the MAC runs after one.
+	note func(error)
+	// retryMin and retryMax bound the pause before the next try.
+	retryMin, retryMax time.Duration
+
+	done bool
+}
+
+// serve starts the MAC unless it has done so before, then runs the service. It
+// tries again until the MAC runs, and does not return the failures: the
+// supervisor gives up on everything after a few restarts, and a dead MAC must
+// not take the console and the other port along.
+func (m *macStart) serve(ctx context.Context, run func(context.Context) error) error {
+	failed := false
+	for pause := m.retryMin; !m.done; pause = min(pause*2, m.retryMax) {
+		err := m.try()
+		if err == nil {
+			m.done = true
+			break
+		}
+		failed = true
+		m.note(fmt.Errorf("start MAC%d: %w", m.index, err))
+		if err := sleep(ctx, pause); err != nil {
+			return err
+		}
+	}
+	if failed {
+		m.note(nil)
+	}
+	return run(ctx)
+}
+
+func (m *macStart) try() error {
+	if err := enableMAC(m.scu, m.index); err != nil {
+		return err
+	}
+	if m.begin == nil {
+		return nil
+	}
+	return m.begin()
+}
 
 // enableMAC takes MAC 1 or 2 out of reset with its clock running. It sleeps
 // between the steps, and lets others change the SCU meanwhile.

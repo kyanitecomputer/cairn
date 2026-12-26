@@ -4,14 +4,17 @@
 package net
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"src.kyanite.computer/aspeed-go/hal/scu"
+	"src.kyanite.computer/core/operator"
 )
 
 type scuWrite struct {
@@ -132,6 +135,93 @@ func TestEnableMACFails(t *testing.T) {
 		f.dead = true
 		if err := enableMAC(f.unit(), 1); !errors.Is(err, errMACOff) {
 			t.Errorf("dead SCU: %v", err)
+		}
+	})
+}
+
+// TestMACStart has MAC2 stay off twice. It is tried again after a pause, the
+// service runs once it is on, and a restart of the service does not reset it.
+func TestMACStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeSCU()
+		f.dead = true
+		begun, runs := 0, 0
+		stopped := errors.New("stopped")
+		run := func(context.Context) error {
+			if f.Read(scu.AST2500Base+0x04)&resetMAC2 != 0 {
+				t.Error("the service runs on a MAC that is off")
+			}
+			runs++
+			return stopped
+		}
+		var l Linker
+		m := macStart{
+			scu: f.unit(), index: 2, note: l.note, retryMin: time.Second, retryMax: 30 * time.Second,
+			begin: func() error { begun++; return nil },
+		}
+		go func() {
+			time.Sleep(2 * time.Second)
+			if !strings.Contains(l.State().Err, "start MAC2: net: the MAC stays off") {
+				t.Errorf("the link shows %q", l.State().Err)
+			}
+			f.mu.Lock()
+			f.dead = false
+			f.mu.Unlock()
+		}()
+		if err := m.serve(t.Context(), run); !errors.Is(err, stopped) {
+			t.Errorf("first start: %v", err)
+		}
+		if n := len(f.writes); n != 3*3 || begun != 1 || runs != 1 || l.State().Err != "" {
+			t.Errorf("%d writes, begun %d, runs %d, link %+v", n, begun, runs, l.State())
+		}
+		if err := m.serve(t.Context(), run); !errors.Is(err, stopped) {
+			t.Errorf("second start: %v", err)
+		}
+		if n := len(f.writes); n != 3*3 || begun != 1 || runs != 2 {
+			t.Errorf("after a restart: %d writes, begun %d, runs %d", n, begun, runs)
+		}
+	})
+}
+
+// TestMACStaysOff runs a port whose MAC never comes up under the supervisor
+// with the limits of the operator, next to another service.
+func TestMACStaysOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeSCU()
+		f.dead = true
+		var l Linker
+		m := macStart{scu: f.unit(), index: 2, note: l.note, retryMin: time.Second, retryMax: 30 * time.Second}
+		other := 0
+		cfg := operator.DefaultConfig()
+		cfg.Services = []operator.Service{
+			operator.PermanentFunc("link", func(ctx context.Context) error {
+				return m.serve(ctx, func(context.Context) error {
+					t.Error("the service runs on a MAC that is off")
+					return nil
+				})
+			}),
+			operator.PermanentFunc("other", func(ctx context.Context) error {
+				for sleep(ctx, time.Second) == nil {
+					other++
+				}
+				return ctx.Err()
+			}),
+		}
+		op, err := operator.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		if err := op.Run(ctx); ctx.Err() == nil {
+			t.Fatalf("the supervisor gave up: %v", err)
+		}
+		if other < 3500 {
+			t.Errorf("the other service ran %d s of an hour", other)
+		}
+		// 1, 2, 4, 8 and 16 s, then every 30 s.
+		if tries := len(f.writes) / 3; tries < 115 || tries > 125 {
+			t.Errorf("%d tries in an hour", tries)
 		}
 	})
 }

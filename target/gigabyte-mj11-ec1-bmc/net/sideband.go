@@ -96,7 +96,8 @@ type SidebandStatus struct {
 	LinkChanges uint64
 	// Other is what changed in the link status without a log line.
 	Other OtherChanges
-	// SendErr is the last failure to send a frame, until the next success.
+	// SendErr is the last failure to start the MAC or to send a frame, until the
+	// next success.
 	SendErr string
 	// Config is the manager's configuration.
 	Config ncsi.Config
@@ -160,7 +161,11 @@ func (s *Sideband) pump(buf []byte) {
 	}
 }
 
-func (s *Sideband) noteSend(err error) {
+func (s *Sideband) noteSend(err error) { s.note("ncsi: frame not sent", err) }
+
+// note records a problem and logs it when it is new, or with nil that the last
+// one is over.
+func (s *Sideband) note(problem string, err error) {
 	msg := ""
 	if err != nil {
 		msg = err.Error()
@@ -170,7 +175,7 @@ func (s *Sideband) noteSend(err error) {
 	s.sendErr = msg
 	s.mu.Unlock()
 	if changed && err != nil {
-		slog.Warn("ncsi: frame not sent", "err", err)
+		slog.Warn(problem, "err", err)
 	}
 }
 
