@@ -3,6 +3,7 @@ module src.kyanite.computer/cairn
 go 1.27.2
 
 require (
+	connectrpc.com/connect/v2 v2.2.0
 	github.com/soypat/lneto v0.4.1-0.20261222195253-4a1a0a057bc1
 	github.com/usbarmory/tamago v0.0.0-00010101000000-000000000000
 	golang.org/x/sys v0.51.0
@@ -18,7 +19,6 @@ require (
 
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.11-20260415201107-50325440f8f2.1 // indirect
-	connectrpc.com/connect/v2 v2.2.0 // indirect
 	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
