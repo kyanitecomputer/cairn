@@ -160,7 +160,6 @@ gone when it exits. It exists to develop and test what sits on top of the BMC,
 such as the Redfish validators and the web UI, without a board.
 
 ```bash
-# in a checkout next to core, redfish, scree and the other repositories of go.work
 go run ./target/sim -admin admin
 
 # or in a container
@@ -176,9 +175,8 @@ with the password of `$CAIRN_SIM_ADMIN_PASSWORD` or one typed on the terminal.
 Without it the sim behaves like the board: Redfish stays closed until you make
 an administrator with `user add`. `reboot` exits the sim.
 
-`GOWORK=off go run ./target/sim` does not work: `go.mod` does not list core,
-redfish, scree and the other Kyanite modules, as they come from the workspace
-(`go.work`, or the one that Dagger writes) until they are published.
+To build against local checkouts of core and the other modules, make a workspace
+(`go work init . ../core ...`); git ignores it.
 
 The web UI is on in the sim and needs its files, see "Build": export them and add
 `-tags facetui`, or use the container, which has them.
