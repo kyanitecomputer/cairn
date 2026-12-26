@@ -153,7 +153,8 @@ type Config struct {
 	// Sessions keeps the sessions, for a BMC whose other surfaces have some
 	// too. Nil means the handler has its own.
 	Sessions auth.SessionStore
-	// Chassis tells the power state of the host; nil reports none.
+	// Chassis is the host. Nil is a BMC without one, which has no
+	// ComputerSystem.
 	Chassis bmcdev.Chassis
 	// PowerControl offers ComputerSystem.Reset, which drives Chassis. A
 	// target turns it on when its driver does what it says.

@@ -138,7 +138,7 @@ func (p *provider) GetChassis(_ context.Context, prm server.Params) (*gen.Chassi
 		EnvironmentMetrics: odata.Link(base + "/EnvironmentMetrics"),
 		Links: &gen.ChassisLinks{
 			ManagedBy:       []odata.Link{managerLink},
-			ComputerSystems: []odata.Link{systemLink},
+			ComputerSystems: p.systems(),
 		},
 	}, nil
 }
@@ -197,12 +197,25 @@ func (p *provider) GetEnvironmentMetrics(_ context.Context, prm server.Params) (
 
 // --- ComputerSystem -----------------------------------------------------------
 
+// hasSystem is whether id names the host. A BMC without one has no system.
+func (p *provider) hasSystem(id string) bool { return p.cfg.Chassis != nil && id == systemID }
+
+func (p *provider) systems() []odata.Link {
+	if p.cfg.Chassis == nil {
+		return nil
+	}
+	return []odata.Link{systemLink}
+}
+
 func (p *provider) ListComputerSystem(context.Context) ([]string, error) {
-	return []string{"/redfish/v1/Systems/" + systemID}, nil
+	if p.cfg.Chassis == nil {
+		return []string{}, nil
+	}
+	return []string{string(systemLink)}, nil
 }
 
 func (p *provider) GetComputerSystem(_ context.Context, prm server.Params) (*gen.ComputerSystem, error) {
-	if prm.Get("ComputerSystemId") != systemID {
+	if !p.hasSystem(prm.Get("ComputerSystemId")) {
 		return nil, nil
 	}
 	id := p.cfg.Identity
@@ -243,7 +256,7 @@ func (p *provider) PatchComputerSystem(ctx context.Context, prm server.Params, p
 // Chassis interface has are offered: on, and off at once. It cannot ask the
 // host to shut down, and it has no restart.
 func (p *provider) ResetComputerSystem(ctx context.Context, prm server.Params, params *gen.ComputerSystemResetParameters) (*server.ActionResult, error) {
-	if prm.Get("ComputerSystemId") != systemID {
+	if !p.hasSystem(prm.Get("ComputerSystemId")) {
 		return nil, notFound(prm)
 	}
 	rt := gen.ResourceResetTypeForceRestart
@@ -300,7 +313,7 @@ func (p *provider) GetManager(_ context.Context, prm server.Params) (*gen.Manage
 			ActiveSoftwareImage: fw,
 			SoftwareImages:      []odata.Link{fw},
 			ManagerForChassis:   []odata.Link{"/redfish/v1/Chassis/" + chassisID},
-			ManagerForServers:   []odata.Link{systemLink},
+			ManagerForServers:   p.systems(),
 		},
 	}
 	if p.cfg.Restart != nil {

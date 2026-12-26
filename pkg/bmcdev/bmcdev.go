@@ -2,7 +2,7 @@
 // shared by cairn's target-independent services.
 //
 // The concrete management driver (per hardware platform, e.g.
-// target/ast2700-dcscm-evb) drives the vendor GPIO/PMBus/I2C fabric and
+// platform/ast2500) drives the vendor GPIO/PMBus/I2C fabric and
 // implements [Chassis]; the shared services depend only on this interface and
 // the value types here, so they contain no platform detail. This mirrors the
 // role vein's pkg/switchdev plays for the switch data plane: cairn manages a
