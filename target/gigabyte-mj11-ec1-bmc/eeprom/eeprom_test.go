@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"testing"
 
@@ -330,6 +331,34 @@ func TestReportListsEveryEntry(t *testing.T) {
 				if !strings.Contains(out, w) {
 					t.Errorf("report lacks %q:\n%s", w, out)
 				}
+			}
+		})
+	}
+}
+
+func TestIdentity(t *testing.T) {
+	onlyShared := image(1 << 15)
+	copy(onlyShared, skutest.Image(skutest.XML("", skutest.SharedMAC), 4096))
+	broken := image(1 << 15)
+	broken[0] ^= 0xff
+	for name, tt := range map[string]struct {
+		r            io.ReaderAt
+		mac, shared  string
+		serial       string
+		unique, fail bool
+	}{
+		"whole":                {&wrapping{data: image(1 << 15)}, skutest.DedicatedMAC, skutest.SharedMAC, secretSerial, true, false},
+		"only the shared port": {&wrapping{data: onlyShared}, "00:00:00:00:00:00", skutest.SharedMAC, secretSerial, false, false},
+		"no SKU image":         {&wrapping{data: broken}, "00:00:00:00:00:00", "00:00:00:00:00:00", secretSerial, false, true},
+		"no EEPROM":            {&wrapping{err: errors.New("no bus")}, "00:00:00:00:00:00", "00:00:00:00:00:00", "", false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, err := eeprom.New(tt.r).Read()
+			if mac, shared := net.HardwareAddr(f.MAC[:]).String(), net.HardwareAddr(f.SharedMAC[:]).String(); mac != tt.mac || shared != tt.shared {
+				t.Errorf("addresses %s and %s, want %s and %s", mac, shared, tt.mac, tt.shared)
+			}
+			if f.SerialNumber != tt.serial || (f.Unique != "") != tt.unique || (err != nil) != tt.fail {
+				t.Errorf("facts %+v, %v", f, err)
 			}
 		})
 	}

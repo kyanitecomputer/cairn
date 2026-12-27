@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (c) The Kyanite Authors
 
-// Package chassis is the chassis driver of the MJ11-EC1 BMC, the
-// implementation of pkg/bmcdev.Chassis for the board. It reads whether the
-// host has power and cannot switch it yet.
+// Package chassis follows the power of a host that has an input for it. It
+// cannot switch the host.
 package chassis
 
 import (
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
+	"src.kyanite.computer/core/operator"
 	"src.kyanite.computer/core/telemetry/keys"
 )
 
@@ -49,7 +49,8 @@ type Config struct {
 	// Settle is how long the input must keep a level that differs from the
 	// known state.
 	Settle time.Duration
-	// Log receives the changes. The default is the default logger.
+	// Log receives the changes. The default is the default logger at the time
+	// of [Driver.Run].
 	Log *slog.Logger
 }
 
@@ -67,13 +68,10 @@ func (c *Config) Normalize() error {
 	if c.Settle <= 0 {
 		c.Settle = defaultSettle
 	}
-	if c.Log == nil {
-		c.Log = slog.Default()
-	}
 	return nil
 }
 
-// Driver is the chassis of the MJ11-EC1.
+// Driver follows the power of a host.
 type Driver struct {
 	cfg   Config
 	state atomic.Uint32 // a bmcdev.PowerState
@@ -81,16 +79,18 @@ type Driver struct {
 
 var _ bmcdev.Chassis = (*Driver)(nil)
 
-// New returns the driver with the level that the input has now. It does not
-// wait for a second look, as it runs before the interrupts are served:
-// [Driver.Run] takes that and corrects the state.
+// New returns the driver. It does not look at the input: the state is unknown
+// until [Driver.Run] runs.
 func New(cfg Config) (*Driver, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}
-	d := &Driver{cfg: cfg}
-	d.state.Store(uint32(d.level()))
-	return d, nil
+	return &Driver{cfg: cfg}, nil
+}
+
+// Services returns the service that follows the host.
+func (d *Driver) Services() []operator.Service {
+	return []operator.Service{operator.PermanentFunc("chassis", d.Run)}
 }
 
 // Model returns the board model.
@@ -104,9 +104,16 @@ func (*Driver) SetPower(bool) error { return bmcdev.ErrPowerUnsupported }
 
 // Run follows the power state and logs its changes until ctx ends.
 func (d *Driver) Run(ctx context.Context) error {
+	log := d.cfg.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	if first := d.level(); d.state.CompareAndSwap(uint32(bmcdev.PowerUnknown), uint32(first)) {
+		log.LogAttrs(ctx, slog.LevelInfo, "host power is "+first.String(), slog.String(keys.Component, "chassis"))
+	}
 	t := time.NewTicker(d.cfg.Poll)
 	defer t.Stop()
-	changes := changeLog{log: d.cfg.Log}
+	changes := changeLog{log: log}
 	for {
 		select {
 		case <-ctx.Done():

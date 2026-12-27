@@ -37,8 +37,8 @@ one above it. Vein has the same split.
 ## Adding a board
 
 1. Create `target/<board>/main.go`, which fills in a `cairn.Config` and calls `cairn.Main`.
-   The [AST2700 board](../target/ast2700-dcscm-evb/main.go) shows how. The MJ11 still starts its services by
-   hand and is being moved over.
+   The [MJ11-EC1](../target/gigabyte-mj11-ec1-bmc/main.go) has most parts,
+   the [AST2700 board](../target/ast2700-dcscm-evb/main.go) few.
 2. If its chip is new, implement `cairn.Platform` in `platform/<chip>/`.
 3. Add it to `targets` in `.dagger/main.go`, with its GOARCH, link address and tags.
 

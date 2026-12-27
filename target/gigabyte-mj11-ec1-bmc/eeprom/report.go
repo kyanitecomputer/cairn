@@ -6,6 +6,7 @@ package eeprom
 import (
 	"fmt"
 	"io"
+	"net"
 	"strings"
 
 	"src.kyanite.computer/cairn/pkg/fru"
@@ -93,7 +94,7 @@ func reportEntry(w io.Writer, e sku.Entry) {
 func nic(w io.Writer, name string, n sku.NIC) {
 	switch {
 	case n.Valid():
-		fmt.Fprintf(w, "        %s (%s): %s\n", name, clean(n.Mode), sku.FormatMAC(n.MAC))
+		fmt.Fprintf(w, "        %s (%s): %s\n", name, clean(n.Mode), net.HardwareAddr(n.MAC[:]))
 	case n.Err != nil:
 		fmt.Fprintf(w, "        %s (%s): unusable MAC (%v)\n", name, clean(n.Mode), n.Err)
 	default:

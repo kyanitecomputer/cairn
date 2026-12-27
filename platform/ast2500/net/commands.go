@@ -1,9 +1,6 @@
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-// Copyright (c) The Kyanite Authors
-
 //go:build tamago
 
-package console
+package net
 
 import (
 	"errors"
@@ -14,10 +11,29 @@ import (
 	"strings"
 	"time"
 
+	"src.kyanite.computer/cairn/pkg/bmccmd"
+	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/core/console"
-
-	mjnet "src.kyanite.computer/cairn/platform/ast2500/net"
 )
+
+// Interfaces describes the management port to Redfish.
+func (n *Net) Interfaces() []redfishbmc.Interface {
+	return []redfishbmc.Interface{n.Status().Interface("eth0")}
+}
+
+// Sections returns the topics for the show command.
+func (n *Net) Sections() []bmccmd.Section {
+	return []bmccmd.Section{{Name: "net", Help: "management ports", Text: func() string { return n.Status().Format() }}}
+}
+
+// Commands returns the commands for the console.
+func (n *Net) Commands() []console.Command {
+	cmds := []console.Command{n.netCommand()}
+	if n.side != nil {
+		cmds = append(cmds, n.ncsiCommand())
+	}
+	return cmds
+}
 
 const (
 	pingCount   = 3
@@ -27,17 +43,9 @@ const (
 
 const netUsage = "usage: net [status|scan|ping <ip>|arp <ip>|phy <addr> <reg> [value]]"
 
-// netText renders the status of the management port, or why there is none.
-func netText(n *mjnet.Net) string {
-	if n == nil {
-		return "network not started"
-	}
-	return n.Status().Format()
-}
-
-// netCmd implements net: status of the management port and bring-up tools for
+// netCommand implements net: status of the management port and bring-up tools for
 // its PHY and link.
-func netCmd(n *mjnet.Net) console.Command {
+func (n *Net) netCommand() console.Command {
 	return console.Command{
 		Name: "net",
 		Help: "net [status|scan|ping|arp|phy] — management port (MAC2)",
@@ -48,15 +56,12 @@ func netCmd(n *mjnet.Net) console.Command {
 			return nil
 		},
 		Run: func(args []string) (string, error) {
-			if n == nil {
-				return "network not started", nil
-			}
 			if len(args) == 0 {
-				return netText(n), nil
+				return n.Status().Format(), nil
 			}
 			switch args[0] {
 			case "status":
-				return netText(n), nil
+				return n.Status().Format(), nil
 			case "scan":
 				return netScan(n)
 			case "ping":
@@ -71,7 +76,7 @@ func netCmd(n *mjnet.Net) console.Command {
 	}
 }
 
-func netScan(n *mjnet.Net) (string, error) {
+func netScan(n *Net) (string, error) {
 	found, err := n.Scan()
 	var b strings.Builder
 	for _, e := range found {
@@ -94,7 +99,7 @@ func parseAddr(args []string) (netip.Addr, error) {
 	return addr, nil
 }
 
-func netPing(n *mjnet.Net, args []string) (string, error) {
+func netPing(n *Net, args []string) (string, error) {
 	addr, err := parseAddr(args)
 	if err != nil {
 		return "", err
@@ -114,7 +119,7 @@ func netPing(n *mjnet.Net, args []string) (string, error) {
 	return b.String(), nil
 }
 
-func netARP(n *mjnet.Net, args []string) (string, error) {
+func netARP(n *Net, args []string) (string, error) {
 	addr, err := parseAddr(args)
 	if err != nil {
 		return "", err
@@ -127,7 +132,7 @@ func netARP(n *mjnet.Net, args []string) (string, error) {
 }
 
 // netPHY reads or writes a Clause 22 register of a PHY, in hex.
-func netPHY(n *mjnet.Net, args []string) (string, error) {
+func netPHY(n *Net, args []string) (string, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return "usage: net phy <addr> <reg> [value]  (hex, addr 0-31, reg 0-31)", nil
 	}
@@ -153,4 +158,36 @@ func netPHY(n *mjnet.Net, args []string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("phy %d reg %02x = %04x", addr, reg, v), nil
+}
+
+const ncsiUsage = "usage: ncsi [status|rescan]"
+
+// ncsiCommand implements ncsi: what the NC-SI manager found behind MAC1 and what
+// it does.
+func (n *Net) ncsiCommand() console.Command {
+	return console.Command{
+		Name: "ncsi",
+		Help: "ncsi [status|rescan] — NC-SI sideband to the host NIC (MAC1): package, channel, link, NIC version and capabilities, filters, AENs",
+		Complete: func(prev []string, _ string) []string {
+			if len(prev) == 0 {
+				return []string{"status", "rescan"}
+			}
+			return nil
+		},
+		Run: func(args []string) (string, error) {
+			return ncsiRun(n, args), nil
+		},
+	}
+}
+
+func ncsiRun(n *Net, args []string) string {
+	sb := n.Sideband()
+	switch {
+	case len(args) == 0 || args[0] == "status":
+		return sb.Status().Format()
+	case args[0] == "rescan":
+		sb.Rescan()
+		return "probing the NIC again"
+	}
+	return ncsiUsage
 }

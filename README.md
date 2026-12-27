@@ -23,7 +23,7 @@ It is the management half of [Kyanite](https://github.com/kyanitecomputer).
 | Ethernet with DHCP | yes | yes |
 | Settings survive a restart | yes | yes |
 | Redfish over HTTPS | yes | yes, not yet tried on the board |
-| SSH | no | yes |
+| SSH | yes | yes |
 | Host power | shows the state | no |
 | Sensors | supply rails and the CPU fan | no |
 | Web UI | off by default, little more than signing in | no |

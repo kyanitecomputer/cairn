@@ -22,11 +22,14 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmccmd"
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
+	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/cryptopolicy"
@@ -56,6 +59,9 @@ type Config struct {
 	Network Network
 	// Host is the computer that the BMC manages.
 	Host bmcdev.Chassis
+	// Control has the sensors, in groups. The platform has to be a
+	// [Measurer] for them.
+	Control []Control
 	// WeakKeys says that earlier images for this board made predictable keys.
 	// They are deleted once, see package weakkeys.
 	WeakKeys bool
@@ -92,8 +98,24 @@ type Board struct {
 	Chassis gen.ChassisType
 }
 
+// Control is a group of sensors that are read one after the other. A slow one,
+// such as a fan that may stand still, belongs into a group of its own.
+type Control struct {
+	// Name is the name of the service that reads them.
+	Name    string
+	Sensors []Sensor
+}
+
+// Sensor is a sensor and what its value means.
+type Sensor struct {
+	control.Sensor
+	// Limits are in volts, turns per minute or degrees Celsius.
+	Limits sensor.Limits
+}
+
 // Platform is what a chip gives to every board that has it. It may also be a
-// [Restarter] and have [Services], [Commands] and [Sections].
+// [Starter], a [Restarter], a [Measurer] and more, and have [Services],
+// [Commands] and [Sections].
 type Platform interface {
 	// Name names the chip.
 	Name() string
@@ -117,6 +139,35 @@ type Restarter interface {
 	Restart()
 }
 
+// Starter is a [Platform] with something to do before anything else.
+type Starter interface {
+	// Start runs first. There is no log yet.
+	Start()
+	// Report logs what Start did and found. Long texts go to w.
+	Report(w io.Writer)
+}
+
+// Measurer is a [Platform] that can read sensors.
+type Measurer interface {
+	// Measure starts what the sensors need. The driver is used for them only.
+	Measure(sensors []control.Sensor) (control.Driver, error)
+}
+
+// Unique is a [Platform] whose chips can be told apart.
+type Unique interface {
+	// MAC returns an address that only this chip has, and false if it cannot
+	// tell.
+	MAC() (mac [6]byte, ok bool)
+}
+
+// Vitals is a [Platform] that knows more for show system.
+type Vitals interface {
+	// Boot says which start this is and why the BMC started.
+	Boot() string
+	// CPUIdle is how long the CPU was idle since then.
+	CPUIdle() time.Duration
+}
+
 // Store opens the store of the board. It may also have [Services], [Commands]
 // and [Sections].
 type Store interface {
@@ -124,15 +175,18 @@ type Store interface {
 }
 
 // Identity reads what the unit says about itself. After an error the facts that
-// it could still tell hold.
+// it could still tell hold. It may also have [Commands] and [Sections].
 type Identity interface {
 	Read() (Facts, error)
 }
 
 // Facts are what is known about one unit. Each may be missing.
 type Facts struct {
-	// MAC is the address of the management port.
-	MAC                                [6]byte
+	// MAC is the address of the management port, and SharedMAC that of the
+	// one that is shared with the host.
+	MAC, SharedMAC [6]byte
+	// Manufacturer and Model replace those of the [Board] in Redfish.
+	Manufacturer, Model                string
 	PartNumber, SerialNumber, AssetTag string
 	// Unique is something that no other unit has and that never changes. The
 	// UUIDs of the BMC come from it.
@@ -149,6 +203,14 @@ type Network interface {
 type NetworkConfig struct {
 	Hostname string
 	MAC      [6]byte
+	// SharedMAC is the address of the port that is shared with the host, zero
+	// if the unit does not say.
+	SharedMAC [6]byte
+	// Interface names the port to use, one of the MgmtInterfaces of the
+	// board's defaults.
+	Interface string
+	// Static is the address to use when there is no DHCP server.
+	Static netip.Prefix
 }
 
 // Link is a network that runs. It may also have [Services], [Commands] and
@@ -184,6 +246,11 @@ func (c *Config) Normalize() error {
 	}
 	if c.Ports.HTTPS < 0 || c.Ports.HTTPS > 65535 {
 		return fmt.Errorf("%w: port %d", ErrConfig, c.Ports.HTTPS)
+	}
+	for i := range c.Control {
+		if err := c.Control[i].normalize(c.Platform); err != nil {
+			return err
+		}
 	}
 	if c.Board.Chassis == "" {
 		c.Board.Chassis = gen.ChassisTypeOther

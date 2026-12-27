@@ -25,11 +25,15 @@ func (b *BMC) newShell(local bool) (*console.Shell, error) {
 	cfg := bmccmd.DefaultConfig()
 	cfg.Cfg, cfg.Persistent, cfg.Chassis = b.settings, b.kept, b.cfg.Host
 	cfg.Sections = []bmccmd.Section{
-		bmccmd.System(func() bmccmd.SystemInfo {
-			return bmccmd.SystemInfo{Hostname: b.settings.Hostname(), Chassis: b.cfg.Host, Start: b.start}
-		}),
+		bmccmd.System(b.systemInfo),
 		{Name: "state", Help: "state of the BMC and what is wrong", Text: func() string { return stateText(b.bmc.Status()) }},
 		bmccmd.Tree(func() supervise.Tree { return b.op.Tree() }),
+	}
+	if len(b.sensors) > 0 {
+		cfg.Sections = append(cfg.Sections, bmccmd.Sensors(b.readings))
+	}
+	if b.feeder != nil {
+		cfg.Commands = append(cfg.Commands, b.watchdogCommand())
 	}
 	for _, p := range b.parts() {
 		if p, ok := p.(Sections); ok {
@@ -41,11 +45,43 @@ func (b *BMC) newShell(local bool) (*console.Shell, error) {
 	}
 	if local {
 		cfg.Commands = append(cfg.Commands, b.redfish.Commands()...)
+		cfg.Commands = append(cfg.Commands, b.labCommands()...)
 	}
 	if b.canRestart() {
 		cfg.Reset = func() { b.restartNow("console") }
 	}
 	return bmccmd.NewShell(cfg)
+}
+
+func (b *BMC) systemInfo() bmccmd.SystemInfo {
+	i := bmccmd.SystemInfo{Hostname: b.settings.Hostname(), Chassis: b.cfg.Host, Start: b.start}
+	if v, ok := b.cfg.Platform.(Vitals); ok {
+		i.Boot, i.CPUIdle = v.Boot(), v.CPUIdle
+	}
+	return i
+}
+
+// watchdogCommand implements wdt: the state of the watchdog and its feeder.
+func (b *BMC) watchdogCommand() console.Command {
+	return console.Command{
+		Name: "wdt",
+		Help: "wdt — watchdog status and what feeds it",
+		Run: func([]string) (string, error) {
+			t, st := b.cfg.Platform.Watchdog(), b.feeder.Stats()
+			out := "watchdog: "
+			if t, ok := t.(interface{ Remaining() time.Duration }); ok {
+				out += t.Remaining().Round(time.Millisecond).String() + " left of "
+			}
+			out += fmt.Sprintf("%s, %d kicks, %d withheld", t.Timeout(), st.Kicks, st.Withheld)
+			if st.Stalled {
+				out += ", the supervisor loop stopped: no longer kicking"
+			}
+			if !st.LastKick.IsZero() {
+				out += fmt.Sprintf(", last kick %s ago", time.Since(st.LastKick).Round(time.Millisecond))
+			}
+			return out, nil
+		},
+	}
 }
 
 // runShell runs the shell until ctx ends. The shell waits for a key whatever ctx

@@ -4,7 +4,9 @@
 package cairn
 
 import (
+	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +22,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/pwprompt"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishunit"
+	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/cairn/pkg/weakkeys"
 	"src.kyanite.computer/core/auth"
 	"src.kyanite.computer/core/cfgstore"
@@ -49,6 +52,7 @@ const (
 	partBus      = "bus"
 	partKeys     = "keys"
 	partNetwork  = "network"
+	partSensors  = "sensors"
 )
 
 // Main runs the BMC. It does not return on a board.
@@ -77,6 +81,8 @@ type BMC struct {
 	states *busview.Publisher // nil without a bus
 
 	link    Link // nil without a network
+	sensors []*sensor.Monitor
+	feeder  *watchdog.Feeder // nil without a watchdog
 	redfish *redfishunit.Unit
 	op      *operator.Operator
 }
@@ -88,6 +94,10 @@ func New(cfg Config) (*BMC, error) {
 		return nil, err
 	}
 	b := &BMC{cfg: cfg, start: time.Now(), tty: cfg.Platform.Console(), logs: redfishbmc.NewLogbook(0)}
+	starter, _ := cfg.Platform.(Starter)
+	if starter != nil {
+		starter.Start()
+	}
 
 	logCfg := telemetry.DefaultConfig()
 	logCfg.ServiceName = "cairn"
@@ -98,6 +108,9 @@ func New(cfg Config) (*BMC, error) {
 	}
 	info := banner.Current(cfg.Board.Manufacturer+" "+cfg.Board.Model, cfg.Platform.Name())
 	banner.Header(b.logger.Console(), info)
+	if starter != nil {
+		starter.Report(b.logger.Console())
+	}
 
 	facts, identityErr := b.identify()
 	storeErr := b.openStore()
@@ -118,12 +131,13 @@ func New(cfg Config) (*BMC, error) {
 	b.report(partIdentity, identityErr)
 	b.report(partStore, storeErr)
 	b.report(partBus, busErr)
+	b.report(partSensors, b.startSensors())
 
 	keyErr := b.checkKeys()
 	b.report(partKeys, errors.Join(keyErr, b.cfg.Platform.Entropy()))
 	// Keys that anyone can compute are worse than no network.
 	if cfg.Network != nil && keyErr == nil {
-		b.report(partNetwork, b.startNetwork())
+		b.report(partNetwork, b.startNetwork(facts))
 	} else {
 		b.bmc.Up(partNetwork)
 	}
@@ -166,12 +180,25 @@ func (b *BMC) report(part string, err error) {
 	b.bmc.Raise(bmcstate.Problem{Part: part, Text: err.Error()})
 }
 
-// identify reads what this unit says about itself.
+// identify reads what this unit says about itself. The chip fills in what the
+// unit does not tell.
 func (b *BMC) identify() (Facts, error) {
-	if b.cfg.Identity == nil {
-		return Facts{}, nil
+	var f Facts
+	var err error
+	if b.cfg.Identity != nil {
+		f, err = b.cfg.Identity.Read()
 	}
-	return b.cfg.Identity.Read()
+	if u, ok := b.cfg.Platform.(Unique); ok && f.MAC == ([6]byte{}) {
+		if f.MAC, ok = u.MAC(); !ok {
+			slog.Warn("neither the board nor its chip has an address, using one that others may have")
+			return f, err
+		}
+	}
+	if f.Unique == "" && f.MAC != ([6]byte{}) {
+		// Not the address in use, which can be changed.
+		f.Unique = hex.EncodeToString(f.MAC[:])
+	}
+	return f, err
 }
 
 // openStore opens the store of the board, or one in RAM in its place and says
@@ -223,7 +250,7 @@ func (b *BMC) startBus() error {
 // startState starts the state of the BMC.
 func (b *BMC) startState() error {
 	cfg := bmcstate.DefaultConfig()
-	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork}
+	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork, partSensors}
 	cfg.Reset = func(bmcstate.Reason) {
 		b.logger.Flush()
 		if r, ok := b.cfg.Platform.(Restarter); ok {
@@ -266,8 +293,11 @@ func (b *BMC) checkKeys() error {
 	return nil
 }
 
-func (b *BMC) startNetwork() error {
-	link, err := b.cfg.Network.Start(NetworkConfig{Hostname: b.settings.Hostname(), MAC: b.settings.MgmtMAC()})
+func (b *BMC) startNetwork(facts Facts) error {
+	link, err := b.cfg.Network.Start(NetworkConfig{
+		Hostname: b.settings.Hostname(), MAC: b.settings.MgmtMAC(), SharedMAC: facts.SharedMAC,
+		Interface: b.settings.MgmtInterface(), Static: b.settings.MgmtIP(),
+	})
 	if err != nil {
 		return err
 	}
@@ -301,7 +331,7 @@ func (b *BMC) newRedfish(facts Facts) error {
 func (b *BMC) describe(facts Facts) redfishbmc.Config {
 	c := redfishbmc.DefaultConfig()
 	c.Identity = redfishbmc.Identity{
-		Manufacturer: b.cfg.Board.Manufacturer, Model: b.cfg.Board.Model,
+		Manufacturer: cmp.Or(facts.Manufacturer, b.cfg.Board.Manufacturer), Model: cmp.Or(facts.Model, b.cfg.Board.Model),
 		PartNumber: facts.PartNumber, SerialNumber: facts.SerialNumber, AssetTag: facts.AssetTag,
 	}
 	if facts.Unique != "" {
@@ -368,12 +398,17 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 	}
 	if t := b.cfg.Platform.Watchdog(); t != nil {
 		// It is fed only while the supervisor loop goes round.
-		feeder, err := watchdog.New(watchdog.Config{Timer: t, Pulse: watchdog.PulseFunc(func() uint64 { return b.op.Ticks() })})
+		var err error
+		b.feeder, err = watchdog.New(watchdog.Config{Timer: t, Pulse: watchdog.PulseFunc(func() uint64 { return b.op.Ticks() })})
 		if err != nil {
 			return nil, err
 		}
-		svcs = append(svcs, operator.Permanent(feeder))
+		svcs = append(svcs, operator.Permanent(b.feeder))
 	}
+	for i, m := range b.sensors {
+		add(b.cfg.Control[i].Name, m.Run)
+	}
+	svcs = append(svcs, b.labServices()...)
 	add("state", b.bmc.Run)
 	if b.plane != nil {
 		svcs = append(svcs, operator.Permanent(b.plane.Service()))
@@ -418,6 +453,9 @@ func (b *BMC) parts() []any {
 	}
 	if b.cfg.Host != nil {
 		ps = append(ps, b.cfg.Host)
+	}
+	if b.cfg.Identity != nil {
+		ps = append(ps, b.cfg.Identity)
 	}
 	return ps
 }

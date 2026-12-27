@@ -10,9 +10,8 @@ require (
 	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
 	src.kyanite.computer/aspeed-go v0.0.0-20261226112955-8ece443be73a
-	src.kyanite.computer/core v0.0.0-20261227091514-1f00ff6d621d
+	src.kyanite.computer/core v0.0.0-20261227141949-122dab830160
 	src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170
-	src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1
 	src.kyanite.computer/redfish v0.0.0-20261225152540-ca0394563bd9
 	src.kyanite.computer/schema/gen/go v0.0.0-20261227105351-4279c764cbd3
 	src.kyanite.computer/scree v0.0.0-20261225152653-db10a46eca59
@@ -35,6 +34,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
+	src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1 // indirect
 	src.kyanite.computer/scree/jetstream v0.0.0-20261224221030-096490ba59d0 // indirect
 )
 
