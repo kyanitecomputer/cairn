@@ -35,6 +35,7 @@
 //	dagger call image --bmc-pb ../bmc-pb --silicon a1 export --path ./out
 //	dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 //	dagger call smoke                                  # boot the MJ11 image in femu
+//	dagger call smoke --target ast2700-dcscm-evb       # the same for the AST2700
 //	dagger call sim --password env://CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
 //	                                                   # the host simulator on https://localhost:8443
 //
@@ -116,7 +117,7 @@ const (
 	fstartImage     = "docker.io/library/rust:slim-trixie"
 	sourceDateEpoch = "1735689600"
 
-	// femu, the emulator the smoke test boots the fstart image in.
+	// femu, the emulator the smoke test boots the images in.
 	femuGit = "https://github.com/ArthurHeymans/femu"
 	femuRef = "289bfc859fbb09fa3bbee596cf68d0264e5ec7fa" // main
 	// femuMaxInstructions bounds the smoke run, which boots twice. Unpacking
@@ -230,6 +231,8 @@ var targets = map[string]buildTarget{
 		goarch:   "arm64",
 		tags:     "linkcpuinit,ast2700dcscm",
 		text:     "0x404000000",
+
+		femuMachine: "ast2700",
 	},
 	// The ARM1176JZ-S is ARMv6 and has no VFP unit.
 	"gigabyte-mj11-ec1-bmc": {
@@ -979,8 +982,6 @@ func (m *Cairn) Image(
 	if outputName == "" {
 		outputName = "cairn_ast2700_a1.bin"
 	}
-	pb := "/build/bmc-pb/ast2700" + silicon
-
 	ctr := m.imageContainer(s, bmcPb)
 
 	// BootMCU firmware: use the prebuilt FMC when provided, else build from the
@@ -995,8 +996,15 @@ func (m *Cairn) Image(
 		ctr = m.bootMCU(ctr, firmware)
 	}
 
-	// cairn CA35 payload (TamaGo) → raw binary.
-	ctr = withELF(ctr.WithWorkdir("/build/cairn"), s, t, buildTags, "/out/cairn.elf").
+	return stitchA1(ctr, s, t, buildTags, imageSize, outputName).Sync(ctx)
+}
+
+// stitchA1 builds the payload of t in ctr, an imageContainer with the firmware of
+// the BootMCU, and stitches both and the prebuilts into an SPI flash image for A1
+// silicon. It returns everything in /out.
+func stitchA1(ctr *dagger.Container, s *sources, t buildTarget, buildTags, size, name string) *dagger.Directory {
+	const pb = "/build/bmc-pb/ast2700a1"
+	return withELF(ctr.WithWorkdir("/build/cairn"), s, t, buildTags, "/out/cairn.elf").
 		WithExec([]string{"llvm-objcopy", "-O", "binary", "/out/cairn.elf", "/out/cairn.raw.bin"}).
 		// Stitch the SPI flash image.
 		WithExec([]string{
@@ -1012,11 +1020,10 @@ func (m *Cairn) Image(
 			"--prebuilt", "7:" + pb + "/dp_fw.bin",
 			"--psp-payload", "/out/cairn.raw.bin",
 			"--psp-elf", "/out/cairn.elf",
-			"--size", imageSize,
-			"--output", "/out/" + outputName,
-		})
-
-	return ctr.Directory("/out").Sync(ctx)
+			"--size", size,
+			"--output", "/out/" + name,
+		}).
+		Directory("/out")
 }
 
 // Smoke boots a target's flash image in femu, saves a hostname to the flash
@@ -1026,7 +1033,8 @@ func (m *Cairn) Image(
 // third has the watchdog reset a stalled supervisor while the store is written,
 // and a fourth plays the fault-injection matrix (faultSteps): faults the
 // supervisor contains, a restart, a stalled supervisor loop that the watchdog
-// resets, and runtime crashes that leave a crash record.
+// resets, and runtime crashes that leave a crash record. What it does with the
+// AST2700 is at smokeAST2700.
 // It returns the console output.
 func (m *Cairn) Smoke(
 	ctx context.Context,
@@ -1072,16 +1080,22 @@ func (m *Cairn) Smoke(
 	if t.femuMachine == "" {
 		return "", fmt.Errorf("smoke: no femu machine for %s", target)
 	}
-	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
-	if err != nil {
-		return "", err
+	if lab && !t.lab {
+		return "", fmt.Errorf("smoke: %s has no fault injection", target)
 	}
-	out, err := m.fstartOut(ctx, s, t, withLab(t, "", lab), fstart)
+	s, err := resolveSources(ctx, revision, src, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet)
 	if err != nil {
 		return "", err
 	}
 	if femu == nil {
 		femu = dag.Git(femuGit).Commit(femuRef).Tree()
+	}
+	if t.fstartBoard == "" {
+		return m.smokeAST2700(ctx, s, t, femu)
+	}
+	out, err := m.fstartOut(ctx, s, t, withLab(t, "", lab), fstart)
+	if err != nil {
+		return "", err
 	}
 	// The synthetic SKU EEPROM gives MAC1 its own address, to tell the ports apart.
 	sku := m.base(s).
