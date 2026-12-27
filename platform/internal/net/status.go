@@ -11,14 +11,15 @@ import (
 	"time"
 
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
-	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
 	"src.kyanite.computer/dmtf/ncsi"
 )
 
-// SharedStatus is the state of the shared port, MAC1 behind the NIC of the
+// SharedStatus is the state of the shared port, a MAC behind the NIC of the
 // host.
 type SharedStatus struct {
-	MAC [6]byte
+	// Port is the name of the MAC, and MAC its address.
+	Port string
+	MAC  [6]byte
 	// Link is the LAN link of the NIC, as its NC-SI channel reports it.
 	Link     LinkState
 	Sideband SidebandStatus
@@ -37,6 +38,8 @@ type Status struct {
 
 	Shared *SharedStatus
 
+	// Port is the name of the MAC, and MAC its address.
+	Port string
 	MAC  [6]byte
 	Link LinkState
 	Addr AddrState
@@ -52,7 +55,7 @@ type Status struct {
 
 // newStatus returns the part of the status that the configuration decides.
 func newStatus(cfg Config) Status {
-	return Status{Mode: cfg.Mode, MAC: cfg.dedicatedMAC(), Fallback: cfg.Static}
+	return Status{Mode: cfg.Mode, Port: cfg.Hardware.Dedicated.Name, MAC: cfg.dedicatedMAC(), Fallback: cfg.Static}
 }
 
 // Format renders the status for a console, one fact per line. The address
@@ -82,7 +85,7 @@ func (s Status) Format() string {
 	}
 	fmt.Fprintf(&b, "Link:      %s\n", s.linkLine())
 	fmt.Fprintf(&b, "PHY:       %s\n", s.phyLine())
-	fmt.Fprintf(&b, "MAC:       %s (MAC2, RGMII)\n", stdnet.HardwareAddr(s.MAC[:]))
+	fmt.Fprintf(&b, "MAC:       %s (%s, RGMII)\n", stdnet.HardwareAddr(s.MAC[:]), s.Port)
 	if s.MACRunning {
 		f := s.Frames
 		fmt.Fprintf(&b, "TX:        %d frames, %d bytes, %d refused (ring full)\n", f.TxFrames, f.TxBytes, f.TxBusy)
@@ -108,13 +111,13 @@ func (sh *SharedStatus) format(b *strings.Builder, now time.Time) {
 			fmt.Fprintf(b, "NIC:       %s\n", FormatChannel(ci))
 		}
 	}
-	fmt.Fprintf(b, "MAC:       %s (MAC1, RMII, NC-SI)\n", stdnet.HardwareAddr(sh.MAC[:]))
+	fmt.Fprintf(b, "MAC:       %s (%s, RMII, NC-SI)\n", stdnet.HardwareAddr(sh.MAC[:]), sh.Port)
 	if sh.MACRunning {
 		f := sh.Frames
 		fmt.Fprintf(b, "TX:        %d frames, %d bytes, %d refused (ring full)\n", f.TxFrames, f.TxBytes, f.TxBusy)
 		fmt.Fprintf(b, "RX:        %d frames, %d bytes, %d bad, %d split, %d trimmed\n", f.RxFrames, f.RxBytes, f.RxErrors, f.RxSplit, f.RxTrimmed)
 	} else {
-		b.WriteString("Counters:  MAC1 not started\n")
+		fmt.Fprintf(b, "Counters:  %s not started\n", sh.Port)
 	}
 }
 
@@ -167,8 +170,8 @@ func (s Status) phyLine() string {
 		return "not found"
 	}
 	name := "unknown"
-	if s.Link.PHY.ID == rtl8211e.PHYID {
-		name = "RTL8211E"
+	if d, ok := phyDrivers[s.Link.PHY.ID]; ok {
+		name = d.name
 	}
 	return fmt.Sprintf("%s at MDIO address %d (id %08x)", name, s.Link.PHY.Addr, s.Link.PHY.ID)
 }

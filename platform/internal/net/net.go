@@ -13,16 +13,9 @@ import (
 	"time"
 
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
-	"src.kyanite.computer/aspeed-go/hal/mdio"
 	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
 	"src.kyanite.computer/core/netstack"
 	"src.kyanite.computer/core/operator"
-)
-
-// MAC indices of the two ports.
-const (
-	macIndex    = 2 // the dedicated port, RGMII with the RTL8211E
-	sidebandMAC = 1 // the shared port, RMII to the NC-SI sideband of the host NIC
 )
 
 // Net is the network of the management ports: the dedicated one, and the
@@ -68,26 +61,26 @@ func Start(cfg Config) (*Net, error) {
 		return nil, err
 	}
 
-	ring := ftgmac100.DMABytes
+	hw, ring := cfg.Hardware, ftgmac100.DMABytes
 	n := &Net{
 		cfg:   cfg,
-		nic:   newNIC(ftgmac100.AST2500MAC2, cfg.dedicatedMAC(), cfg.DMA[:ring]),
-		bus:   &phyBus{bus: mdio.MACBus{Base: ftgmac100.AST2500MAC2}},
+		nic:   newNIC(hw, hw.Dedicated, cfg.dedicatedMAC(), cfg.DMA[:ring]),
+		bus:   &phyBus{bus: hw.MDIO},
 		stack: stack,
 	}
 	n.link = NewLinker(cfg, n.bus.finder(cfg), n.nic)
-	n.start = macStart{index: macIndex, note: n.link.note, retryMin: cfg.RetryMin, retryMax: cfg.RetryMax}
+	n.start = macStart{port: hw.Dedicated, note: n.link.note, retryMin: cfg.RetryMin, retryMax: cfg.RetryMax}
 	var shared LinkSource = idleLink{}
 	nics := []*nic{n.nic}
 	devs := []frameDev{n.nic}
 	if cfg.Sideband {
-		n.nic1 = newNIC(ftgmac100.AST2500MAC1, cfg.NCSI.MAC, cfg.DMA[ring:2*ring])
+		n.nic1 = newNIC(hw, hw.Shared, cfg.NCSI.MAC, cfg.DMA[ring:2*ring])
 		if n.side, err = NewSideband(cfg.NCSI, n.nic1.SendOffsetEthFrame); err != nil {
 			return nil, err
 		}
 		n.nic1.SetControl(n.side.Deliver)
 		n.startShared = macStart{
-			index:    sidebandMAC,
+			port:     hw.Shared,
 			begin:    func() error { return n.nic1.SetLink(Link{SpeedMbps: 100, FullDuplex: true}) },
 			note:     func(err error) { n.side.note("ncsi: sideband not started", err) },
 			retryMin: cfg.RetryMin,
@@ -126,13 +119,13 @@ func (n *Net) Services() []operator.Service {
 	return svcs
 }
 
-// runLink releases MAC2 from reset, then serves the link. The reset sequence
+// runLink releases the dedicated MAC from reset, then serves the link. The reset sequence
 // sleeps, which needs the interrupt service of the operator to be running.
 func (n *Net) runLink(ctx context.Context) error {
 	return n.start.serve(ctx, n.link.Run)
 }
 
-// runSideband releases MAC1 from reset and starts it for the fixed link of
+// runSideband releases the shared MAC from reset and starts it for the fixed link of
 // the sideband, which RMII fixes at 100 Mbit/s full duplex, then serves the
 // NC-SI manager.
 func (n *Net) runSideband(ctx context.Context) error {
@@ -146,7 +139,7 @@ func (n *Net) Status() Status {
 	st.Active, st.Link, st.Addr = n.sel.Active(), n.link.State(), n.addr.State()
 	st.Frames, st.MACRunning, st.Now = frames, started, time.Now()
 	if n.side != nil {
-		sh := &SharedStatus{MAC: n.cfg.NCSI.MAC, Link: n.side.State(), Sideband: n.side.Status()}
+		sh := &SharedStatus{Port: n.cfg.Hardware.Shared.Name, MAC: n.cfg.NCSI.MAC, Link: n.side.State(), Sideband: n.side.Status()}
 		sh.Frames, sh.MACRunning = n.nic1.Stats()
 		st.Shared = sh
 	}
@@ -206,7 +199,7 @@ func (n *Net) Resolve(addr netip.Addr, timeout time.Duration) ([6]byte, error) {
 }
 
 // Scan reads the identifier of every MDIO address and returns the PHYs that
-// answer. It is a bring-up tool: the board's PHY address is not confirmed.
+// answer.
 func (n *Net) Scan() ([]rtl8211e.Entry, error) {
 	return rtl8211e.Scan(n.bus)
 }

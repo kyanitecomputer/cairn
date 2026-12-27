@@ -13,7 +13,6 @@ package ast2500
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -26,17 +25,16 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/gpio"
 	"src.kyanite.computer/aspeed-go/hal/hostbridge"
 	"src.kyanite.computer/aspeed-go/hal/pwmtach"
+	"src.kyanite.computer/aspeed-go/hal/spi"
 	"src.kyanite.computer/aspeed-go/reg"
 	"src.kyanite.computer/cairn"
 	"src.kyanite.computer/cairn/pkg/chassis"
 	"src.kyanite.computer/cairn/pkg/control"
-	"src.kyanite.computer/cairn/pkg/pollio"
 	"src.kyanite.computer/cairn/platform/ast2500/chipid"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlink"
 	"src.kyanite.computer/cairn/platform/ast2500/measure"
-	"src.kyanite.computer/cairn/platform/internal/watchdog"
-	"src.kyanite.computer/core/crashrec"
-	corewatchdog "src.kyanite.computer/core/watchdog"
+	"src.kyanite.computer/cairn/platform/internal/chip"
+	"src.kyanite.computer/cairn/platform/internal/flashidle"
 )
 
 // errMeasured reports a second group for the ADC or the tachometers.
@@ -51,7 +49,7 @@ type Config struct {
 	// ConsoleTee makes the runtime pass on everything it prints.
 	ConsoleTee func(func(byte))
 	// WatchdogTimeout is how long the BMC may stand still. The default is
-	// [watchdog.DefaultTimeout].
+	// 30 s.
 	WatchdogTimeout time.Duration
 	// MemoryLimit is the soft limit of the heap in bytes. The default is a
 	// quarter of what a board with 512 MiB has left.
@@ -63,15 +61,11 @@ type Config struct {
 
 // SoC is the chip.
 type SoC struct {
-	cfg   Config
-	tty   io.ReadWriter
-	gpios *gpio.Controller // the only one, as its lock covers all pins of a register
+	*chip.Chip
 
-	// Set by Start.
-	dog   *watchdog.Timer
-	links hostlink.Result
-	crash *crashrec.Store
-	prev  crashrec.Previous
+	cfg   Config
+	gpios *gpio.Controller // the only one, as its lock covers all pins of a register
+	links hostlink.Result  // set by Start
 
 	measured []control.Kind // the engines that Measure started
 
@@ -87,64 +81,57 @@ var _ interface {
 	cairn.Measurer
 	cairn.Unique
 	cairn.Vitals
+	cairn.Idler
 	cairn.Services
 	cairn.Commands
 } = (*SoC)(nil)
 
 // New returns the chip. It touches no hardware.
 func New(cfg Config) *SoC {
-	if cfg.WatchdogTimeout <= 0 {
-		cfg.WatchdogTimeout = watchdog.DefaultTimeout
-	}
 	if cfg.MemoryLimit <= 0 {
 		cfg.MemoryLimit = 106 << 20
 	}
-	return &SoC{cfg: cfg, tty: pollio.New(uart{}), gpios: gpio.New(gpio.DefaultConfig())}
+	return &SoC{
+		Chip: chip.New(chip.Hardware{
+			UART:     soc.UART5,
+			Watchdog: soc.WDT1,
+			Flash: flashidle.Flash{
+				Base: spi.AST2500FMCBase, Window: spi.AST2500FMCWindow, Filters: true,
+				Registers: reg.Memory{}, Memory: window{},
+			},
+			TakeReset: takeReset,
+			RNGError:  soc.RNGError,
+			SampleRNG: soc.SampleRNG,
+		}, chip.Config{
+			Retained: cfg.Retained, ConsoleTee: cfg.ConsoleTee,
+			WatchdogTimeout: cfg.WatchdogTimeout, MemoryLimit: cfg.MemoryLimit,
+		}),
+		cfg: cfg, gpios: gpio.New(gpio.DefaultConfig()),
+	}
 }
 
-// uart is UART5, the console of the chip. Writing to it goes past the runtime's
-// output, so that the log is not mistaken for the output of a crash.
-type uart struct{}
-
-func (uart) Rx() (byte, bool) { return soc.UART5.Rx() }
-func (uart) Write(b []byte)   { soc.UART5.Write(b) }
-
-// Start implements [cairn.Starter]. The watchdog is armed first, so that a hang
-// during the boot is caught, and the crash record next, so that a crash during
-// it is kept. The host loses its ways into the BMC before the store is read and
-// the network starts.
+// Start implements [cairn.Starter]. The host loses its ways into the BMC before
+// the store is read and the network starts.
 func (s *SoC) Start() {
-	s.dog = watchdog.Arm(soc.WDT1, s.cfg.WatchdogTimeout)
-	s.record()
+	s.Chip.Start()
 	s.links = hostlink.Setup(hostlink.Config{Bridges: hostbridge.DefaultConfig(), Open: s.cfg.OpenBridges})
 }
 
 // Name implements [cairn.Platform].
 func (*SoC) Name() string { return "ASPEED " + soc.Model() + " (ARM1176JZ-S)" }
 
-// Console implements [cairn.Platform].
-func (s *SoC) Console() io.ReadWriter { return s.tty }
-
-// Entropy implements [cairn.Platform].
-func (*SoC) Entropy() error { return soc.RNGError() }
-
-// Watchdog implements [cairn.Platform].
-func (s *SoC) Watchdog() corewatchdog.Timer { return s.dog }
-
-// MemoryLimit implements [cairn.Platform].
-func (s *SoC) MemoryLimit() int64 { return s.cfg.MemoryLimit }
-
 // MAC implements [cairn.Unique].
 func (*SoC) MAC() ([6]byte, bool) {
 	return chipid.MAC(reg.Read32(chipid.RegLow), reg.Read32(chipid.RegHigh))
 }
 
-// Boot implements [cairn.Vitals].
-func (s *SoC) Boot() string {
-	return fmt.Sprintf("#%d, reset by %s", s.crash.Boot(), resetWords(s.crash.Reset()))
+// Report implements [cairn.Starter].
+func (s *SoC) Report(w io.Writer) {
+	s.links.Log(slog.Default())
+	s.Chip.Report(w)
 }
 
-// CPUIdle implements [cairn.Vitals].
+// CPUIdle implements [cairn.Idler].
 func (*SoC) CPUIdle() time.Duration { return time.Duration(soc.IdleTime()) }
 
 // Measure implements [cairn.Measurer]. A group may have channels of the ADC or

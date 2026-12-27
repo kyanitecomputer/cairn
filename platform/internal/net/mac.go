@@ -12,8 +12,8 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/scu"
 )
 
-// SCU registers and bits of the two MACs (AST2500 datasheet v1.8, SCU04 and
-// SCU0C), and the waits that the note on SCU0C asks for.
+// SCU registers and bits of the two MACs of the AST2400 and AST2500 (AST2500
+// datasheet v1.8, SCU04 and SCU0C), and the waits that the note on SCU0C asks for.
 const (
 	scuClockStop = 0x0c
 
@@ -34,8 +34,7 @@ var (
 // macStart starts the MAC of a service before the service runs. It outlives
 // the service, so that a restart finds the MAC running and leaves it alone.
 type macStart struct {
-	scu   scu.Unit
-	index int
+	port Port
 	// begin starts the MAC after its reset, if the service does not.
 	begin func() error
 	// note takes each failure, and nil once the MAC runs after one.
@@ -59,7 +58,7 @@ func (m *macStart) serve(ctx context.Context, run func(context.Context) error) e
 			break
 		}
 		failed = true
-		m.note(fmt.Errorf("start MAC%d: %w", m.index, err))
+		m.note(fmt.Errorf("start %s: %w", m.port.Name, err))
 		if err := sleep(ctx, pause); err != nil {
 			return err
 		}
@@ -71,7 +70,7 @@ func (m *macStart) serve(ctx context.Context, run func(context.Context) error) e
 }
 
 func (m *macStart) try() error {
-	if err := enableMAC(m.scu, m.index); err != nil {
+	if err := m.port.Enable(); err != nil {
 		return err
 	}
 	if m.begin == nil {
@@ -80,9 +79,10 @@ func (m *macStart) try() error {
 	return m.begin()
 }
 
-// enableMAC takes MAC 1 or 2 out of reset with its clock running. It sleeps
-// between the steps, and lets others change the SCU meanwhile.
-func enableMAC(u scu.Unit, index int) error {
+// EnableMAC takes MAC 1 or 2 of an AST2400 or AST2500 out of reset with its
+// clock running. It sleeps between the steps, and lets others change the SCU
+// meanwhile.
+func EnableMAC(u scu.Unit, index int) error {
 	var reset, stop uint32
 	switch index {
 	case 1:

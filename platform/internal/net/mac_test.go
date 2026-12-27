@@ -38,6 +38,10 @@ func newFakeSCU() *fakeSCU {
 
 func (f *fakeSCU) unit() scu.Unit { return scu.Unit{Registers: f} }
 
+func (f *fakeSCU) mac2() Port {
+	return Port{Name: "MAC2", Enable: func() error { return EnableMAC(f.unit(), 2) }}
+}
+
 func (f *fakeSCU) Read(addr uint32) uint32 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -82,7 +86,7 @@ func TestEnableMAC(t *testing.T) {
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			f := newFakeSCU()
-			if err := enableMAC(f.unit(), tt.index); err != nil {
+			if err := EnableMAC(f.unit(), tt.index); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(f.writes, tt.want) {
@@ -105,7 +109,7 @@ func TestEnableMACSharesTheSCU(t *testing.T) {
 		var wg sync.WaitGroup
 		for index := 1; index <= 2; index++ {
 			wg.Go(func() {
-				if err := enableMAC(f.unit(), index); err != nil {
+				if err := EnableMAC(f.unit(), index); err != nil {
 					t.Error(err)
 				}
 			})
@@ -129,11 +133,11 @@ func TestEnableMACSharesTheSCU(t *testing.T) {
 func TestEnableMACFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeSCU()
-		if err := enableMAC(f.unit(), 3); !errors.Is(err, errNoMAC) || len(f.writes) != 0 {
+		if err := EnableMAC(f.unit(), 3); !errors.Is(err, errNoMAC) || len(f.writes) != 0 {
 			t.Errorf("MAC3: %v, writes %+v", err, f.writes)
 		}
 		f.dead = true
-		if err := enableMAC(f.unit(), 1); !errors.Is(err, errMACOff) {
+		if err := EnableMAC(f.unit(), 1); !errors.Is(err, errMACOff) {
 			t.Errorf("dead SCU: %v", err)
 		}
 	})
@@ -156,7 +160,7 @@ func TestMACStart(t *testing.T) {
 		}
 		var l Linker
 		m := macStart{
-			scu: f.unit(), index: 2, note: l.note, retryMin: time.Second, retryMax: 30 * time.Second,
+			port: f.mac2(), note: l.note, retryMin: time.Second, retryMax: 30 * time.Second,
 			begin: func() error { begun++; return nil },
 		}
 		go func() {
@@ -190,7 +194,7 @@ func TestMACStaysOff(t *testing.T) {
 		f := newFakeSCU()
 		f.dead = true
 		var l Linker
-		m := macStart{scu: f.unit(), index: 2, note: l.note, retryMin: time.Second, retryMax: 30 * time.Second}
+		m := macStart{port: f.mac2(), note: l.note, retryMin: time.Second, retryMax: 30 * time.Second}
 		other := 0
 		cfg := operator.DefaultConfig()
 		cfg.Services = []operator.Service{

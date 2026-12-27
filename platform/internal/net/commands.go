@@ -48,7 +48,7 @@ const netUsage = "usage: net [status|scan|ping <ip>|arp <ip>|phy <addr> <reg> [v
 func (n *Net) netCommand() console.Command {
 	return console.Command{
 		Name: "net",
-		Help: "net [status|scan|ping|arp|phy] — management port (MAC2)",
+		Help: "net [status|scan|ping|arp|phy] — management port (" + n.cfg.Hardware.Dedicated.Name + ")",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
 				return []string{"status", "scan", "ping", "arp", "phy"}
@@ -162,12 +162,12 @@ func netPHY(n *Net, args []string) (string, error) {
 
 const ncsiUsage = "usage: ncsi [status|rescan]"
 
-// ncsiCommand implements ncsi: what the NC-SI manager found behind MAC1 and what
+// ncsiCommand implements ncsi: what the NC-SI manager found and what
 // it does.
 func (n *Net) ncsiCommand() console.Command {
 	return console.Command{
 		Name: "ncsi",
-		Help: "ncsi [status|rescan] — NC-SI sideband to the host NIC (MAC1): package, channel, link, NIC version and capabilities, filters, AENs",
+		Help: "ncsi [status|rescan] — NC-SI sideband to the host NIC (" + n.cfg.Hardware.Shared.Name + "): package, channel, link, NIC version and capabilities, filters, AENs",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
 				return []string{"status", "rescan"}

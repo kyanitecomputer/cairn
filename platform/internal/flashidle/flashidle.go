@@ -38,13 +38,14 @@ const (
 	resetRecovery = 100 * time.Microsecond
 )
 
-// Registers of the AST2500 firmware SPI controller.
+// Registers of the firmware SPI controller, the same on all chips but for the
+// filters.
 const (
-	ceType     = spi.AST2500FMCBase + 0x00
-	ce0Control = spi.AST2500FMCBase + 0x10
-	dmaControl = spi.AST2500FMCBase + 0x80
-	cmdFilter  = spi.AST2500FMCBase + 0xa0
-	addrFilter = spi.AST2500FMCBase + 0xa4
+	ceType     = 0x00
+	ce0Control = 0x10
+	dmaControl = 0x80
+	cmdFilter  = 0xa0
+	addrFilter = 0xa4
 
 	ce0WriteEnable = 1 << 16
 	userMode       = 0x3
@@ -73,6 +74,13 @@ type Watchdog interface {
 
 // Flash is the boot flash, on CE0 of the firmware SPI controller.
 type Flash struct {
+	// Base is the address of the controller's registers, and Window the one
+	// of the flash.
+	Base, Window uint32
+	// Filters says that the controller has write filters, which turn off
+	// commands. The AST2700 has other registers in their place.
+	Filters bool
+
 	Registers spi.Registers
 	Memory    spi.Memory
 	Watchdog  Watchdog
@@ -116,21 +124,25 @@ func (f *Flash) Wait() Result {
 // takeOver ends the command and the DMA the driver may be in, and reports
 // whether the controller executes commands.
 func (f *Flash) takeOver() bool {
-	r := f.Registers
-	r.Write(dmaControl, 0)
-	r.Write(ce0Control, userMode|deselect)
-	r.Write(ceType, r.Read(ceType)|ce0WriteEnable)
-	return r.Read(ceType)&ce0WriteEnable != 0 &&
-		r.Read(cmdFilter)&cmdFilterOn == 0 &&
-		r.Read(addrFilter)&addrFiltersOn == 0
+	f.write(dmaControl, 0)
+	f.write(ce0Control, userMode|deselect)
+	f.write(ceType, f.read(ceType)|ce0WriteEnable)
+	if f.read(ceType)&ce0WriteEnable == 0 {
+		return false
+	}
+	return !f.Filters || f.read(cmdFilter)&cmdFilterOn == 0 && f.read(addrFilter)&addrFiltersOn == 0
 }
+
+func (f *Flash) read(offset uint32) uint32 { return f.Registers.Read(f.Base + offset) }
+
+func (f *Flash) write(offset, val uint32) { f.Registers.Write(f.Base+offset, val) }
 
 func (f *Flash) reset() Result {
 	f.selectChip()
-	f.Memory.Write8(spi.AST2500FMCWindow, opResetEnable)
+	f.Memory.Write8(f.Window, opResetEnable)
 	f.deselectChip()
 	f.selectChip()
-	f.Memory.Write8(spi.AST2500FMCWindow, opReset)
+	f.Memory.Write8(f.Window, opReset)
 	f.deselectChip()
 	recovered := f.Watchdog.Remaining() - resetRecovery
 	for f.Watchdog.Remaining() > recovered {
@@ -146,18 +158,18 @@ func (f *Flash) reset() Result {
 
 func (f *Flash) busy() bool {
 	f.selectChip()
-	f.Memory.Write8(spi.AST2500FMCWindow, opReadStatus)
-	status := f.Memory.Read8(spi.AST2500FMCWindow)
+	f.Memory.Write8(f.Window, opReadStatus)
+	status := f.Memory.Read8(f.Window)
 	f.deselectChip()
 	return status&statusWIP != 0
 }
 
 func (f *Flash) selectChip() {
-	f.Registers.Write(ce0Control, userMode)
-	_ = f.Registers.Read(ce0Control)
+	f.write(ce0Control, userMode)
+	_ = f.read(ce0Control)
 }
 
 func (f *Flash) deselectChip() {
-	f.Registers.Write(ce0Control, userMode|deselect)
-	_ = f.Registers.Read(ce0Control)
+	f.write(ce0Control, userMode|deselect)
+	_ = f.read(ce0Control)
 }

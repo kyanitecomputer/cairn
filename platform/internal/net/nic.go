@@ -13,7 +13,6 @@ import (
 	"unsafe"
 
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
-	"src.kyanite.computer/aspeed-go/hal/mdio"
 	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
 	"src.kyanite.computer/dmtf/ncsi/rbt"
 )
@@ -40,9 +39,9 @@ type nic struct {
 // sorts out control frames, so that a flood cannot hold the lock for long.
 const maxPoll = 16
 
-func newNIC(base uint32, mac [6]byte, dma []byte) *nic {
+func newNIC(hw Hardware, p Port, mac [6]byte, dma []byte) *nic {
 	return &nic{
-		dev: ftgmac100.Device{Base: base, Variant: ftgmac100.VariantAST2500, MAC: mac},
+		dev: ftgmac100.Device{Base: p.Base, Variant: hw.Variant, DMA: hw.DMA, MAC: mac},
 		dma: dma,
 	}
 }
@@ -161,11 +160,11 @@ func (n *nic) MaxFrameSizeAndOffset() (int, int) {
 	return n.dev.MaxFrameSizeAndOffset()
 }
 
-// phyBus is the MDIO bus of MAC2, shared between the link service and the
-// console under a lock because the MAC has one command register for it.
+// phyBus is the MDIO bus of the dedicated port, shared between the link service
+// and the console under a lock because it has one command register.
 type phyBus struct {
 	mu  sync.Mutex
-	bus mdio.MACBus
+	bus rtl8211e.MDIOBus
 
 	// lastScan is the scan result that was logged last, so that a PHY that
 	// keeps failing later does not repeat it.
@@ -185,27 +184,23 @@ func (b *phyBus) Write(phyAddr, devAddr uint8, regAddr, value uint16) error {
 }
 
 // finder returns the Finder of the link service for the configuration: the
-// PHY at the configured address, or the RTL8211E that [rtl8211e.Select] picks
-// from a scan: its strapped address, not the broadcast alias at 0.
+// PHY at the configured address, or the one that [selectPHY] picks from a scan.
 func (b *phyBus) finder(cfg Config) Finder {
 	return func() (PHY, PHYInfo, error) {
 		if !cfg.PHYScan {
-			d := &rtl8211e.Device{MDIO: b, Addr: cfg.PHYAddr}
-			if err := d.Probe(); err != nil {
+			id, err := (&rtl8211e.Device{MDIO: b, Addr: cfg.PHYAddr}).ID()
+			if err != nil {
 				return nil, PHYInfo{}, err
 			}
-			id, err := d.ID()
-			return d, PHYInfo{Addr: d.Addr, ID: id}, err
+			e := rtl8211e.Entry{Addr: cfg.PHYAddr, ID: id}
+			return openPHY(b, []rtl8211e.Entry{e})
 		}
 		found, err := rtl8211e.Scan(b)
 		if err != nil {
 			return nil, PHYInfo{}, err
 		}
 		b.logScan(found)
-		if e, ok := rtl8211e.Select(found); ok {
-			return &rtl8211e.Device{MDIO: b, Addr: e.Addr}, PHYInfo(e), nil
-		}
-		return nil, PHYInfo{}, errNoPHY(found)
+		return openPHY(b, found)
 	}
 }
 
@@ -226,19 +221,3 @@ func (b *phyBus) logScan(found []rtl8211e.Entry) {
 		slog.Info("mdio scan", attrs...)
 	}
 }
-
-// noPHYError says that a scan found no RTL8211E, and what it found instead.
-type noPHYError []rtl8211e.Entry
-
-func (e noPHYError) Error() string {
-	if len(e) == 0 {
-		return "no PHY answers on the MDIO bus"
-	}
-	msg := "no RTL8211E on the MDIO bus, found"
-	for _, p := range e {
-		msg += fmt.Sprintf(" %d:%08x", p.Addr, p.ID)
-	}
-	return msg
-}
-
-func errNoPHY(found []rtl8211e.Entry) error { return noPHYError(found) }

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (c) The Kyanite Authors
 
-// Package store keeps cairn's persistent data on the boot flash of the
-// AST2500 BMC: a Scree volume on the store area at the top of the chip, and
-// the configuration store on it.
+// Package store keeps cairn's persistent data on the boot flash of the BMC: a
+// Scree volume on the store area of the chip, and the configuration store on
+// it.
 //
-// The flash is the one fstart boots from, so the package is careful. The
+// The flash is the one the BMC boots from, so the package is careful. The
 // driver below it may only erase and program the store area; the area is
 // checked against the flash map before anything is read; a volume is only
 // formatted when the area is blank, as an unmountable one may hold what an
@@ -48,11 +48,12 @@ type Config struct {
 	Bus spinor.Bus
 	// ChipSize is the capacity of the flash.
 	ChipSize int64
-	// Firmware is how much of the start of the flash fstart owns.
+	// Firmware is how much of the start of the flash belongs to the firmware.
 	Firmware int64
 	// Region is the store area. It must lie above the firmware.
 	Region flash.Region
-	// EraseSize is the erase unit of the volume, [flashmap.EraseSize].
+	// EraseSize is the erase unit of the volume, [flashmap.EraseSize] by
+	// default.
 	EraseSize int
 	// WriteUnit is the size of a Scree record, 4 KiB.
 	WriteUnit int
@@ -78,7 +79,7 @@ type Config struct {
 func DefaultConfig(m flashmap.Map) Config {
 	return Config{
 		ChipSize: m.Chip, Firmware: m.Firmware, Region: m.Region(),
-		EraseSize: flashmap.EraseSize,
+		EraseSize: m.EraseUnit(),
 		WriteUnit: defaultWriteUnit,
 	}
 }
@@ -102,7 +103,7 @@ func (c *Config) Normalize() error {
 		return errors.New("store: no flash bus")
 	}
 	areas := []flashmap.Area{
-		{Name: "fstart", Region: flash.Region{Size: c.Firmware}},
+		{Name: "firmware", Region: flash.Region{Size: c.Firmware}},
 		{Name: "store", Region: c.Region},
 	}
 	return flashmap.Check(areas, c.ChipSize, int64(c.EraseSize))
@@ -210,7 +211,7 @@ func (s *Store) Format() error {
 // Status describes the store for the console.
 type Status struct {
 	Region flash.Region
-	// Firmware is the size of the area that fstart owns.
+	// Firmware is the size of the area that belongs to the firmware.
 	Firmware int64
 	// Chip is what the driver identified.
 	Chip spinor.Info
@@ -229,7 +230,9 @@ type Status struct {
 	// Volume has the usage of the volume, valid when Mounted.
 	Volume scree.StoreStats
 	IO     Counters
-	Boot   BootSum
+	// Sums tells whether the controller can add up the boot area, for Boot.
+	Sums bool
+	Boot BootSum
 }
 
 // Status returns the state of the store.
@@ -247,6 +250,7 @@ func (s *Store) Status() Status {
 		Formatted: formatted,
 		MountTook: took,
 		IO:        s.win.counters(),
+		Sums:      s.cfg.Checksum != nil,
 		Boot:      boot,
 	}
 	if reg, err := s.nor.Status(); err == nil {
@@ -277,7 +281,7 @@ type BootSum struct {
 	Err error
 }
 
-// CheckBoot adds up the area that fstart owns, with the controller's DMA, and
+// CheckBoot adds up the area of the firmware, with the controller's DMA, and
 // compares the sum with the one from the first check since boot. A boot area
 // that nobody wrote has the same sum every time: a different one means that
 // something wrote there. It returns the sum, and whether it differs.

@@ -31,3 +31,18 @@ func TestArmStartsTheHardware(t *testing.T) {
 		t.Errorf("kicks = %d, want 1", hw.kicks)
 	}
 }
+
+func TestBootKickEndsWithTheBoot(t *testing.T) {
+	hw := &fakeHardware{}
+	timer := Arm(hw, DefaultTimeout)
+	timer.BootKick()
+	timer.BootKick()
+	if hw.kicks != 2 {
+		t.Errorf("kicks = %d during the boot, want 2", hw.kicks)
+	}
+	timer.Kick()
+	timer.BootKick()
+	if hw.kicks != 3 {
+		t.Errorf("kicks = %d, want only the one of the feeder after its first", hw.kicks)
+	}
+}
