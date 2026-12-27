@@ -35,7 +35,8 @@
 //	dagger call image --bmc-pb ../bmc-pb --silicon a1 export --path ./out
 //	dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 //	dagger call smoke                                  # boot the MJ11 image in femu
-//	dagger call smoke --target ast2700-dcscm-evb       # the same for the AST2700
+//	dagger call smoke --target ast2700-dcscm-evb       # the same for the AST2700,
+//	dagger call smoke --target ocp-leopard-bmc         # and for the AST2400
 //	dagger call sim --password env://CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
 //	                                                   # the host simulator on https://localhost:8443
 //
@@ -120,7 +121,7 @@ const (
 	// femu, the emulator the smoke test boots the images in.
 	// The branch adds the network of the AST2600 and AST2700 to its main.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "85b411aab83f7920e99438493fbe38c6993f54fe" // feat/aspeed-bmc-net
+	femuRef = "f3d587e4a740087cb3f0327c1d73f66c257129c3" // feat/ast2400
 	// femuMaxInstructions bounds the smoke run, which boots twice. Unpacking
 	// the payload takes about 1G instructions each time, the certificates of
 	// an administrator's first login another 1G.
@@ -218,6 +219,9 @@ type buildTarget struct {
 	fstartBoard string
 	// femuMachine names the femu machine that boots this target's image, if any.
 	femuMachine string
+	// basicSmoke says how smokeBasic tests this target. Without it, the target
+	// gets the long test of the MJ11.
+	basicSmoke *basicSmoke
 }
 
 // targets lists every firmware target; targetNames fixes their order.
@@ -234,6 +238,9 @@ var targets = map[string]buildTarget{
 		text:     "0x404000000",
 
 		femuMachine: "ast2700",
+		// The first boot takes 26G, nearly all of them waiting for the flash to
+		// be erased for the store.
+		basicSmoke: &basicSmoke{maxInstructions: "50000000000", reset: "software (wdt0)", http: "2"},
 	},
 	// The ARM1176JZ-S is ARMv6 and has no VFP unit.
 	"gigabyte-mj11-ec1-bmc": {
@@ -259,6 +266,8 @@ var targets = map[string]buildTarget{
 		tags:        "nethttpomithttp2",
 		text:        "0x40010000",
 		fstartBoard: "ocp-leopard-bmc",
+		femuMachine: "ast2400",
+		basicSmoke:  &basicSmoke{maxInstructions: "40000000000", reset: "software (wdt)", http: "1.1"},
 	},
 }
 
@@ -1045,7 +1054,7 @@ func stitchA1(ctr *dagger.Container, s *sources, t buildTarget, buildTags, size,
 // and a fourth plays the fault-injection matrix (faultSteps): faults the
 // supervisor contains, a restart, a stalled supervisor loop that the watchdog
 // resets, and runtime crashes that leave a crash record. What it does with the
-// AST2700 is at smokeAST2700.
+// other targets is at smokeBasic.
 // It returns the console output.
 func (m *Cairn) Smoke(
 	ctx context.Context,
@@ -1102,11 +1111,14 @@ func (m *Cairn) Smoke(
 		femu = dag.Git(femuGit).Commit(femuRef).Tree()
 	}
 	if t.fstartBoard == "" {
-		return m.smokeAST2700(ctx, s, t, femu)
+		return smokeBasic(ctx, t, m.smokeImageAST2700(s, t), femu)
 	}
 	out, err := m.fstartOut(ctx, s, t, withLab(t, "", lab), fstart)
 	if err != nil {
 		return "", err
+	}
+	if t.basicSmoke != nil {
+		return smokeBasic(ctx, t, out, femu)
 	}
 	// The synthetic SKU EEPROM gives MAC1 its own address, to tell the ports apart.
 	sku := m.base(s).
