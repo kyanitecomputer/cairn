@@ -38,7 +38,8 @@ type Status struct {
 
 	Shared *SharedStatus
 
-	// Port is the name of the MAC, and MAC its address.
+	// Port is the name of the MAC, empty if there is no dedicated port, and
+	// MAC its address.
 	Port string
 	MAC  [6]byte
 	Link LinkState
@@ -83,24 +84,31 @@ func (s Status) Format() string {
 	} else if s.Addr.Failed {
 		fmt.Fprintf(&b, "DHCP:      no lease after %d attempts, still trying\n", s.Addr.Attempts)
 	}
-	fmt.Fprintf(&b, "Link:      %s\n", s.linkLine())
-	fmt.Fprintf(&b, "PHY:       %s\n", s.phyLine())
-	fmt.Fprintf(&b, "MAC:       %s (%s, RGMII)\n", stdnet.HardwareAddr(s.MAC[:]), s.Port)
-	if s.MACRunning {
-		f := s.Frames
-		fmt.Fprintf(&b, "TX:        %d frames, %d bytes, %d refused (ring full)\n", f.TxFrames, f.TxBytes, f.TxBusy)
-		fmt.Fprintf(&b, "RX:        %d frames, %d bytes, %d bad, %d split, %d trimmed\n", f.RxFrames, f.RxBytes, f.RxErrors, f.RxSplit, f.RxTrimmed)
-		if f.RxErrors > 0 || f.RxFIFOFull > 0 {
-			fmt.Fprintf(&b, "RX bad:    crc %d, rx error %d, too long %d, runt %d, odd nibble %d; fifo full %d (flags overlap)\n",
-				f.RxCRC, f.RxRXErr, f.RxTooLong, f.RxRunt, f.RxOddNibble, f.RxFIFOFull)
-		}
-	} else {
-		b.WriteString("Counters:  MAC not started (no link yet)\n")
+	if s.Port != "" || s.Shared == nil {
+		s.formatDedicated(&b)
 	}
 	if s.Shared != nil {
 		s.Shared.format(&b, s.Now)
 	}
 	return b.String()
+}
+
+// formatDedicated appends the lines of the dedicated port.
+func (s Status) formatDedicated(b *strings.Builder) {
+	fmt.Fprintf(b, "Link:      %s\n", s.linkLine())
+	fmt.Fprintf(b, "PHY:       %s\n", s.phyLine())
+	fmt.Fprintf(b, "MAC:       %s (%s, RGMII)\n", stdnet.HardwareAddr(s.MAC[:]), s.Port)
+	if s.MACRunning {
+		f := s.Frames
+		fmt.Fprintf(b, "TX:        %d frames, %d bytes, %d refused (ring full)\n", f.TxFrames, f.TxBytes, f.TxBusy)
+		fmt.Fprintf(b, "RX:        %d frames, %d bytes, %d bad, %d split, %d trimmed\n", f.RxFrames, f.RxBytes, f.RxErrors, f.RxSplit, f.RxTrimmed)
+		if f.RxErrors > 0 || f.RxFIFOFull > 0 {
+			fmt.Fprintf(b, "RX bad:    crc %d, rx error %d, too long %d, runt %d, odd nibble %d; fifo full %d (flags overlap)\n",
+				f.RxCRC, f.RxRXErr, f.RxTooLong, f.RxRunt, f.RxOddNibble, f.RxFIFOFull)
+		}
+	} else {
+		b.WriteString("Counters:  MAC not started (no link yet)\n")
+	}
 }
 
 // format appends the lines of the shared port.

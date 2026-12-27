@@ -3,7 +3,7 @@
 
 // Package net brings up the management port of a BMC, a MAC with a PHY over
 // RGMII, as a set of supervised services. A second MAC on the NC-SI sideband of
-// the host's NIC can share the port of the host.
+// the host's NIC can share the port of the host. A board can also have only that.
 //
 // The link service finds the PHY, negotiates and follows the link in both
 // directions: no cable, a missing PHY or a failing MDIO bus never stops the
@@ -48,6 +48,10 @@ var (
 	ErrBadMode    = errors.New("net: unknown management interface mode")
 )
 
+// ErrNoPHY is returned for access to the PHY of a board that has only the shared
+// port.
+var ErrNoPHY = errors.New("net: the board has no dedicated port")
+
 // Port is a MAC of the chip.
 type Port struct {
 	// Name is what the datasheet calls it, such as MAC2.
@@ -62,7 +66,7 @@ type Port struct {
 // Hardware says what the network runs on.
 type Hardware struct {
 	// Dedicated is the MAC of the management port, and MDIO the bus with its
-	// PHY.
+	// PHY. A board that has only the shared port leaves them empty.
 	Dedicated Port
 	MDIO      rtl8211e.MDIOBus
 	// Shared is the MAC on the NC-SI sideband, if there is one.
