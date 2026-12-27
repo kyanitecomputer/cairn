@@ -1,0 +1,11 @@
+# Hex of the encoded IpcEnvelope, then its JSON. Numbers are chosen to be as long as they get.
+08073217080110a81418ffffffff0f203e2840301038effdb6f50d {"seq":7,"controlHello":{"version":1,"chip":2600,"build":4294967295,"sensorKinds":62,"maxSensors":64,"maxFans":16,"checksum":3735928559}}
+3a0e08ffffffff0f1080a30518022001 {"controlHeartbeat":{"count":4294967295,"uptimeSeconds":86400,"loop":"CONTROL_LOOP_STATE_CONTROLLED","hostOn":true}}
+3a00 {"controlHeartbeat":{}}
+422e083f100518ffffffff0f20ffffffff0f28ffffffff0f30ffffffff0f38ffffffff0f40feffffff0f48e0d4035001 {"controlSensor":{"index":63,"kind":"CONTROL_SENSOR_KIND_PECI","bus":4294967295,"address":4294967295,"channel":4294967295,"multiplier":-2147483648,"divisor":4294967295,"offset":2147483647,"intervalMs":60000,"hostOnly":true}}
+420a1001308201380448e807 {"controlSensor":{"kind":"CONTROL_SENSOR_KIND_ADC","multiplier":65,"divisor":4,"intervalMs":1000}}
+4a100801100218032004281e3090ad0b3802 {"controlFan":{"index":1,"pwm":2,"tach":3,"input":4,"minDutyPercent":30,"critical":93000,"points":2}}
+520a0801100118fff0042064 {"controlCurvePoint":{"fan":1,"index":1,"input":-40000,"dutyPercent":100}}
+5a0a0803100118f8acd19101 {"controlStart":{"sensors":3,"fans":1,"checksum":305419896}}
+6209080210b71718142001 {"controlReading":{"index":2,"value":-1500,"ageMs":20,"valid":true}}
+6a0b0801106418882720012804 {"controlFanStatus":{"index":1,"dutyPercent":100,"rpm":5000,"released":true,"reason":"CONTROL_RELEASE_REASON_CRITICAL"}}
