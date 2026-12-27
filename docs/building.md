@@ -71,7 +71,8 @@ faults from the console: contained panics, a stalled supervisor and runtime cras
 with a reset after each. The checks are in `.dagger/smoke.go`.
 
 `dagger call smoke --target ast2700-dcscm-evb` does the same for the AST2700. It needs
-no files from the vendor: femu does not run them, so it gets stand-ins.
+no files from the vendor: femu does not run them, so it gets stand-ins. With
+`--target ocp-leopard-bmc` it does so for the AST2400.
 
 ### OCP Leopard
 

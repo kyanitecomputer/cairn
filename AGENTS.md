@@ -50,6 +50,7 @@ dagger call ci                          # build all targets + test + lint + vali
 dagger call smoke                       # MJ11 image in femu: boot, network, Redfish, config store, reboot
 dagger call smoke --lab                 # the lab image: the same plus fault injection
 dagger call smoke --target ast2700-dcscm-evb   # AST2700 image in femu: BootMCU, console, config store, reboot
+dagger call smoke --target ocp-leopard-bmc     # AST2400 image in femu: the same
 dagger call redfish-validate            # DMTF validators against the host sim
 dagger call sim --password env://PW up --ports 8443:8443   # the host sim as a service
 ```
