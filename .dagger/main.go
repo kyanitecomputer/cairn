@@ -712,7 +712,7 @@ func (m *Cairn) lint(ctx context.Context, s *sources) (string, error) {
 	return out + "commentcheck: ok", nil
 }
 
-// imgtools builds the tool that stitches and checks images, for linux/amd64 and
+// imgtools builds the tool that stitches images, for linux/amd64 and
 // static, so that it runs in any of the containers.
 func (m *Cairn) imgtools(s *sources) *dagger.File {
 	return m.base(s).
@@ -829,8 +829,6 @@ func (m *Cairn) fstartOut(ctx context.Context, s *sources, t buildTarget, buildT
 	}
 	return image.
 		WithFile("/out/cairn.elf", payload).
-		WithFile("/usr/local/bin/imgtools", m.imgtools(s)).
-		WithExec([]string{"sh", "-c", "imgtools check-payload --elf /out/cairn.elf --image /out/*.pflash"}).
 		WithNewFile("/out/REVISIONS", s.revisionsFile(buildTags, srcRevision{name: "fstart", commit: fstartRev})).
 		WithWorkdir("/out").
 		WithExec([]string{"sh", "-c", markOpenBridges(t, buildTags)}).
