@@ -69,8 +69,8 @@ and checks the network and the store over a reboot. With `--lab` it also injects
 faults from the console: contained panics, a stalled supervisor and runtime crashes,
 with a reset after each. The checks are in `.dagger/smoke.go`.
 
-`dagger call smoke --target ast2700-dcscm-evb` does the same for the AST2700, up to the
-console and the store. It needs no files from the vendor: femu does not run them, so it
+`dagger call smoke --target ast2700-dcscm-evb` does the same for the AST2700, without
+the network. It needs no files from the vendor: femu does not run them, so it
 gets stand-ins.
 
 ### AST2700

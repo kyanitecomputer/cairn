@@ -9,15 +9,15 @@ import (
 )
 
 const (
-	// smokeA1MaxInstructions bounds each boot of the AST2700. The first one
+	// smokeA1MaxInstructions bounds the run of the AST2700. The first boot
 	// takes 26G, nearly all of them waiting for the flash to be erased for the
 	// store.
 	smokeA1MaxInstructions = "50000000000"
 	smokeA1Image           = "smoke.bin"
-	// smokeA1NoNetwork is what user list ends with: femu has another PHY than
-	// the board, so the network does not start.
-	smokeA1NoNetwork = "Network management: network not started"
-	smokeA1Saved     = "saved: hostname"
+	// smokeA1NoAdmin is what user list ends with while the network is closed.
+	smokeA1NoAdmin = "Network management: waiting for an administrator account"
+	smokeA1Reboot  = "#2, reset by software (wdt0)"
+	smokeA1Saved   = "saved: hostname"
 )
 
 // smokePrebuilts returns files that stand in for the prebuilts of the vendor, which
@@ -35,9 +35,9 @@ func smokePrebuilts() *dagger.Directory {
 	return dir
 }
 
-// smokeAST2700 boots the A1 image in femu from the BootMCU to the console and
-// saves a hostname, which a second boot from the same flash has to read back. The
-// second boot is another run of femu, as Cairn cannot restart this chip yet.
+// smokeAST2700 boots the A1 image in femu from the BootMCU to the console, saves a
+// hostname and restarts the BMC, which has to read it back and to know why it
+// started.
 func (m *Cairn) smokeAST2700(ctx context.Context, s *sources, t buildTarget, femu *dagger.Directory) (string, error) {
 	firmware := m.bootMCUFirmwareELF(stagexRust,
 		orRepo(nil, "mcu-runtime", branchMain),
@@ -45,18 +45,19 @@ func (m *Cairn) smokeAST2700(ctx context.Context, s *sources, t buildTarget, fem
 		orRepo(nil, "aspeed-data", branchMain))
 	image := stitchA1(m.bootMCU(m.imageContainer(s, smokePrebuilts()), firmware), s, t, "", "32M", smokeA1Image)
 
-	base := "femu --machine " + t.femuMachine + " --no-trace --max-instructions " + smokeA1MaxInstructions
-	first := base + " --save-flash /tmp/flash.bin" + serialSends([]string{
-		smokeBoot + `=user list\r`,
-		smokeA1NoNetwork + `=config set hostname smoke\r`,
-		`staged: hostname=config save\r`,
-	}) + " --expect-serial '" + smokeA1Saved + "' /image.bin"
-	second := base + serialSends([]string{smokeBoot + `=config get hostname\r`}) +
-		" --expect-serial '" + smokeSaved + "' /tmp/flash.bin"
+	run := "femu --machine " + t.femuMachine + " --no-trace --max-instructions " + smokeA1MaxInstructions +
+		serialSends([]string{
+			smokeBoot + `=user list\r`,
+			smokeA1NoAdmin + `=config set hostname smoke\r`,
+			`staged: hostname=config save\r`,
+			smokeA1Saved + `=reboot\r`,
+			smokeBoot + `=show system\r`,
+			smokeA1Reboot + `=config get hostname\r`,
+		}) + " --expect-serial '" + smokeSaved + "' /image.bin 2>&1"
 	return dag.Container().
 		From(fstartImage).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
 		WithFile("/image.bin", image.File(smokeA1Image)).
-		WithExec([]string{"sh", "-c", "{ " + first + " && " + second + "; } 2>&1"}).
+		WithExec([]string{"sh", "-c", run}).
 		Stdout(ctx)
 }
