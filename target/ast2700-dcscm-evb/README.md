@@ -17,9 +17,8 @@ user add <name> Administrator
 be reached over the network. The SSH and TLS keys of such an image came from a predictable random
 number generator. They are deleted once, and the board makes new ones.
 
-Redfish has only been built and started in an emulator without a network so far.
-
-The watchdog, the restart and the crash record have only run in an emulator so far.
+Redfish, the watchdog, the restart and the crash record have only run in an emulator
+so far.
 
 Not working yet: any hardware management.
 

@@ -14,10 +14,8 @@ const (
 	// store.
 	smokeA1MaxInstructions = "50000000000"
 	smokeA1Image           = "smoke.bin"
-	// smokeA1NoAdmin is what user list ends with while the network is closed.
-	smokeA1NoAdmin = "Network management: waiting for an administrator account"
-	smokeA1Reboot  = "#2, reset by software (wdt0)"
-	smokeA1Saved   = "saved: hostname"
+	smokeA1Reboot          = "#2, reset by software (wdt0)"
+	smokeA1Saved           = "saved: hostname"
 )
 
 // smokePrebuilts returns files that stand in for the prebuilts of the vendor, which
@@ -35,9 +33,10 @@ func smokePrebuilts() *dagger.Directory {
 	return dir
 }
 
-// smokeAST2700 boots the A1 image in femu from the BootMCU to the console, saves a
-// hostname and restarts the BMC, which has to read it back and to know why it
-// started.
+// smokeAST2700 boots the A1 image in femu from the BootMCU to the console, gets an
+// address by DHCP, makes an administrator, saves a hostname and restarts the BMC.
+// The second boot has to read the hostname back, to know why it started and to
+// serve Redfish to the outside.
 func (m *Cairn) smokeAST2700(ctx context.Context, s *sources, t buildTarget, femu *dagger.Directory) (string, error) {
 	firmware := m.bootMCUFirmwareELF(stagexRust,
 		orRepo(nil, "mcu-runtime", branchMain),
@@ -46,16 +45,31 @@ func (m *Cairn) smokeAST2700(ctx context.Context, s *sources, t buildTarget, fem
 	image := stitchA1(m.bootMCU(m.imageContainer(s, smokePrebuilts()), firmware), s, t, "", "32M", smokeA1Image)
 
 	run := "femu --machine " + t.femuMachine + " --no-trace --max-instructions " + smokeA1MaxInstructions +
+		" --bmc-net user --bmc-hostfwd tcp::8443-:443" +
 		serialSends([]string{
-			smokeBoot + `=user list\r`,
-			smokeA1NoAdmin + `=config set hostname smoke\r`,
+			`DHCP lease=show net\r`,
+			smokeLease + `=net ping 10.0.2.2\r`,
+			smokePing + `=user list\r`,
+			smokeNoAdmin + `=user add admin Administrator\r`,
+			`New password for admin: =` + redfishPassword + `\r`,
+			`Repeat the password: =` + redfishPassword + `\r`,
+			smokeServing + `=config set hostname smoke\r`,
 			`staged: hostname=config save\r`,
 			smokeA1Saved + `=reboot\r`,
 			smokeBoot + `=show system\r`,
 			smokeA1Reboot + `=config get hostname\r`,
-		}) + " --expect-serial '" + smokeSaved + "' /image.bin 2>&1"
+		}) + " /image.bin > /tmp/femu.log 2>&1 &\n" +
+		"http=2\n" + smokeRedfish +
+		`until grep -q '` + smokeSaved + `' /tmp/femu.log; do
+	kill -0 $femu 2>/dev/null || fail "the second boot did not read the hostname back"
+	sleep 0.2
+done
+kill $femu
+cat /tmp/femu.log
+`
 	return dag.Container().
 		From(fstartImage).
+		WithExec([]string{"sh", "-c", "apt-get update -qq && apt-get install -y -qq --no-install-recommends curl >/dev/null"}).
 		WithFile("/usr/local/bin/femu", femuBinary(femu)).
 		WithFile("/image.bin", image.File(smokeA1Image)).
 		WithExec([]string{"sh", "-c", run}).

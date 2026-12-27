@@ -118,8 +118,9 @@ const (
 	sourceDateEpoch = "1735689600"
 
 	// femu, the emulator the smoke test boots the images in.
-	femuGit = "https://github.com/ArthurHeymans/femu"
-	femuRef = "289bfc859fbb09fa3bbee596cf68d0264e5ec7fa" // main
+	// The branch adds the network of the AST2600 and AST2700 to its main.
+	femuGit = "https://github.com/kyanitecomputer/femu"
+	femuRef = "85b411aab83f7920e99438493fbe38c6993f54fe" // feat/aspeed-bmc-net
 	// femuMaxInstructions bounds the smoke run, which boots twice. Unpacking
 	// the payload takes about 1G instructions each time, the certificates of
 	// an administrator's first login another 1G.
@@ -1251,13 +1252,13 @@ func serialSends(steps []string) string {
 	return b.String()
 }
 
-// smokeHTTPS is the shell script that waits for the second boot of the femu in
-// the background to serve Redfish, and then asks it for the service root, which
-// needs no login, and for a resource that does, then for the page and the script of
-// the web UI, and port 80 for its redirect. curl offers h2, which a listener
-// that advertises it without serving it leaves hanging. The certificates are
-// self-signed and not checked here, the validators do that.
-const smokeHTTPS = `femu=$!
+// smokeRedfish is the start of a shell script that waits for the second boot of the
+// femu in the background to serve Redfish, and then asks it for the service root,
+// which needs no login, and for a resource that does. http is the version it has
+// to answer with. curl offers h2, which a listener that advertises it without
+// serving it leaves hanging. The certificates are self-signed and not checked
+// here, the validators do that.
+const smokeRedfish = `femu=$!
 fail() { cat /tmp/femu.log; echo "smoke: $1"; kill $femu 2>/dev/null; exit 1; }
 until [ "$(grep -c '` + smokeServing + `' /tmp/femu.log)" -ge 2 ]; do
 	kill -0 $femu 2>/dev/null || fail "femu ended before the second boot served Redfish"
@@ -1268,11 +1269,15 @@ get() {
 	start=$(date +%s)
 	got=$(curl -ksS --compressed --max-time 120 -o /tmp/body -w '%{http_code} HTTP/%{http_version}' "https://127.0.0.1:8443$1" 2>&1)
 	echo "smoke: GET $1: $got after $(($(date +%s) - start)) s" >> /tmp/femu.log
-	[ "$got" = "$2 HTTP/1.1" ] || fail "GET $1 gave $got, want $2 over HTTP/1.1"
+	[ "$got" = "$2 HTTP/$http" ] || fail "GET $1 gave $got, want $2 over HTTP/$http"
 }
 get /redfish/v1/ 200
 get /redfish/v1/Systems 401
-until grep -q '` + smokeRedirect + `' /tmp/femu.log; do
+`
+
+// smokeHTTPS goes on after smokeRedfish with the page and the script of the web UI,
+// and asks port 80 for its redirect.
+const smokeHTTPS = "http=1.1\n" + smokeRedfish + `until grep -q '` + smokeRedirect + `' /tmp/femu.log; do
 	kill -0 $femu 2>/dev/null || fail "femu ended before port 80 was open"
 	sleep 0.2
 done
