@@ -10,7 +10,7 @@ import (
 	stdnet "net"
 
 	"src.kyanite.computer/cairn"
-	"src.kyanite.computer/cairn/platform/ast2500/net"
+	"src.kyanite.computer/cairn/platform/internal/net"
 	"src.kyanite.computer/core/telemetry/keys"
 )
 

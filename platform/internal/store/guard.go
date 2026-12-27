@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"src.kyanite.computer/aspeed-go/hal/spinor"
-	"src.kyanite.computer/cairn/platform/ast2500/flashidle"
+	"src.kyanite.computer/cairn/platform/internal/flashidle"
 )
 
 // MinWatchdog is the time the watchdog must have left when an erase or a

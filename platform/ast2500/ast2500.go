@@ -34,7 +34,7 @@ import (
 	"src.kyanite.computer/cairn/platform/ast2500/chipid"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlink"
 	"src.kyanite.computer/cairn/platform/ast2500/measure"
-	"src.kyanite.computer/cairn/platform/ast2500/watchdog"
+	"src.kyanite.computer/cairn/platform/internal/watchdog"
 	"src.kyanite.computer/core/crashrec"
 	corewatchdog "src.kyanite.computer/core/watchdog"
 )

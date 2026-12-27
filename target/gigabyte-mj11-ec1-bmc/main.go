@@ -14,7 +14,6 @@ import (
 	"src.kyanite.computer/cairn"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/platform/ast2500"
-	"src.kyanite.computer/cairn/platform/ast2500/flashmap"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sensors"
 )
@@ -42,7 +41,7 @@ func main() {
 			MgmtInterfaces: ast2500.Ports(),
 		},
 		Platform: soc,
-		Store:    soc.Flash(flashmap.Map{Chip: 64 << 20, Firmware: 16 << 20, Store: 2 << 20}),
+		Store:    soc.Flash(ast2500.FlashMap{Chip: 64 << 20, Firmware: 16 << 20, Store: 2 << 20}),
 		Identity: eeprom.New(soc.EEPROM(eepromBus, eepromAddr)),
 		Network:  soc.Network(ast2500.NetworkConfig{NCSI: true}),
 		Host:     soc.Host("Gigabyte MJ11-EC1", powerGood),
