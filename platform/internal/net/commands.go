@@ -48,7 +48,7 @@ const netUsage = "usage: net [status|scan|ping <ip>|arp <ip>|phy <addr> <reg> [v
 func (n *Net) netCommand() console.Command {
 	return console.Command{
 		Name: "net",
-		Help: "net [status|scan|ping|arp|phy] — management port (" + n.cfg.Hardware.Dedicated.Name + ")",
+		Help: "net [status|scan|ping|arp|phy] — management port",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
 				return []string{"status", "scan", "ping", "arp", "phy"}

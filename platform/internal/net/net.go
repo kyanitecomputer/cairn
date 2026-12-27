@@ -18,8 +18,8 @@ import (
 	"src.kyanite.computer/core/operator"
 )
 
-// Net is the network of the management ports: the dedicated one, and the
-// shared one behind the NIC of the host.
+// Net is the network of the management ports: the dedicated one, which never has
+// a link if the board has none, and the shared one behind the NIC of the host.
 type Net struct {
 	cfg   Config
 	nic   *nic
@@ -39,6 +39,9 @@ type Net struct {
 	// start and startShared each belong to the service of their port.
 	start, startShared macStart
 }
+
+// hasDedicated reports whether there is a port with a PHY.
+func (h Hardware) hasDedicated() bool { return h.Dedicated.Base != 0 }
 
 // idleLink is the link of a port that is not there: never up, never changing.
 type idleLink struct{}
@@ -105,13 +108,15 @@ func Start(cfg Config) (*Net, error) {
 // link.
 func (n *Net) Services() []operator.Service {
 	svcs := []operator.Service{
-		operator.PermanentFunc("link", n.runLink),
 		operator.PermanentFunc("net", func(ctx context.Context) error {
 			return n.stack.Run(ctx, n.mux)
 		}),
 		operator.PermanentFunc("addr", n.addr.Run),
 		operator.PermanentFunc("addr-link", n.addr.Watch),
 		operator.PermanentFunc("uplink", n.sel.Run),
+	}
+	if n.cfg.Hardware.hasDedicated() {
+		svcs = append(svcs, operator.PermanentFunc("link", n.runLink))
 	}
 	if n.side != nil {
 		svcs = append(svcs, operator.PermanentFunc("ncsi", n.runSideband))
@@ -201,15 +206,24 @@ func (n *Net) Resolve(addr netip.Addr, timeout time.Duration) ([6]byte, error) {
 // Scan reads the identifier of every MDIO address and returns the PHYs that
 // answer.
 func (n *Net) Scan() ([]rtl8211e.Entry, error) {
+	if !n.cfg.Hardware.hasDedicated() {
+		return nil, ErrNoPHY
+	}
 	return rtl8211e.Scan(n.bus)
 }
 
 // PHYRead reads a register of the PHY at addr.
 func (n *Net) PHYRead(addr uint8, reg uint16) (uint16, error) {
+	if !n.cfg.Hardware.hasDedicated() {
+		return 0, ErrNoPHY
+	}
 	return n.bus.Read(addr, 0, reg)
 }
 
 // PHYWrite writes a register of the PHY at addr.
 func (n *Net) PHYWrite(addr uint8, reg, value uint16) error {
+	if !n.cfg.Hardware.hasDedicated() {
+		return ErrNoPHY
+	}
 	return n.bus.Write(addr, 0, reg, value)
 }

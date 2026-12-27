@@ -174,3 +174,10 @@ func TestStatusFormatAddressBeforePorts(t *testing.T) {
 		t.Errorf("the address is not listed before the ports:\n%s", got)
 	}
 }
+
+func TestStatusFormatSharedOnly(t *testing.T) {
+	got := Status{Mode: ModeShared, Active: PortShared, Shared: &SharedStatus{Port: "MAC1"}}.Format()
+	if strings.Contains(got, "PHY:") || !strings.Contains(got, "MAC1, RMII, NC-SI") {
+		t.Errorf("a board without a dedicated port shows:\n%s", got)
+	}
+}

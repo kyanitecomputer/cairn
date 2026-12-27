@@ -17,7 +17,8 @@ import (
 type Network struct {
 	Hardware Hardware
 	// NCSI says that the shared MAC is on the sideband of the host's NIC. The
-	// board can then share the port of the host.
+	// board can then share the port of the host, and has to without a
+	// dedicated one.
 	NCSI bool
 	// DMA is memory for the MACs that the CPU does not cache.
 	DMA []byte
@@ -32,15 +33,17 @@ var _ interface {
 
 // Start implements [cairn.Network].
 func (n Network) Start(c cairn.NetworkConfig) (cairn.Link, error) {
-	mode := ModeDedicated
-	if c.Interface != "" {
+	mode, shared := ModeDedicated, SharedMAC(c.MAC, c.SharedMAC)
+	switch {
+	case !n.Hardware.hasDedicated():
+		mode, shared = ModeShared, c.MAC // the only port, so the only address
+	case c.Interface != "":
 		m, err := ParseMode(c.Interface)
 		if err != nil {
 			slog.Warn("net: using the dedicated port", slog.String(keys.Component, "net"), "err", err)
 		}
 		mode = m
 	}
-	shared := SharedMAC(c.MAC, c.SharedMAC)
 
 	cfg := DefaultConfig()
 	cfg.Hardware = n.Hardware
