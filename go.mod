@@ -14,7 +14,7 @@ require (
 	src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170
 	src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1
 	src.kyanite.computer/redfish v0.0.0-20261225152540-ca0394563bd9
-	src.kyanite.computer/schema/gen/go v0.0.0-20261226210140-fd6d3c87b867
+	src.kyanite.computer/schema/gen/go v0.0.0-20261227105351-4279c764cbd3
 	src.kyanite.computer/scree v0.0.0-20261225152653-db10a46eca59
 )
 
