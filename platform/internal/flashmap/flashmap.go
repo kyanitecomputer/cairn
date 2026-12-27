@@ -4,12 +4,13 @@
 // Package flashmap says how the boot flash is divided, a chip of more than 16 MiB
 // on CE0 of the FMC.
 //
-// fstart builds the image padded to the whole chip. Its bootblock and FFS (the
-// RO and RW slots, the slot state, the optional flash log) lie in the first
-// 16 MiB, which is what 3-byte addressing reaches after a reset and so what
-// the boot ROM and the bootblock can fetch. The rest of the chip is erased
-// padding. Cairn keeps its data at the top of the chip, outside the slots, as
-// the layout proposed for fstart puts it (fstart-io/fstart discussion #679).
+// What starts Cairn is at the start of the chip. With fstart these are its
+// bootblock and FFS (the RO and RW slots, the slot state, the optional flash
+// log), in the first 16 MiB: that is what 3-byte addressing reaches after a
+// reset, and so what the boot ROM and the bootblock can fetch. The rest of the
+// chip is erased padding. Cairn keeps its data at the top of the chip, outside
+// the slots, as the layout proposed for fstart puts it (fstart-io/fstart
+// discussion #679).
 //
 // Cairn may erase and program the store area and nothing else; the driver
 // enforces that, and Check refuses a map in which the store touches the
@@ -17,13 +18,14 @@
 package flashmap
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 
 	"src.kyanite.computer/aspeed-go/hal/flash"
 )
 
-// EraseSize is the erase unit of the store: one 64 KiB sector, which the chip
+// EraseSize is the usual erase unit of the store: one 64 KiB sector, which the chip
 // erases in 150 ms typically against 50 ms for each of the sixteen 4 KiB
 // sectors in it.
 const EraseSize = 64 << 10
@@ -32,13 +34,17 @@ const EraseSize = 64 << 10
 type Map struct {
 	// Chip is the capacity of the flash.
 	Chip int64
-	// Firmware is how much of the start fstart owns: everything it puts in
-	// the image lies below.
+	// Firmware is how much of the start belongs to the firmware: everything
+	// in the image lies below.
 	Firmware int64
-	// Store is the size of the store, which is at the top. Scree takes four
-	// erase blocks of it for its own nodes, and splits the rest into two halves
-	// of a journal.
+	// Store is the size of the store. Scree takes four erase blocks of it for
+	// its own nodes, and splits the rest into two halves of a journal.
 	Store int64
+	// Offset is where the store begins. By default it is at the top.
+	Offset int64
+	// Erase is the erase unit of the store, 4 KiB or [EraseSize], which is the
+	// default. A volume can only be read with the one it was made with.
+	Erase int
 }
 
 // Area is a named part of the chip.
@@ -48,11 +54,19 @@ type Area struct {
 }
 
 // Region returns the area cairn writes.
-func (m Map) Region() flash.Region { return flash.Region{Base: m.Chip - m.Store, Size: m.Store} }
+func (m Map) Region() flash.Region {
+	if m.Offset != 0 {
+		return flash.Region{Base: m.Offset, Size: m.Store}
+	}
+	return flash.Region{Base: m.Chip - m.Store, Size: m.Store}
+}
 
-// Areas returns what fstart owns, and the store.
+// EraseUnit returns the erase unit of the store.
+func (m Map) EraseUnit() int { return cmp.Or(m.Erase, EraseSize) }
+
+// Areas returns what the firmware owns, and the store.
 func (m Map) Areas() []Area {
-	return []Area{{"fstart", flash.Region{Size: m.Firmware}}, {"store", m.Region()}}
+	return []Area{{"firmware", flash.Region{Size: m.Firmware}}, {"store", m.Region()}}
 }
 
 // Errors returned by Check.
@@ -66,7 +80,7 @@ var (
 
 // Check verifies that the areas lie in a chip of chip bytes, that the store is
 // on erase blocks of eraseSize bytes, and that nothing overlaps the
-// firmware or another area. Areas are named "fstart" and "store".
+// firmware or another area. Areas are named "firmware" and "store".
 func Check(areas []Area, chip int64, eraseSize int64) error {
 	for i, a := range areas {
 		if a.Empty() || a.End() > chip {
@@ -92,7 +106,7 @@ func Check(areas []Area, chip int64, eraseSize int64) error {
 func Describe(areas []Area) []string {
 	lines := make([]string, len(areas))
 	for i, a := range areas {
-		lines[i] = fmt.Sprintf("%-7s 0x%07x - 0x%07x (%d KiB)", a.Name, a.Base, a.End(), a.Size>>10)
+		lines[i] = fmt.Sprintf("%-8s 0x%07x - 0x%07x (%d KiB)", a.Name, a.Base, a.End(), a.Size>>10)
 	}
 	return lines
 }

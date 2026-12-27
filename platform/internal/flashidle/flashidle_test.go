@@ -11,7 +11,11 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/spinor/spinortest"
 )
 
-const block = 64 << 10
+const (
+	block  = 64 << 10
+	base   = spi.AST2500FMCBase
+	window = spi.AST2500FMCWindow
+)
 
 // board is the controller with the chip and the watchdog. Each access takes a
 // microsecond.
@@ -25,6 +29,8 @@ type board struct {
 	locked bool // FMC00 takes no write enable
 	stuck  bool // the status always reads busy
 	resets int
+	// filters is Flash.Filters.
+	filters bool
 
 	armed    time.Time
 	timeout  time.Duration
@@ -33,7 +39,7 @@ type board struct {
 }
 
 func newBoard(t *testing.T, erase time.Duration) *board {
-	b := &board{t: t, now: time.Unix(0, 0), regs: map[uint32]uint32{ceType: 0x8000_002a}}
+	b := &board{t: t, now: time.Unix(0, 0), filters: true, regs: map[uint32]uint32{ceType: 0x8000_002a}}
 	cfg := spinortest.MicronMT25QL512()
 	cfg.EraseTime64K = erase
 	cfg.Now = func() time.Time { return b.now }
@@ -41,7 +47,9 @@ func newBoard(t *testing.T, erase time.Duration) *board {
 	return b
 }
 
-func (b *board) flash() *Flash { return &Flash{Registers: b, Memory: b, Watchdog: b} }
+func (b *board) flash() *Flash {
+	return &Flash{Base: base, Window: window, Filters: b.filters, Registers: b, Memory: b, Watchdog: b}
+}
 
 func (b *board) step() {
 	b.accesses++
@@ -51,10 +59,11 @@ func (b *board) step() {
 	}
 }
 
-func (b *board) Read(addr uint32) uint32 { b.step(); return b.regs[addr] }
+func (b *board) Read(addr uint32) uint32 { b.step(); return b.regs[addr-base] }
 
 func (b *board) Write(addr, val uint32) {
 	b.step()
+	addr -= base
 	if addr == ceType && b.locked {
 		return
 	}
@@ -98,7 +107,7 @@ func (b *board) command() {
 
 func (b *board) Write8(addr uint32, v uint8) {
 	b.step()
-	if addr == spi.AST2500FMCWindow && b.selected() {
+	if addr == window && b.selected() {
 		b.tx = append(b.tx, v)
 	}
 }
@@ -134,13 +143,13 @@ func (b *board) Remaining() time.Duration {
 // begin sends n bytes of a command the way the driver does, and leaves the
 // controller in the middle of it if they are not all.
 func (b *board) begin(tx []byte, n int) {
-	b.Write(ceType, b.regs[ceType]|ce0WriteEnable)
-	b.Write(ce0Control, userMode)
+	b.Write(base+ceType, b.regs[ceType]|ce0WriteEnable)
+	b.Write(base+ce0Control, userMode)
 	for _, v := range tx[:n] {
-		b.Write8(spi.AST2500FMCWindow, v)
+		b.Write8(window, v)
 	}
 	if n == len(tx) {
-		b.Write(ce0Control, userMode|deselect)
+		b.Write(base+ce0Control, userMode|deselect)
 	}
 	b.accesses = 0
 }
@@ -238,6 +247,22 @@ func TestWaitStopsTheDMA(t *testing.T) {
 	b.flash().Wait()
 	if got := b.regs[dmaControl]; got != 0 {
 		t.Errorf("FMC80 = %#x", got)
+	}
+}
+
+// TestWaitMindsTheFilters: a filter turns off commands, but only a chip that has
+// them. The AST2700 has the read timing of a chip select in their place.
+func TestWaitMindsTheFilters(t *testing.T) {
+	for _, tt := range []struct {
+		filters bool
+		want    Result
+	}{{true, Unknown}, {false, Idle}} {
+		b := newBoard(t, 0)
+		b.filters = tt.filters
+		b.regs[cmdFilter] = cmdFilterOn
+		if got := b.flash().Wait(); got != tt.want {
+			t.Errorf("filters %v: Wait = %v, want %v", tt.filters, got, tt.want)
+		}
 	}
 }
 

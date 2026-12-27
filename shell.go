@@ -56,7 +56,10 @@ func (b *BMC) newShell(local bool) (*console.Shell, error) {
 func (b *BMC) systemInfo() bmccmd.SystemInfo {
 	i := bmccmd.SystemInfo{Hostname: b.settings.Hostname(), Chassis: b.cfg.Host, Start: b.start}
 	if v, ok := b.cfg.Platform.(Vitals); ok {
-		i.Boot, i.CPUIdle = v.Boot(), v.CPUIdle
+		i.Boot = v.Boot()
+	}
+	if p, ok := b.cfg.Platform.(Idler); ok {
+		i.CPUIdle = p.CPUIdle
 	}
 	return i
 }

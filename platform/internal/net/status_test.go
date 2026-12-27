@@ -74,7 +74,7 @@ func TestStatusFormat(t *testing.T) {
 			st: Status{
 				Mode: ModeFailover, Active: PortShared, MAC: mac, Now: now,
 				Shared: &SharedStatus{
-					MAC: mac, MACRunning: true,
+					Port: "MAC1", MAC: mac, MACRunning: true,
 					Link: LinkState{Up: true, Link: Link{SpeedMbps: 1000, FullDuplex: true}, Since: now.Add(-5 * time.Second)},
 					Sideband: SidebandStatus{
 						Status: ncsi.Status{State: ncsi.StateActive, HaveChannel: true},
@@ -94,7 +94,7 @@ func TestStatusFormat(t *testing.T) {
 		},
 		{
 			name: "shared port waiting for the NIC",
-			st:   Status{Shared: &SharedStatus{Sideband: SidebandStatus{Status: ncsi.Status{State: ncsi.StateWaiting, Err: errors.New("no network controller answered")}}}},
+			st:   Status{Shared: &SharedStatus{Port: "MAC1", Sideband: SidebandStatus{Status: ncsi.Status{State: ncsi.StateWaiting, Err: errors.New("no network controller answered")}}}},
 			want: []string{"Shared:    down (NC-SI waiting: no network controller answered)", "MAC1 not started"},
 		},
 		{
@@ -164,7 +164,7 @@ func TestStatusFormatLease(t *testing.T) {
 
 func TestStatusFormatAddressBeforePorts(t *testing.T) {
 	st := Status{
-		Mode: ModeShared, Active: PortShared, Now: time.Now(),
+		Mode: ModeShared, Active: PortShared, Port: "MAC2", Now: time.Now(),
 		Addr:   AddrState{Source: SourceDHCP, Prefix: netip.MustParsePrefix("10.20.30.40/24"), Gateway: netip.MustParseAddr("10.20.30.1")},
 		Shared: &SharedStatus{},
 	}

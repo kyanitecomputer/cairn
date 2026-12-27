@@ -1,10 +1,11 @@
-// Package watchdog arms the SoC watchdog timer of an AST2500 BMC and hands
+// Package watchdog arms the watchdog timer of the SoC and hands
 // it to the watchdog feeder of core/watchdog: the timer resets the BMC unless
 // the feeder keeps restarting it, which it only does while the supervisor loop
 // is alive.
 package watchdog
 
 import (
+	"sync/atomic"
 	"time"
 
 	"github.com/usbarmory/tamago/soc/aspeed/wdt"
@@ -25,6 +26,7 @@ type Hardware interface {
 type Timer struct {
 	hw      Hardware
 	timeout time.Duration
+	fed     atomic.Bool // the feeder has taken over
 }
 
 // Arm starts the hardware to reset the SoC after timeout and returns the timer.
@@ -34,8 +36,20 @@ func Arm(hw Hardware, timeout time.Duration) *Timer {
 	return &Timer{hw: hw, timeout: timeout}
 }
 
-// Kick restarts the countdown.
-func (t *Timer) Kick() { t.hw.Kick() }
+// Kick restarts the countdown. The feeder calls it.
+func (t *Timer) Kick() {
+	t.fed.Store(true)
+	t.hw.Kick()
+}
+
+// BootKick restarts the countdown for a long step of the boot, until the feeder
+// has taken over. Later it does nothing, as it would keep a BMC alive whose
+// supervisor stands still.
+func (t *Timer) BootKick() {
+	if !t.fed.Load() {
+		t.hw.Kick()
+	}
+}
 
 // Timeout returns the time the timer was armed with.
 func (t *Timer) Timeout() time.Duration { return t.timeout }

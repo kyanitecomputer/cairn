@@ -16,7 +16,7 @@ func TestReport(t *testing.T) {
 		s := mounted(t, chip)
 		out := Report(s.Status())
 		for _, want := range []string{
-			"Region:     0x1e00000 - 0x2000000 (2048 KiB), above the 16384 KiB of fstart",
+			"Region:     0x1e00000 - 0x2000000 (2048 KiB), above the 16384 KiB of firmware",
 			"MT25QL256ABA, 32 MiB, status register 0x00 (no block protection)",
 			"erase 64 KiB, record 4096 B",
 			"mounted, formatted at this boot (the area was blank), in ",

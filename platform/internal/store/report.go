@@ -14,7 +14,7 @@ import (
 // Report describes the state of the store in the words of the console.
 func Report(st Status) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Region:     0x%07x - 0x%07x (%d KiB), above the %d KiB of fstart\n",
+	fmt.Fprintf(&b, "Region:     0x%07x - 0x%07x (%d KiB), above the %d KiB of firmware\n",
 		st.Region.Base, st.Region.End(), st.Region.Size>>10, st.Firmware>>10)
 	fmt.Fprintf(&b, "Chip:       %s, %d MiB, status register %#02x (%s)\n",
 		st.Chip.Name, st.Chip.Size>>20, st.StatusRegister, protection(st))
@@ -48,6 +48,8 @@ func protection(st Status) string {
 func bootLine(st Status) string {
 	b := st.Boot
 	switch {
+	case !st.Sums:
+		return "Boot area:  not checked, the flash controller cannot add it up\n"
 	case b.Err != nil:
 		return fmt.Sprintf("Boot area:  not added up: %v\n", b.Err)
 	case b.Checks == 0:

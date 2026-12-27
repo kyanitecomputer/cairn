@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (c) The Kyanite Authors
 
-// Package net brings up the dedicated management port of an AST2500 BMC,
-// MAC2 with an RTL8211E PHY over RGMII, as a set of supervised services.
+// Package net brings up the management port of a BMC, a MAC with a PHY over
+// RGMII, as a set of supervised services. A second MAC on the NC-SI sideband of
+// the host's NIC can share the port of the host.
 //
 // The link service finds the PHY, negotiates and follows the link in both
 // directions: no cable, a missing PHY or a failing MDIO bus never stops the
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"src.kyanite.computer/aspeed-go/hal/ftgmac100"
+	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
 	"src.kyanite.computer/dmtf/ncsi"
 )
 
@@ -46,13 +48,40 @@ var (
 	ErrBadMode    = errors.New("net: unknown management interface mode")
 )
 
+// Port is a MAC of the chip.
+type Port struct {
+	// Name is what the datasheet calls it, such as MAC2.
+	Name string
+	// Base is the address of its registers.
+	Base uint32
+	// Enable takes it out of reset, with its clock running and its pins
+	// connected. It may sleep, and is called again if it fails.
+	Enable func() error
+}
+
+// Hardware says what the network runs on.
+type Hardware struct {
+	// Dedicated is the MAC of the management port, and MDIO the bus with its
+	// PHY.
+	Dedicated Port
+	MDIO      rtl8211e.MDIOBus
+	// Shared is the MAC on the NC-SI sideband, if there is one.
+	Shared Port
+	// Variant and DMA are for the driver of the MACs.
+	Variant ftgmac100.Variant
+	DMA     ftgmac100.DMAOps
+}
+
 // Config configures the network of the management port.
 type Config struct {
+	// Hardware is what the network runs on.
+	Hardware Hardware
+
 	// MAC is the station address of the port. It is required, and a unicast
 	// address.
 	MAC [6]byte
 
-	// DedicatedMAC is the address of MAC2, MAC when zero. It differs from MAC
+	// DedicatedMAC is the address of the dedicated port, MAC when zero. It differs from MAC
 	// only in shared mode, where MAC is the shared port's.
 	DedicatedMAC [6]byte
 
@@ -62,12 +91,12 @@ type Config struct {
 	// the shared port's for shared.
 	Mode Mode
 
-	// Sideband runs the NC-SI manager on MAC1, which the shared and failover
+	// Sideband runs the NC-SI manager on the shared MAC, which the shared and failover
 	// modes need. In dedicated mode it only inspects the host NIC, and the
 	// frames of the LAN that its channel forwards are dropped.
 	Sideband bool
 
-	// SidebandMAC is the address that MAC1 and the NC-SI channel filter for in
+	// SidebandMAC is the address that the shared MAC and the NC-SI channel filter for in
 	// dedicated mode, where MAC is the dedicated port's. Zero derives one from
 	// MAC. The other modes use MAC.
 	SidebandMAC [6]byte
@@ -80,12 +109,12 @@ type Config struct {
 
 	// DMA is the memory of the MACs' descriptor rings and buffers, which
 	// the CPU must not cache, 16-byte aligned: [ftgmac100.DMABytes] for the
-	// dedicated MAC and as much again for MAC1 with the sideband.
+	// dedicated MAC and as much again for the shared one.
 	DMA []byte
 
 	// PHYScan finds the PHY by reading the identifier of all 32 MDIO
-	// addresses and taking the first RTL8211E. Otherwise PHYAddr is the
-	// address. [DefaultConfig] scans: the board's address is not confirmed.
+	// addresses and taking the first one that has a driver. Otherwise PHYAddr
+	// is the address. [DefaultConfig] scans, so that a board need not know.
 	PHYScan bool
 	PHYAddr uint8
 
@@ -112,7 +141,7 @@ type Config struct {
 }
 
 // DefaultConfig returns a configuration that scans for the PHY and uses the
-// default timing. The caller sets MAC and DMA.
+// default timing. The caller sets Hardware, MAC and DMA.
 func DefaultConfig() Config {
 	return Config{PHYScan: true, Sideband: true, NCSI: ncsi.DefaultConfig()}
 }
@@ -166,7 +195,7 @@ func (c *Config) Normalize() error {
 	return nil
 }
 
-// sidebandMAC returns the address that MAC1 and the NC-SI channel use.
+// sidebandMAC returns the address that the shared MAC and the NC-SI channel use.
 func (c Config) sidebandMAC() [6]byte {
 	switch {
 	case c.Mode != ModeDedicated:
@@ -187,7 +216,7 @@ func (c Config) dmaNeeded() int {
 	return ftgmac100.DMABytes
 }
 
-// dedicatedMAC returns the address of MAC2.
+// dedicatedMAC returns the address of the dedicated port.
 func (c Config) dedicatedMAC() [6]byte {
 	if c.DedicatedMAC != [6]byte{} {
 		return c.DedicatedMAC

@@ -18,12 +18,13 @@ type Mode uint8
 // Modes of the management interface, named as in the vendor's SKU
 // configuration (Dedicated, Shared, Failover1).
 const (
-	// ModeDedicated uses MAC2 and its PHY, whatever the link.
+	// ModeDedicated uses the MAC with a PHY, whatever the link.
 	ModeDedicated Mode = iota
-	// ModeShared uses MAC1, the NC-SI sideband of the host's NIC, whatever
+	// ModeShared uses the MAC on the NC-SI sideband of the host's NIC, whatever
 	// the link of that NIC.
 	ModeShared
-	// ModeFailover uses MAC2 while its link is up and MAC1 while it is not.
+	// ModeFailover uses the dedicated port while its link is up and the shared
+	// one while it is not.
 	ModeFailover
 )
 

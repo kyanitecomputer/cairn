@@ -164,7 +164,11 @@ type Unique interface {
 type Vitals interface {
 	// Boot says which start this is and why the BMC started.
 	Boot() string
-	// CPUIdle is how long the CPU was idle since then.
+}
+
+// Idler is a [Platform] that counts for how long its CPU was idle.
+type Idler interface {
+	// CPUIdle is that time since the start.
 	CPUIdle() time.Duration
 }
 
