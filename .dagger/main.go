@@ -128,11 +128,8 @@ const (
 	// smokeSharedSaved is what the shared run ends on: the interface that was
 	// saved before the reboot, which the second boot reads back from the flash.
 	smokeSharedSaved = "shared               (saved)"
-	// smokeDelay is what net delay prints in the lab image, and smokeFault
-	// what the log says when the supervisor contained the panic of fault
-	// panic-child there. smokeWatch is in the last line of gpio watch.
-	smokeDelay = "RGMII clock delay (SCU48)"
-	smokeWatch = "/s, longest gap "
+	// smokeFault is what the log says when the supervisor contained the panic
+	// of fault panic-child in the lab image.
 	smokeFault = `panicked: injected fault`
 	// faultMaxInstructions bounds the runs that inject faults: the one of
 	// faultSteps boots six times, for which 6G are not enough.
@@ -207,7 +204,7 @@ type buildTarget struct {
 	goarch   string
 	goarm    string
 	tags     string
-	// lab says that the target has diagnostics for the lab tag, so that ci
+	// lab says that the target has fault injection for the lab tag, so that ci
 	// builds and lints both variants.
 	lab bool
 	// hostBridges says that the target closes the host's ways into it, unless
@@ -249,18 +246,9 @@ var targets = map[string]buildTarget{
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
 		femuMachine: "ast2500",
 	},
-	// Checks the resilience primitives of the runtime on the same hardware.
-	"gigabyte-mj11-ec1-bmc-r11probe": {
-		pkg:         "./target/gigabyte-mj11-ec1-bmc/r11probe",
-		platform:    "./platform/ast2500",
-		goarch:      "arm",
-		goarm:       "6,softfloat",
-		text:        "0x80010000",
-		fstartBoard: "gigabyte-mj11-ec1-bmc",
-	},
 }
 
-var targetNames = []string{"ast2700-dcscm-evb", "gigabyte-mj11-ec1-bmc", "gigabyte-mj11-ec1-bmc-r11probe"}
+var targetNames = []string{"ast2700-dcscm-evb", "gigabyte-mj11-ec1-bmc"}
 
 func lookupTarget(name string) (buildTarget, error) {
 	if name == "" {
@@ -441,9 +429,8 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 		WithWorkdir("/build/cairn")
 }
 
-// labTag is the build tag of the diagnostics that do not belong in a
-// production image: bring-up sweeps and the fault, probe and benchmark
-// commands of the silicon test campaigns.
+// labTag is the build tag of the fault injection, which does not belong in a
+// production image.
 const labTag = "lab"
 
 // openBridgesTag is the build tag that leaves the host its ways into the BMC.
@@ -529,7 +516,7 @@ func (m *Cairn) Build(
 	redfish *dagger.Directory,
 	// +optional
 	facet *dagger.Directory,
-	// lab builds the diagnostics of the silicon test campaigns in.
+	// lab builds the fault injection in.
 	// +optional
 	lab bool,
 ) (*dagger.File, error) {
@@ -939,8 +926,8 @@ func (m *Cairn) Image(
 	outputName string,
 	// +default=""
 	buildTags string,
-	// lab adds the lab build tag to the payload: the diagnostics of the
-	// silicon test campaigns, which production images do not carry.
+	// lab adds the lab build tag to the payload: fault
+	// injection, which production images do not carry.
 	// +optional
 	lab bool,
 	// openBridges leaves the host its ways into the BMC, for work on the board
@@ -1074,7 +1061,7 @@ func (m *Cairn) Smoke(
 	fstart *dagger.Directory,
 	// +optional
 	femu *dagger.Directory,
-	// lab boots the image with the lab diagnostics and checks them too.
+	// lab boots the lab image and injects faults too.
 	// +optional
 	lab bool,
 ) (string, error) {
@@ -1140,9 +1127,7 @@ func (m *Cairn) Smoke(
 	steps = append(steps, smokePower+`=show sensors\r`)
 	last := smokeSensor
 	if lab {
-		steps = append(steps, last+`=net delay\r`)
-		steps = append(steps, smokeDelay+`=gpio watch 1\r`)
-		steps = append(steps, smokeWatch+`=fault panic-child\r`)
+		steps = append(steps, last+`=fault panic-child\r`)
 		last = smokeFault
 	}
 	steps = append(steps,
@@ -1208,12 +1193,11 @@ func (m *Cairn) Smoke(
 	// and for the feeder to notice it, so that no other reset counts.
 	stressOut, err := runner.WithExec([]string{"sh", "-c",
 		femuBase + faultMaxInstructions + serialSends([]string{
-			`DHCP lease=storestress 120\r`,
-			`stored 300=fault stall-root\r`,
+			`DHCP lease=fault stall-writing\r`,
 			`the supervisor loop is blocked=\r`,
 			`watchdog: pulse stopped=\r`,
-			`Type 'help' for commands.=storestress check\r`,
-			`store stress: ok, last record =show system\r`,
+			`Type 'help' for commands.=fault stored\r`,
+			`last record =show system\r`,
 		}) + " --expect-serial 'Boot:        #2, reset by watchdog' /image/*.pflash 2>&1"}).
 		Stdout(ctx)
 	if err != nil {
@@ -1231,20 +1215,14 @@ func (m *Cairn) Smoke(
 	return report + "\n--- faults ---\n" + faults, nil
 }
 
-// labHelp are the parts of the output of help that belong to the lab build:
-// the lines of its commands, and the net subcommands it adds.
-var labHelp = []string{"\n  fault ", "\n  gpio ", "\n  md ", "\n  mw ", "\n  storestress ", "|delay]"}
-
-// checkHelp reports a lab command that help shows in a production image, or one
-// that it lacks in the lab image.
+// checkHelp reports that help shows the fault command in a production image, or
+// lacks it in the lab image.
 func checkHelp(console string, lab bool) error {
-	for _, s := range labHelp {
-		switch shown := strings.Contains(console, s); {
-		case shown && !lab:
-			return fmt.Errorf("smoke: the production image has the lab command %q", strings.TrimSpace(s))
-		case !shown && lab:
-			return fmt.Errorf("smoke: help does not show the lab command %q", strings.TrimSpace(s))
-		}
+	switch shown := strings.Contains(console, "\n  fault "); {
+	case shown && !lab:
+		return fmt.Errorf("smoke: the production image has the lab command fault")
+	case !shown && lab:
+		return fmt.Errorf("smoke: help does not show the lab command fault")
 	}
 	return nil
 }
@@ -1366,7 +1344,7 @@ func (m *Cairn) Ci(
 	out += "redfish-validate: ok\n"
 	// The plain smoke test of the pipeline boots the production image, which
 	// has no fault injection; the lab image is booted here so that the
-	// diagnostics, and the fault matrix of the resilience gate, stay tested.
+	// fault matrix of the resilience gate stays tested.
 	if _, err := m.Smoke(ctx, src, "gigabyte-mj11-ec1-bmc", revision, tamago, core, scree, natsServer, aspeedGo, lneto, schema, dmtf, redfish, facet, nil, nil, true); err != nil {
 		return "", fmt.Errorf("smoke (lab): %w", err)
 	}

@@ -25,10 +25,7 @@ const (
 	arpTimeout  = 2 * time.Second
 )
 
-// netUsage is the usage line, with the subcommands the lab build adds.
-func netUsage() string {
-	return "usage: net [status|scan|ping <ip>|arp <ip>|phy <addr> <reg> [value]" + labNetUsage() + "]"
-}
+const netUsage = "usage: net [status|scan|ping <ip>|arp <ip>|phy <addr> <reg> [value]]"
 
 // netText renders the status of the management port, or why there is none.
 func netText(n *mjnet.Net) string {
@@ -43,13 +40,10 @@ func netText(n *mjnet.Net) string {
 func netCmd(n *mjnet.Net) console.Command {
 	return console.Command{
 		Name: "net",
-		Help: "net [status|scan|ping|arp|phy" + labNetNames() + "] — management port (MAC2)" + labNetHelp(),
+		Help: "net [status|scan|ping|arp|phy] — management port (MAC2)",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
-				return append([]string{"status", "scan", "ping", "arp", "phy"}, labNetList()...)
-			}
-			if len(prev) == 1 {
-				return labNet[prev[0]].complete
+				return []string{"status", "scan", "ping", "arp", "phy"}
 			}
 			return nil
 		},
@@ -72,10 +66,7 @@ func netCmd(n *mjnet.Net) console.Command {
 			case "phy":
 				return netPHY(n, args[1:])
 			}
-			if sub, ok := labNet[args[0]]; ok {
-				return sub.run(n, args[1:])
-			}
-			return netUsage(), nil
+			return netUsage, nil
 		},
 	}
 }
@@ -94,7 +85,7 @@ func netScan(n *mjnet.Net) (string, error) {
 
 func parseAddr(args []string) (netip.Addr, error) {
 	if len(args) != 1 {
-		return netip.Addr{}, errors.New(netUsage())
+		return netip.Addr{}, errors.New(netUsage)
 	}
 	addr, err := netip.ParseAddr(args[0])
 	if err != nil || !addr.Is4() {

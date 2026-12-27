@@ -53,8 +53,8 @@ dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 This gives the whole 64 MiB CE0 flash: fstart with Cairn as its payload. It is signed
 with a key made up during the build, so it is for development only.
 
-`--lab` adds commands for testing on silicon: raw memory access (`md`, `mw`), clock
-delays (`net delay`) and fault injection (`fault`). Production images don't carry them.
+`--lab` adds the `fault` command, which makes the BMC crash or hang on purpose.
+Production images don't carry it.
 
 ```sh
 dagger call image --target gigabyte-mj11-ec1-bmc --lab export --path ./out-lab
