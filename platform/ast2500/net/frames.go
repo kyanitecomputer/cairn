@@ -5,25 +5,19 @@ package net
 
 import "encoding/binary"
 
-// Frame layout constants. The helpers below build and read the few frames the
-// console's diagnostics send by themselves, next to the network stack: ICMP
-// echo requests and ARP requests.
+// Frame layout constants. The helpers below build and read the frames that net
+// ping sends by itself, next to the network stack: ICMP echo requests.
 const (
 	ethHeaderLen  = 14
 	ipv4HeaderLen = 20
 	icmpHeaderLen = 8
 
 	etherTypeIPv4 = 0x0800
-	etherTypeARP  = 0x0806
 
 	protoICMP = 1
 
 	icmpEchoReply   = 0
 	icmpEchoRequest = 8
-
-	arpPacketLen = 28
-	arpRequest   = 1
-	arpReply     = 2
 )
 
 // internetChecksum is the one's complement sum of RFC 1071 over b.
@@ -100,49 +94,4 @@ func parseEchoReply(f []byte) (echoReply, bool) {
 	copy(r.Dst[:], ip[16:20])
 	r.ID, r.Seq = binary.BigEndian.Uint16(icmp[4:]), binary.BigEndian.Uint16(icmp[6:])
 	return r, true
-}
-
-// buildARPRequest returns a broadcast Ethernet frame asking who has target.
-func buildARPRequest(srcMAC [6]byte, src, target [4]byte) []byte {
-	f := make([]byte, ethHeaderLen+arpPacketLen)
-	for i := range 6 {
-		f[i] = 0xff
-	}
-	copy(f[6:12], srcMAC[:])
-	binary.BigEndian.PutUint16(f[12:], etherTypeARP)
-	a := f[ethHeaderLen:]
-	binary.BigEndian.PutUint16(a[0:], 1) // Ethernet
-	binary.BigEndian.PutUint16(a[2:], etherTypeIPv4)
-	a[4], a[5] = 6, 4
-	binary.BigEndian.PutUint16(a[6:], arpRequest)
-	copy(a[8:14], srcMAC[:])
-	copy(a[14:18], src[:])
-	copy(a[24:28], target[:])
-	return f
-}
-
-// arpMessage is the sender and target of an ARP packet.
-type arpMessage struct {
-	Op                   uint16
-	SenderMAC, TargetMAC [6]byte
-	SenderIP, TargetIP   [4]byte
-}
-
-// parseARP decodes an Ethernet frame that carries an ARP packet for IPv4 over
-// Ethernet.
-func parseARP(f []byte) (arpMessage, bool) {
-	var m arpMessage
-	if len(f) < ethHeaderLen+arpPacketLen || binary.BigEndian.Uint16(f[12:]) != etherTypeARP {
-		return m, false
-	}
-	a := f[ethHeaderLen:]
-	if binary.BigEndian.Uint16(a[0:]) != 1 || binary.BigEndian.Uint16(a[2:]) != etherTypeIPv4 || a[4] != 6 || a[5] != 4 {
-		return m, false
-	}
-	m.Op = binary.BigEndian.Uint16(a[6:])
-	copy(m.SenderMAC[:], a[8:14])
-	copy(m.SenderIP[:], a[14:18])
-	copy(m.TargetMAC[:], a[18:24])
-	copy(m.TargetIP[:], a[24:28])
-	return m, true
 }

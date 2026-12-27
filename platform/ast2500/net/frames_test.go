@@ -70,31 +70,12 @@ func TestParseEchoReplyRejects(t *testing.T) {
 	}
 }
 
-func TestARPRoundTrip(t *testing.T) {
-	f := buildARPRequest(pingLocalMAC, [4]byte{10, 0, 0, 2}, [4]byte{10, 0, 0, 1})
-	if !bytes.Equal(f[:6], bytes.Repeat([]byte{0xff}, 6)) {
-		t.Errorf("destination %x is not broadcast", f[:6])
-	}
-	m, ok := parseARP(f)
-	want := arpMessage{Op: arpRequest, SenderMAC: pingLocalMAC, SenderIP: [4]byte{10, 0, 0, 2}, TargetIP: [4]byte{10, 0, 0, 1}}
-	if !ok || m != want {
-		t.Fatalf("parseARP = %+v, %v; want %+v", m, ok, want)
-	}
-	for _, bad := range [][]byte{f[:20], append(bytes.Clone(f[:12]), 0x08, 0x00, 0, 0)} {
-		if _, ok := parseARP(bad); ok {
-			t.Errorf("accepted %x", bad)
-		}
-	}
-}
-
 func FuzzParseFrames(f *testing.F) {
 	f.Add(buildEchoRequest(pingLocalMAC, pingGWMAC, [4]byte{10, 0, 0, 2}, [4]byte{10, 0, 0, 1}, 1, 1, []byte("x")))
-	f.Add(buildARPRequest(pingLocalMAC, [4]byte{10, 0, 0, 2}, [4]byte{10, 0, 0, 1}))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, frame []byte) {
 		if _, ok := parseEchoReply(frame); ok && len(frame) < ethHeaderLen+ipv4HeaderLen+icmpHeaderLen {
 			t.Fatalf("accepted a %d byte frame", len(frame))
 		}
-		_, _ = parseARP(frame)
 	})
 }

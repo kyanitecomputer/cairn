@@ -12,9 +12,12 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	tboard "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
+	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
 )
 
@@ -87,7 +90,29 @@ func (f *Faults) storm() {
 	}
 }
 
-const faultUsage = "usage: fault panic-child|goexit-child|nilderef|storm|stall-root [seconds]|hang|fatal|exit|panic-unguarded"
+// storedKey is the record that fault stall-writing writes: its number, padded to
+// recordSize.
+const (
+	storedKey  = "lab.fault"
+	recordSize = 1024
+)
+
+// keepWriting writes numbered records to the store until the BMC resets. It
+// reports straight to the UART, as the log may drop lines.
+func keepWriting(kv *cfgstore.Store) {
+	for n := 1; ; n++ {
+		if err := kv.Set(storedKey, fmt.Appendf(nil, "%*d", recordSize, n)); err != nil {
+			tboard.UART5.Write(fmt.Appendf(nil, "write %d failed: %v\r\n", n, err))
+			return
+		}
+		tboard.UART5.Write(fmt.Appendf(nil, "stored %d\r\n", n))
+	}
+}
+
+// errNoStore is returned by the faults that need the store.
+var errNoStore = errors.New("the flash store is not mounted")
+
+const faultUsage = "usage: fault panic-child|goexit-child|nilderef|storm|stall-root [seconds]|stall-writing|stored|hang|fatal|exit|panic-unguarded"
 
 // faultCmd implements fault: the fault injection of the resilience tests. What
 // each fault should do:
@@ -97,6 +122,9 @@ const faultUsage = "usage: fault panic-child|goexit-child|nilderef|storm|stall-r
 //	storm:       the child fails until the supervisor's restart limit trips,
 //	             the supervision tree fails, the crash is recorded and the BMC resets
 //	stall-root:  the watchdog resets the BMC, the record shows no crash
+//	stall-writing: the same while the store is written, which must not feed the
+//	             watchdog. After the reset, stored prints the last record,
+//	             which has to be the last one that was reported
 //	hang:        the same, for a CPU that never yields
 //	fatal, exit, panic-unguarded: the runtime cannot recover, the crash is
 //	             recorded and the BMC resets
@@ -106,10 +134,10 @@ func faultCmd(opt Options, lab *LabOptions) console.Command {
 	}
 	return console.Command{
 		Name: "fault",
-		Help: "fault panic-child|goexit-child|nilderef|storm|stall-root|hang|fatal|exit|panic-unguarded — inject a fault",
+		Help: "fault panic-child|goexit-child|nilderef|storm|stall-root|stall-writing|stored|hang|fatal|exit|panic-unguarded — inject a fault",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
-				return []string{"panic-child", "goexit-child", "nilderef", "storm", "stall-root", "hang", "fatal", "exit", "panic-unguarded"}
+				return []string{"panic-child", "goexit-child", "nilderef", "storm", "stall-root", "stall-writing", "stored", "hang", "fatal", "exit", "panic-unguarded"}
 			}
 			return nil
 		},
@@ -136,6 +164,24 @@ func faultCmd(opt Options, lab *LabOptions) console.Command {
 				}
 				return fmt.Sprintf("the supervisor loop is blocked for %s, the watchdog expires in %s",
 					d, opt.Watchdog.Remaining().Round(time.Second)), nil
+			case "stall-writing":
+				if opt.Store == nil || opt.Store.KV() == nil {
+					return "", errNoStore
+				}
+				if err := lab.Stall(stallDefault); err != nil {
+					return "", err
+				}
+				go keepWriting(opt.Store.KV())
+				return "the supervisor loop is blocked while the store is written", nil
+			case "stored":
+				if opt.Store == nil || opt.Store.KV() == nil {
+					return "", errNoStore
+				}
+				val, err := opt.Store.KV().Get(storedKey)
+				if err != nil {
+					return "", err
+				}
+				return "last record " + strings.TrimSpace(string(val)), nil
 			case "nilderef":
 				return "nil dereference injected in the child faults",
 					lab.Faults.inject(func() { _ = *nilByte })

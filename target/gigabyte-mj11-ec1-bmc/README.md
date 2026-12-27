@@ -29,5 +29,3 @@ which [turns Redfish on](../../docs/redfish.md). Some help with testing the boar
 |---|---|
 | `wdt` | Shows the watchdog and what feeds it |
 | `rng` | Shows the state of the hardware random number generator behind `crypto/rand` |
-| `irq test` | Raises an interrupt and times its handler |
-| `sleep <ms>` | Waits, then shows how long the CPU was idle |

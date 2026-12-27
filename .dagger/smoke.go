@@ -98,13 +98,15 @@ var faultNoCrash = [][2]string{
 }
 
 // stressStored matches a line for a record that the store acknowledged, up to
-// its end, as the reset may cut the last one. stressLast is what storestress
-// check found after the boot.
+// its end, as the reset may cut the last one, and stressFailed one for a record
+// that it did not take. stressLast is what fault stored
+// found after the boot.
 var (
 	stressStored = regexp.MustCompile(`stored (\d+)\r?\n`)
+	stressFailed = regexp.MustCompile(`write \d+ failed: .*`)
 	// smokeRail is a standby rail in show sensors, there without the host.
 	smokeRail  = regexp.MustCompile(`P_3V3A +3\.[1-5]\d\d V  ok`)
-	stressLast = regexp.MustCompile(`store stress: ok, last record (\d+)`)
+	stressLast = regexp.MustCompile(`last record (\d+)`)
 )
 
 // checkStress compares the last record that was acknowledged before the
@@ -112,6 +114,9 @@ var (
 // or the reset came between a write and the line for it.
 func checkStress(console string) error {
 	before, after, ok := strings.Cut(console, "reset reason: watchdog")
+	if failed := stressFailed.FindString(before); failed != "" {
+		return fmt.Errorf("smoke: the store refused a record: %s", failed)
+	}
 	stored := stressStored.FindAllStringSubmatch(before, -1)
 	found := stressLast.FindStringSubmatch(after)
 	if !ok || len(stored) == 0 || found == nil {

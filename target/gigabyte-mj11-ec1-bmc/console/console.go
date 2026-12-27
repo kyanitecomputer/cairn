@@ -94,9 +94,6 @@ func NewShell(opt Options) *console.Shell {
 		wdtCmd(opt),
 		retainCmd(opt),
 		rngCmd(),
-		hashbenchCmd(),
-		irqCmd(),
-		sleepCmd(),
 	}, opt.Commands...)
 	cfg.Commands = append(cfg.Commands, labCmds(opt)...)
 	cfg.Reset = opt.Restart
