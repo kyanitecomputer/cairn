@@ -234,7 +234,7 @@ func TestPasswordMustChange(t *testing.T) {
 	if got, _ := r.get(t, "/redfish/v1/Managers", "op", given); got != http.StatusUnauthorized {
 		t.Errorf("the old password: %d, want 401", got)
 	}
-	if acc, ok := r.sim.unit.Accounts.Get("op"); !ok || acc.PasswordChangeRequired {
+	if acc, ok := r.sim.bmc.Accounts().Get("op"); !ok || acc.PasswordChangeRequired {
 		t.Errorf("the console's view of the account: %+v, %t", acc, ok)
 	}
 }

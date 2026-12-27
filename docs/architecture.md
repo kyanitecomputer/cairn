@@ -11,7 +11,7 @@ one above it. Vein has the same split.
 | `pkg/` | What all BMC targets share. It knows interfaces, not hardware |
 | [`core`](https://github.com/kyanitecomputer/core) | What Cairn and Vein share: supervision, logging, configuration store, network stack, TLS, SSH, accounts |
 
-`target/sim` is the board that isn't one: the wiring of the MJ11 on Linux, see
+`target/sim` is the board that isn't one: Cairn on Linux with fake parts, see
 [Simulator](simulator.md).
 
 ## Packages worth knowing

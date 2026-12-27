@@ -11,11 +11,10 @@ import (
 	"testing"
 
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
-	"src.kyanite.computer/core/cfgstore"
 )
 
 func TestNetText(t *testing.T) {
-	got := netText(redfishtest.New().Net)
+	got := netText(redfishtest.New().Net.Ports)
 	for _, want := range []string{
 		"Port:      eth0 (simulated)",
 		"Link:      up, 1000 Mbit/s full duplex",
@@ -27,34 +26,6 @@ func TestNetText(t *testing.T) {
 		if !strings.Contains(got, want+"\n") && !strings.HasSuffix(got, want) {
 			t.Errorf("output lacks %q:\n%s", want, got)
 		}
-	}
-}
-
-func TestStoreCmd(t *testing.T) {
-	store, err := cfgstore.OpenRAM(storeSize)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set("a", []byte("1")); err != nil {
-		t.Fatal(err)
-	}
-	cmd := storeCmd(store)
-	for _, tc := range []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"default", nil, "Keys:       1"},
-		{"status", []string{"status"}, "Backing:    RAM"},
-		{"unknown", []string{"format"}, "usage: store [status]"},
-		{"too many", []string{"status", "x"}, "usage: store [status]"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := cmd.Run(tc.args)
-			if err != nil || !strings.Contains(got, tc.want) {
-				t.Errorf("Run(%v) = %q, %v, want %q", tc.args, got, err, tc.want)
-			}
-		})
 	}
 }
 

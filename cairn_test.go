@@ -18,6 +18,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcstate"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/core/cfgstore"
+	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/operator"
 	"src.kyanite.computer/core/watchdog"
 )
@@ -143,15 +144,15 @@ func board(p Platform) Config {
 }
 
 // start opens the parts of cfg and runs the services until the test ends.
-func start(t *testing.T, cfg Config) *system {
+func start(t *testing.T, cfg Config) *BMC {
 	t.Helper()
-	s, err := newSystem(cfg)
+	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { s.run(ctx); close(done) }()
+	go func() { s.Run(ctx); close(done) }()
 	t.Cleanup(func() {
 		cancel()
 		if c, ok := cfg.Platform.Console().(*tty).in.(io.Closer); ok {
@@ -173,7 +174,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	t.Fatalf("never: %s", what)
 }
 
-func services(s *system) []string {
+func services(s *BMC) []string {
 	var names []string
 	for _, c := range s.op.Tree().Children {
 		names = append(names, c.Name)
@@ -226,6 +227,35 @@ func TestEverythingThere(t *testing.T) {
 	<-p.restarted
 	if st := s.bmc.Status(); st.State != bmcstate.Restarting {
 		t.Errorf("state on the way down: %v", st.State)
+	}
+}
+
+type unit struct {
+	facts Facts
+	err   error
+}
+
+func (u unit) Read() (Facts, error) { return u.facts, u.err }
+
+func TestIdentity(t *testing.T) {
+	n := &network{}
+	cfg := board(newPlatform())
+	cfg.Network = n
+	facts := Facts{MAC: [6]byte{2, 1, 1, 1, 1, 1}, SerialNumber: "S1", Unique: "one"}
+	// What could be read counts, although the rest could not.
+	cfg.Identity = unit{facts, errBroken}
+	b := start(t, cfg)
+	if n.got.MAC != facts.MAC {
+		t.Errorf("the network got the address %x", n.got.MAC)
+	}
+	if ps := b.bmc.Status().Problems; len(ps) != 1 || ps[0].Part != partIdentity {
+		t.Errorf("problems = %v", ps)
+	}
+	got := b.describe(facts).Identity
+	facts.Unique = "two"
+	other := b.describe(facts).Identity
+	if got.SerialNumber != "S1" || got.UUID == "" || got.UUID == other.UUID {
+		t.Errorf("identities %+v and %+v", got, other)
 	}
 }
 
@@ -299,11 +329,11 @@ func TestFail(t *testing.T) {
 	p := newPlatform()
 	cfg := board(p)
 	cfg.Host = crasher{}
-	s, err := newSystem(cfg)
+	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	go s.run(context.Background())
+	go s.Run(context.Background())
 	t.Cleanup(func() { _ = p.in.(io.Closer).Close() })
 	select {
 	case err := <-p.failed:
@@ -340,4 +370,24 @@ func TestNormalize(t *testing.T) {
 	if err := good.Normalize(); err != nil || good.Board.Chassis == "" || good.Defaults.Hostname == "" {
 		t.Errorf("good config: %v, %+v", err, good)
 	}
+}
+
+// Without a terminal the input of the console ends at once. That must not use up
+// the restarts of the supervisor.
+func TestConsoleWithoutInput(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	tty := struct {
+		io.Reader
+		io.Writer
+	}{strings.NewReader(""), io.Discard}
+	go func() { done <- runShell(ctx, console.New(console.Config{}), tty) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the console service ended: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	<-done
 }
