@@ -15,7 +15,8 @@ import (
 	"github.com/usbarmory/tamago/soc/aspeed/wdt"
 
 	"src.kyanite.computer/aspeed-go/reg"
-	"src.kyanite.computer/cairn/platform/ast2500/flashidle"
+	"src.kyanite.computer/cairn/platform/internal/crash"
+	"src.kyanite.computer/cairn/platform/internal/flashidle"
 	"src.kyanite.computer/core/crashrec"
 )
 
@@ -53,7 +54,7 @@ func (s *SoC) record() {
 	}
 	s.crash, s.prev = store, prev
 
-	tee := NewTee(store.Writer())
+	tee := crash.NewTee(store.Writer())
 	s.cfg.ConsoleTee(tee.Put)
 	goos.Exit = func(int32) {
 		tee.Flush()

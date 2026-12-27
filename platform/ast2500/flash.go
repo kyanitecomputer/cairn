@@ -15,19 +15,22 @@ import (
 
 	"src.kyanite.computer/aspeed-go/hal/spi"
 	"src.kyanite.computer/cairn"
-	"src.kyanite.computer/cairn/platform/ast2500/flashmap"
-	"src.kyanite.computer/cairn/platform/ast2500/store"
+	"src.kyanite.computer/cairn/platform/internal/flashmap"
+	"src.kyanite.computer/cairn/platform/internal/store"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/operator"
 	"src.kyanite.computer/core/telemetry/keys"
 )
 
+// FlashMap says how the boot flash is divided.
+type FlashMap = flashmap.Map
+
 // Flash is the store at the top of the boot flash, on chip select 0 of the FMC.
 // The flash of the host is on other controllers, which it cannot reach.
 type Flash struct {
 	soc   *SoC
-	cfg   flashmap.Map
+	cfg   FlashMap
 	store *store.Store // nil if the flash did not come up
 }
 
@@ -38,7 +41,7 @@ var _ interface {
 } = (*Flash)(nil)
 
 // Flash returns the store on a boot flash that is divided as m says.
-func (s *SoC) Flash(m flashmap.Map) *Flash { return &Flash{soc: s, cfg: m} }
+func (s *SoC) Flash(m FlashMap) *Flash { return &Flash{soc: s, cfg: m} }
 
 // Open implements [cairn.Store]. It formats the area if it is blank.
 func (f *Flash) Open() (*cfgstore.Store, error) {

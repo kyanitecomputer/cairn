@@ -22,7 +22,7 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/flash"
 	"src.kyanite.computer/aspeed-go/hal/spinor"
 	"src.kyanite.computer/cairn/pkg/flashstore"
-	"src.kyanite.computer/cairn/platform/ast2500/flashmap"
+	"src.kyanite.computer/cairn/platform/internal/flashmap"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/scree"
 	"src.kyanite.computer/scree/blkdev"
