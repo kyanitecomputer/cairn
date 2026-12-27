@@ -109,7 +109,7 @@ const (
 	orgRepo             = "https://github.com/kyanitecomputer/.github"
 	orgRev              = "e750e9ffcf402fa691df0c1784189c4573c29d61"
 
-	// fstart, the boot firmware of the AST2500 targets. rustup installs the
+	// fstart, the boot firmware of the AST2400 and AST2500 targets. rustup installs the
 	// nightly its rust-toolchain.toml pins. SOURCE_DATE_EPOCH matches fstart's
 	// own CI so images are comparable.
 	fstartGit       = "https://github.com/fstart-io/fstart"
@@ -249,9 +249,19 @@ var targets = map[string]buildTarget{
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
 		femuMachine: "ast2500",
 	},
+	// The ARM926EJ-S is ARMv5.
+	"ocp-leopard-bmc": {
+		pkg:         "./target/ocp-leopard-bmc",
+		platform:    "./platform/ast2400",
+		goarch:      "arm",
+		goarm:       "5",
+		tags:        "nethttpomithttp2",
+		text:        "0x40010000",
+		fstartBoard: "ocp-leopard-bmc",
+	},
 }
 
-var targetNames = []string{"ast2700-dcscm-evb", "gigabyte-mj11-ec1-bmc"}
+var targetNames = []string{"ast2700-dcscm-evb", "gigabyte-mj11-ec1-bmc", "ocp-leopard-bmc"}
 
 func lookupTarget(name string) (buildTarget, error) {
 	if name == "" {
@@ -855,7 +865,7 @@ func femuBinary(src *dagger.Directory) *dagger.File {
 // training, DP FW) into an AST2700-A1 SPI flash image (ASTH secure-boot
 // header) using imgtools.
 //
-// For fstart-booted targets (gigabyte-mj11-ec1-bmc) it builds fstart and
+// For fstart-booted targets (gigabyte-mj11-ec1-bmc, ocp-leopard-bmc) it builds fstart and
 // assembles the whole CE0 flash with cairn as the payload; write it off-board
 // with an SPI programmer. The output directory also holds cairn.elf and
 // SHA256SUMS.

@@ -15,6 +15,7 @@ dagger call ci                          # everything CI runs
 |--------|-----|--------|---------------|
 | `ast2700-dcscm-evb` | AST2700 (Cortex-A35) | `arm64` | BootMCU ([mcu-runtime](https://github.com/kyanitecomputer/mcu-runtime)) |
 | `gigabyte-mj11-ec1-bmc` | AST2500 (ARM1176JZ-S) | `arm`, `GOARM=6,softfloat` | [fstart](https://github.com/fstart-io/fstart) |
+| `ocp-leopard-bmc` | AST2400 (ARM926EJ-S) | `arm`, `GOARM=5` | fstart |
 
 The AST2500 needs `softfloat` because the ARM1176JZ-S has no VFP unit. It can use
 ARMv6 because TamaGo enables the MMU and the caches, which LDREX and STREX need.
@@ -72,6 +73,14 @@ with a reset after each. The checks are in `.dagger/smoke.go`.
 `dagger call smoke --target ast2700-dcscm-evb` does the same for the AST2700, without
 the network. It needs no files from the vendor: femu does not run them, so it
 gets stand-ins.
+
+### OCP Leopard
+
+```sh
+dagger call image --target ocp-leopard-bmc export --path ./out
+```
+
+This gives the whole 32 MiB flash, for development only like the image of the MJ11.
 
 ### AST2700
 
