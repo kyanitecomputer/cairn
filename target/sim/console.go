@@ -14,15 +14,12 @@ import (
 	"golang.org/x/sys/unix"
 
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
-	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
-	"src.kyanite.computer/core/cfgstore"
-	"src.kyanite.computer/core/console"
 )
 
 // netText renders the fake management port.
-func netText(n *redfishtest.Net) string {
+func netText(ports []redfishbmc.Interface) string {
 	var b strings.Builder
-	for _, p := range n.Ports {
+	for _, p := range ports {
 		state := "down"
 		if p.Up {
 			duplex := "half"
@@ -47,38 +44,6 @@ func netText(n *redfishtest.Net) string {
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-// storeCmd reports on the RAM store, which has the scree format of the flash
-// store of the board.
-func storeCmd(store *cfgstore.Store) console.Command {
-	return console.Command{
-		Name: "store",
-		Help: "store [status] — the configuration store: a scree volume in RAM, gone when the simulator exits",
-		Complete: func(prev []string, _ string) []string {
-			if len(prev) == 0 {
-				return []string{"status"}
-			}
-			return nil
-		},
-		Run: func(args []string) (string, error) {
-			if len(args) > 1 || len(args) == 1 && args[0] != "status" {
-				return "usage: store [status]", nil
-			}
-			keys, err := store.Keys()
-			if err != nil {
-				return "", err
-			}
-			st := store.Stats()
-			var b strings.Builder
-			b.WriteString("Backing:    RAM, a simulated NOR flash\n")
-			b.WriteString("Volume:     mounted\n")
-			fmt.Fprintf(&b, "Journal:    %d of %d records used, %d compactions since the format; %d erase blocks, %d free\n",
-				st.JournalUsedUnits, st.JournalUnits, st.Compactions, st.TotalBlocks, st.FreeBlocks)
-			fmt.Fprintf(&b, "Keys:       %d", len(keys))
-			return b.String(), nil
-		},
-	}
 }
 
 // rawTerminal puts the terminal on f in the mode that the console shell

@@ -29,6 +29,7 @@ import (
 	"src.kyanite.computer/core/telemetry"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/core/watchdog"
+	rfauth "src.kyanite.computer/redfish/auth"
 )
 
 const (
@@ -43,23 +44,24 @@ const (
 
 // The parts of the BMC that report to its state.
 const (
-	partStore   = "store"
-	partBus     = "bus"
-	partKeys    = "keys"
-	partNetwork = "network"
+	partIdentity = "identity"
+	partStore    = "store"
+	partBus      = "bus"
+	partKeys     = "keys"
+	partNetwork  = "network"
 )
 
 // Main runs the BMC. It does not return on a board.
 func Main(cfg Config) {
-	s, err := newSystem(cfg)
+	b, err := New(cfg)
 	if err != nil {
 		panic(err) // the configuration is a constant of the board, which a test checks
 	}
-	s.run(context.Background())
+	b.Run(context.Background())
 }
 
-// system is a BMC whose parts are open. No service runs before run.
-type system struct {
+// BMC is a BMC whose parts are open. No service runs before [BMC.Run].
+type BMC struct {
 	cfg    Config
 	start  time.Time
 	logger *telemetry.Logger
@@ -79,86 +81,106 @@ type system struct {
 	op      *operator.Operator
 }
 
-// newSystem opens the parts. An error is a mistake in the configuration or in
-// this package. A part that fails is not one.
-func newSystem(cfg Config) (*system, error) {
+// New opens the parts. An error is a mistake in the configuration or in this
+// package. A part that fails is not one. A board uses [Main].
+func New(cfg Config) (*BMC, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}
-	s := &system{cfg: cfg, start: time.Now(), tty: cfg.Platform.Console(), logs: redfishbmc.NewLogbook(0)}
+	b := &BMC{cfg: cfg, start: time.Now(), tty: cfg.Platform.Console(), logs: redfishbmc.NewLogbook(0)}
 
 	logCfg := telemetry.DefaultConfig()
 	logCfg.ServiceName = "cairn"
-	logCfg.Console, logCfg.Journal = s.tty, s.logs
+	logCfg.Console, logCfg.Journal = b.tty, b.logs
 	var err error
-	if s.logger, err = telemetry.Init(logCfg); err != nil {
+	if b.logger, err = telemetry.Init(logCfg); err != nil {
 		return nil, err
 	}
 	info := banner.Current(cfg.Board.Manufacturer+" "+cfg.Board.Model, cfg.Platform.Name())
-	banner.Header(s.logger.Console(), info)
+	banner.Header(b.logger.Console(), info)
 
-	storeErr := s.openStore()
-	if s.store == nil {
+	facts, identityErr := b.identify()
+	storeErr := b.openStore()
+	if b.store == nil {
 		return nil, storeErr
 	}
-	s.settings = config.New(s.store, cfg.Defaults)
+	defaults := cfg.Defaults
+	if facts.MAC != ([6]byte{}) {
+		defaults.MgmtMAC = facts.MAC
+	}
+	b.settings = config.New(b.store, defaults)
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "system config",
-		append([]slog.Attr{slog.String(keys.Component, "cfg")}, s.settings.LogAttrs()...)...)
-	busErr := s.startBus()
-	if err := s.startState(); err != nil {
+		append([]slog.Attr{slog.String(keys.Component, "cfg")}, b.settings.LogAttrs()...)...)
+	busErr := b.startBus()
+	if err := b.startState(); err != nil {
 		return nil, err
 	}
-	s.report(partStore, storeErr)
-	s.report(partBus, busErr)
+	b.report(partIdentity, identityErr)
+	b.report(partStore, storeErr)
+	b.report(partBus, busErr)
 
-	keyErr := s.checkKeys()
-	s.report(partKeys, errors.Join(keyErr, s.cfg.Platform.Entropy()))
+	keyErr := b.checkKeys()
+	b.report(partKeys, errors.Join(keyErr, b.cfg.Platform.Entropy()))
 	// Keys that anyone can compute are worse than no network.
 	if cfg.Network != nil && keyErr == nil {
-		s.report(partNetwork, s.startNetwork())
+		b.report(partNetwork, b.startNetwork())
 	} else {
-		s.bmc.Up(partNetwork)
+		b.bmc.Up(partNetwork)
 	}
-	if err := s.newRedfish(); err != nil {
+	if err := b.newRedfish(facts); err != nil {
 		return nil, err
 	}
 
-	banner.System(s.logger.Console(), info)
-	if s.op, err = s.newOperator(); err != nil {
+	banner.System(b.logger.Console(), info)
+	if b.op, err = b.newOperator(); err != nil {
 		return nil, err
 	}
-	banner.Services(s.logger.Console(), s.op.Tree())
-	return s, nil
+	banner.Services(b.logger.Console(), b.op.Tree())
+	return b, nil
 }
 
-// run runs the services until ctx ends, or they cannot go on.
-func (s *system) run(ctx context.Context) {
-	slog.Info("starting the services", "after", time.Since(s.start).Round(time.Millisecond))
-	err := s.op.Run(ctx)
+// Accounts are the accounts of the BMC.
+func (b *BMC) Accounts() rfauth.AccountStore { return b.redfish.Accounts }
+
+// Run runs the services until ctx ends, or they cannot go on.
+func (b *BMC) Run(ctx context.Context) {
+	if !b.redfish.Identity.HasEnabledAdmin() {
+		slog.Warn("no administrator: the network stays closed, create one here with: user add <name> Administrator")
+	}
+	slog.Info("starting the services", "after", time.Since(b.start).Round(time.Millisecond))
+	err := b.op.Run(ctx)
 	if ctx.Err() != nil {
 		return
 	}
 	slog.Error("the services cannot go on", "err", err)
-	s.logger.Flush()
-	s.cfg.Platform.Fail(err)
+	b.logger.Flush()
+	b.cfg.Platform.Fail(err)
 }
 
 // report tells the state of the BMC how a part has started.
-func (s *system) report(part string, err error) {
+func (b *BMC) report(part string, err error) {
 	if err == nil {
-		s.bmc.Up(part)
+		b.bmc.Up(part)
 		return
 	}
-	s.bmc.Raise(bmcstate.Problem{Part: part, Text: err.Error()})
+	b.bmc.Raise(bmcstate.Problem{Part: part, Text: err.Error()})
+}
+
+// identify reads what this unit says about itself.
+func (b *BMC) identify() (Facts, error) {
+	if b.cfg.Identity == nil {
+		return Facts{}, nil
+	}
+	return b.cfg.Identity.Read()
 }
 
 // openStore opens the store of the board, or one in RAM in its place and says
-// why. Without any, s.store stays nil.
-func (s *system) openStore() error {
+// why. Without any, b.store stays nil.
+func (b *BMC) openStore() error {
 	var err error
-	if s.cfg.Store != nil {
-		if s.store, err = s.cfg.Store.Open(); err == nil {
-			s.kept = true
+	if b.cfg.Store != nil {
+		if b.store, err = b.cfg.Store.Open(); err == nil {
+			b.kept = true
 			return nil
 		}
 		err = fmt.Errorf("settings and accounts are lost at a restart: %w", err)
@@ -166,75 +188,75 @@ func (s *system) openStore() error {
 		slog.Warn("this board has no store: settings and accounts are lost at a restart", slog.String(keys.Component, partStore))
 	}
 	var ramErr error
-	if s.store, ramErr = cfgstore.OpenRAMPage(ramStoreSize, cfgstore.MaxRAMPageSize); ramErr != nil {
-		s.store = nil
+	if b.store, ramErr = cfgstore.OpenRAMPage(ramStoreSize, cfgstore.MaxRAMPageSize); ramErr != nil {
+		b.store = nil
 		return errors.Join(err, ramErr)
 	}
 	return err
 }
 
 // startBus starts the internal bus. The BMC works without it.
-func (s *system) startBus() error {
+func (b *BMC) startBus() error {
 	pb := auth.NewPolicy().DenySystem()
 	busview.Allow(pb)
 	policy, err := pb.Build()
 	if err != nil {
 		return err
 	}
-	plane, err := mgmt.Start(mgmt.Config{Domain: busDomain, Device: s.cfg.Board.ID, Policy: policy})
+	plane, err := mgmt.Start(mgmt.Config{Domain: busDomain, Device: b.cfg.Board.ID, Policy: policy})
 	if err != nil {
 		return err
 	}
-	s.plane = plane
+	b.plane = plane
 	conn, err := plane.ConnectLocal("state", busview.CapPublish)
 	if err != nil {
 		return err
 	}
-	s.states, err = busview.NewPublisher(busview.PublisherConfig{
-		Conn: conn, Domain: busDomain, Device: s.cfg.Board.ID,
+	b.states, err = busview.NewPublisher(busview.PublisherConfig{
+		Conn: conn, Domain: busDomain, Device: b.cfg.Board.ID,
 		// It is called only after the machine exists, once the services run.
-		Restart: func(r bmcstate.Reason) error { return s.restart(r) },
+		Restart: func(r bmcstate.Reason) error { return b.restart(r) },
 	})
 	return err
 }
 
 // startState starts the state of the BMC.
-func (s *system) startState() error {
+func (b *BMC) startState() error {
 	cfg := bmcstate.DefaultConfig()
-	cfg.Parts = []string{partStore, partBus, partKeys, partNetwork}
+	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork}
 	cfg.Reset = func(bmcstate.Reason) {
-		s.logger.Flush()
-		if r, ok := s.cfg.Platform.(Restarter); ok {
+		b.logger.Flush()
+		if r, ok := b.cfg.Platform.(Restarter); ok {
 			r.Restart()
 		}
 	}
-	if s.states != nil {
-		cfg.Changed = s.states.SetBMC
+	if b.states != nil {
+		cfg.Changed = b.states.SetBMC
 	}
 	var err error
-	s.bmc, err = bmcstate.New(cfg)
+	b.bmc, err = bmcstate.New(cfg)
 	return err
 }
 
 // canRestart is whether the platform can restart the BMC.
-func (s *system) canRestart() bool {
-	_, ok := s.cfg.Platform.(Restarter)
+func (b *BMC) canRestart() bool {
+	_, ok := b.cfg.Platform.(Restarter)
 	return ok
 }
 
-func (s *system) restart(r bmcstate.Reason) error {
-	if !s.canRestart() {
+func (b *BMC) restart(r bmcstate.Reason) error {
+	if !b.canRestart() {
 		return errNoRestart
 	}
-	return s.bmc.Restart(r)
+	return b.bmc.Restart(r)
 }
 
 // checkKeys makes sure that the keys in the store are fit for use.
-func (s *system) checkKeys() error {
-	if !s.cfg.WeakKeys {
+func (b *BMC) checkKeys() error {
+	if !b.cfg.WeakKeys {
 		return nil
 	}
-	n, err := weakkeys.Remove(s.store)
+	n, err := weakkeys.Remove(b.store)
 	if err != nil {
 		return fmt.Errorf("predictable keys of an earlier image cannot be deleted, the network stays off: %w", err)
 	}
@@ -244,61 +266,66 @@ func (s *system) checkKeys() error {
 	return nil
 }
 
-func (s *system) startNetwork() error {
-	link, err := s.cfg.Network.Start(NetworkConfig{Hostname: s.settings.Hostname(), MAC: s.settings.MgmtMAC()})
+func (b *BMC) startNetwork() error {
+	link, err := b.cfg.Network.Start(NetworkConfig{Hostname: b.settings.Hostname(), MAC: b.settings.MgmtMAC()})
 	if err != nil {
 		return err
 	}
-	s.link = link
+	b.link = link
 	return nil
 }
 
 // newRedfish makes Redfish, the web UI and the accounts. Without a network
 // there are only the accounts.
-func (s *system) newRedfish() error {
+func (b *BMC) newRedfish(facts Facts) error {
 	cfg := redfishunit.DefaultConfig()
-	cfg.Cfg, cfg.Store, cfg.Kept = s.settings, s.store, s.kept
-	cfg.Entropy = s.cfg.Platform.Entropy
+	cfg.Cfg, cfg.Store, cfg.Kept = b.settings, b.store, b.kept
+	cfg.Entropy = b.cfg.Platform.Entropy
 	cfg.WebUI = facetui.Files()
-	cfg.Prompt = func(prompt string) (string, error) { return pwprompt.Read(s.tty, s.tty, prompt) }
-	cfg.Say = func(line string) { _, _ = io.WriteString(s.tty, line+"\r\n") }
-	if s.link != nil {
-		p := s.describe()
+	ports := b.cfg.Ports
+	cfg.Port, cfg.Listen, cfg.NoRedirect = ports.HTTPS, ports.Listen, ports.NoRedirect
+	cfg.Certs, cfg.Hosts, cfg.TLSLevel = ports.Certs, ports.Hosts, ports.TLSLevel
+	cfg.Prompt = func(prompt string) (string, error) { return pwprompt.Read(b.tty, b.tty, prompt) }
+	cfg.Say = func(line string) { _, _ = io.WriteString(b.tty, line+"\r\n") }
+	if b.link != nil {
+		p := b.describe(facts)
 		cfg.Platform = &p
-		cfg.WaitAddress = func(ctx context.Context) bool { return s.link.WaitReady(ctx).IsValid() }
+		cfg.WaitAddress = func(ctx context.Context) bool { return b.link.WaitReady(ctx).IsValid() }
 	}
 	var err error
-	if s.redfish, err = redfishunit.New(cfg); err != nil {
-		return err
-	}
-	if !s.redfish.Identity.HasEnabledAdmin() {
-		slog.Warn("no administrator: the network stays closed, create one here with: user add <name> Administrator")
-	}
-	return nil
+	b.redfish, err = redfishunit.New(cfg)
+	return err
 }
 
 // describe describes the BMC to Redfish.
-func (s *system) describe() redfishbmc.Config {
+func (b *BMC) describe(facts Facts) redfishbmc.Config {
 	c := redfishbmc.DefaultConfig()
-	c.Identity = redfishbmc.Identity{Manufacturer: s.cfg.Board.Manufacturer, Model: s.cfg.Board.Model}
-	c.ChassisType = s.cfg.Board.Chassis
+	c.Identity = redfishbmc.Identity{
+		Manufacturer: b.cfg.Board.Manufacturer, Model: b.cfg.Board.Model,
+		PartNumber: facts.PartNumber, SerialNumber: facts.SerialNumber, AssetTag: facts.AssetTag,
+	}
+	if facts.Unique != "" {
+		c.Identity.UUID = redfishbmc.UUID(b.cfg.Board.ID, facts.Unique)
+	}
+	c.ChassisType = b.cfg.Board.Chassis
 	c.Firmware = firmware()
-	c.Chassis = s.cfg.Host
-	c.Network = netView{s.settings, s.link}
-	c.Logs = s.logs
+	c.Chassis = b.cfg.Host
+	c.Network = netView{b.settings, b.link}
+	c.Logs = b.logs
+	c.HTTPSPort = b.cfg.Ports.HTTPS
 	c.Log = func(msg string, args ...any) {
 		slog.Info(msg, append(args, slog.String(keys.Component, "redfish"))...)
 	}
-	if s.canRestart() {
-		c.Restart = func() { s.restartNow("redfish") }
+	if b.canRestart() {
+		c.Restart = func() { b.restartNow("redfish") }
 	}
 	return c
 }
 
 // restartNow restarts the BMC for a caller that expects no return. One that is
 // refused is logged.
-func (s *system) restartNow(source string) {
-	if err := s.restart(bmcstate.Reason{Text: "asked for by " + source}); err != nil {
+func (b *BMC) restartNow(source string) {
+	if err := b.restart(bmcstate.Reason{Text: "asked for by " + source}); err != nil {
 		slog.Warn("restart refused", "err", err)
 		return
 	}
@@ -329,68 +356,68 @@ func (n netView) Hostname() string                   { return n.settings.Hostnam
 func (n netView) Interfaces() []redfishbmc.Interface { return n.link.Interfaces() }
 
 // newOperator collects the services.
-func (s *system) newOperator() (*operator.Operator, error) {
-	svcs := []operator.Service{operator.Permanent(s.logger)}
+func (b *BMC) newOperator() (*operator.Operator, error) {
+	svcs := []operator.Service{operator.Permanent(b.logger)}
 	add := func(name string, run func(context.Context) error) {
 		svcs = append(svcs, operator.PermanentFunc(name, run))
 	}
-	for _, p := range s.parts() {
+	for _, p := range b.parts() {
 		if p, ok := p.(Services); ok {
 			svcs = append(svcs, p.Services()...)
 		}
 	}
-	if t := s.cfg.Platform.Watchdog(); t != nil {
+	if t := b.cfg.Platform.Watchdog(); t != nil {
 		// It is fed only while the supervisor loop goes round.
-		feeder, err := watchdog.New(watchdog.Config{Timer: t, Pulse: watchdog.PulseFunc(func() uint64 { return s.op.Ticks() })})
+		feeder, err := watchdog.New(watchdog.Config{Timer: t, Pulse: watchdog.PulseFunc(func() uint64 { return b.op.Ticks() })})
 		if err != nil {
 			return nil, err
 		}
 		svcs = append(svcs, operator.Permanent(feeder))
 	}
-	add("state", s.bmc.Run)
-	if s.plane != nil {
-		svcs = append(svcs, operator.Permanent(s.plane.Service()))
+	add("state", b.bmc.Run)
+	if b.plane != nil {
+		svcs = append(svcs, operator.Permanent(b.plane.Service()))
 	}
-	if s.states != nil {
-		add("state-bus", s.states.Run)
+	if b.states != nil {
+		add("state-bus", b.states.Run)
 	}
-	local, err := s.newShell(true)
+	local, err := b.newShell(true)
 	if err != nil {
 		return nil, err
 	}
-	add("console", func(context.Context) error { local.Run(s.tty); return nil })
-	if s.redfish.Eraser != nil {
-		add("eraser", s.redfish.Eraser.Run)
+	add("console", func(ctx context.Context) error { return runShell(ctx, local, b.tty) })
+	if b.redfish.Eraser != nil {
+		add("eraser", b.redfish.Eraser.Run)
 	}
-	if s.redfish.Service != nil {
-		add("redfish", s.redfish.Service.Run)
+	if b.redfish.Service != nil {
+		add("redfish", b.redfish.Service.Run)
 	}
-	if s.redfish.Redirect != nil {
-		add("http-redirect", s.redfish.Redirect.Run)
+	if b.redfish.Redirect != nil {
+		add("http-redirect", b.redfish.Redirect.Run)
 	}
-	if s.link != nil && s.cfg.Platform.Entropy() == nil {
-		add("ssh", s.runSSH)
+	if b.link != nil && !b.cfg.Ports.NoSSH && b.cfg.Platform.Entropy() == nil {
+		add("ssh", b.runSSH)
 	}
 
 	cfg := operator.DefaultConfig()
 	cfg.Name = "cairn"
-	cfg.MemoryLimit = s.cfg.Platform.MemoryLimit()
+	cfg.MemoryLimit = b.cfg.Platform.MemoryLimit()
 	cfg.Supervise.Heartbeat = heartbeat
 	cfg.Services = svcs
 	return operator.New(cfg)
 }
 
 // parts are the parts of the board that may have services and commands.
-func (s *system) parts() []any {
-	ps := []any{s.cfg.Platform}
-	if s.cfg.Store != nil {
-		ps = append(ps, s.cfg.Store)
+func (b *BMC) parts() []any {
+	ps := []any{b.cfg.Platform}
+	if b.cfg.Store != nil {
+		ps = append(ps, b.cfg.Store)
 	}
-	if s.link != nil {
-		ps = append(ps, s.link)
+	if b.link != nil {
+		ps = append(ps, b.link)
 	}
-	if s.cfg.Host != nil {
-		ps = append(ps, s.cfg.Host)
+	if b.cfg.Host != nil {
+		ps = append(ps, b.cfg.Host)
 	}
 	return ps
 }
@@ -398,13 +425,13 @@ func (s *system) parts() []any {
 // runSSH serves the console over SSH to administrators. The port opens only
 // once there is one. The host keys wait for the network, as making them takes a
 // while.
-func (s *system) runSSH(ctx context.Context) error {
-	if !s.link.WaitReady(ctx).IsValid() {
+func (b *BMC) runSSH(ctx context.Context) error {
+	if !b.link.WaitReady(ctx).IsValid() {
 		return ctx.Err()
 	}
-	srv, err := sshd.New(s.store, s.redfish.Identity, func(rw io.ReadWriter) {
+	srv, err := sshd.New(b.store, b.redfish.Identity, func(rw io.ReadWriter) {
 		// A shell per session, as it has the line and the history.
-		sh, err := s.newShell(false)
+		sh, err := b.newShell(false)
 		if err != nil {
 			slog.Error("ssh: no console", "err", err)
 			return

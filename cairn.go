@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"strings"
 
@@ -28,7 +29,9 @@ import (
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
+	"src.kyanite.computer/core/cryptopolicy"
 	"src.kyanite.computer/core/operator"
+	"src.kyanite.computer/core/pqtls"
 	"src.kyanite.computer/core/watchdog"
 	"src.kyanite.computer/redfish/gen"
 )
@@ -46,6 +49,8 @@ type Config struct {
 	// Store keeps the settings, the accounts and the keys. Without one they
 	// are lost at every restart.
 	Store Store
+	// Identity is where this unit says who it is, such as an EEPROM.
+	Identity Identity
 	// Network is the management network. Without one the BMC has only its
 	// serial console.
 	Network Network
@@ -54,6 +59,27 @@ type Config struct {
 	// WeakKeys says that earlier images for this board made predictable keys.
 	// They are deleted once, see package weakkeys.
 	WeakKeys bool
+	// Ports is for a system that shares its network with others. A board
+	// leaves it empty.
+	Ports Ports
+}
+
+// Ports says how Redfish and SSH are offered, where that is not up to Cairn
+// alone.
+type Ports struct {
+	// HTTPS is the port of Redfish and the web UI. The default is 443.
+	HTTPS int
+	// Listen opens it. The default listens on all addresses.
+	Listen func(port int) (net.Listener, error)
+	// NoRedirect leaves port 80 closed, and NoSSH port 22.
+	NoRedirect, NoSSH bool
+	// Certs keeps the certificates instead of the store.
+	Certs pqtls.Store
+	// Hosts are the names in the certificates. The default is the host name.
+	Hosts func() []string
+	// TLSLevel is the level to start at. Above 0 it admits clients without
+	// post-quantum cryptography.
+	TLSLevel cryptopolicy.Level
 }
 
 // Board has the names of the board.
@@ -95,6 +121,22 @@ type Restarter interface {
 // and [Sections].
 type Store interface {
 	Open() (*cfgstore.Store, error)
+}
+
+// Identity reads what the unit says about itself. After an error the facts that
+// it could still tell hold.
+type Identity interface {
+	Read() (Facts, error)
+}
+
+// Facts are what is known about one unit. Each may be missing.
+type Facts struct {
+	// MAC is the address of the management port.
+	MAC                                [6]byte
+	PartNumber, SerialNumber, AssetTag string
+	// Unique is something that no other unit has and that never changes. The
+	// UUIDs of the BMC come from it.
+	Unique string
 }
 
 // Network starts the management network of the board, and the sockets of Go
@@ -139,6 +181,9 @@ func (c *Config) Normalize() error {
 	}
 	if c.Board.ID == "" || strings.ContainsFunc(c.Board.ID, notInID) {
 		return fmt.Errorf("%w: board ID %q", ErrConfig, c.Board.ID)
+	}
+	if c.Ports.HTTPS < 0 || c.Ports.HTTPS > 65535 {
+		return fmt.Errorf("%w: port %d", ErrConfig, c.Ports.HTTPS)
 	}
 	if c.Board.Chassis == "" {
 		c.Board.Chassis = gen.ChassisTypeOther

@@ -1,8 +1,8 @@
 # Simulator
 
-`target/sim` runs Cairn on Linux with the services, console and Redfish of the MJ11
-and a fake board (`pkg/redfishbmc/redfishtest`): an identity, a DHCP lease, a few log
-records, and a chassis whose power you set with `power on|off`. Use it to develop what
+`target/sim` runs Cairn on Linux. It is a board like the others, with a config for the
+package `cairn`. Its parts are fake (`pkg/redfishbmc/redfishtest`): an identity, a DHCP lease,
+and a chassis whose power you set with `power on|off`. SSH is off. Use it to develop what
 sits on top of the BMC, such as a Redfish client or the web UI.
 
 ```sh

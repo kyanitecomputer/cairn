@@ -3,11 +3,9 @@
 
 //go:build linux
 
-// Command sim runs Cairn on the host, with the wiring of the Gigabyte
-// MJ11-EC1 BMC where it is not hardware: telemetry and the logbook, the
-// configuration, the supervised services, the console, and Redfish over the
-// same post-quantum HTTPS with the same argon2id accounts. The board is the
-// fake one of package redfishtest, the store is in RAM, and the sockets are
+// Command sim runs Cairn on the host. It is a board like any other, with a
+// config for package cairn: services, console, accounts and Redfish are the
+// ones of a BMC. Its parts are the fakes of package redfishtest, the store is in RAM, and the sockets are
 // the host's. It exists so that what sits on top of the BMC, such as the
 // Redfish validators and the web UI, can be developed and tested without one.
 //

@@ -4,8 +4,10 @@
 package cairn
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -19,17 +21,17 @@ var errNoRestart = errors.New("this board cannot restart its BMC yet")
 
 // newShell makes a shell. Only the local one, on the serial console, manages the
 // accounts: it asks for passwords there.
-func (s *system) newShell(local bool) (*console.Shell, error) {
+func (b *BMC) newShell(local bool) (*console.Shell, error) {
 	cfg := bmccmd.DefaultConfig()
-	cfg.Cfg, cfg.Persistent, cfg.Chassis = s.settings, s.kept, s.cfg.Host
+	cfg.Cfg, cfg.Persistent, cfg.Chassis = b.settings, b.kept, b.cfg.Host
 	cfg.Sections = []bmccmd.Section{
 		bmccmd.System(func() bmccmd.SystemInfo {
-			return bmccmd.SystemInfo{Hostname: s.settings.Hostname(), Chassis: s.cfg.Host, Start: s.start}
+			return bmccmd.SystemInfo{Hostname: b.settings.Hostname(), Chassis: b.cfg.Host, Start: b.start}
 		}),
-		{Name: "state", Help: "state of the BMC and what is wrong", Text: func() string { return stateText(s.bmc.Status()) }},
-		bmccmd.Tree(func() supervise.Tree { return s.op.Tree() }),
+		{Name: "state", Help: "state of the BMC and what is wrong", Text: func() string { return stateText(b.bmc.Status()) }},
+		bmccmd.Tree(func() supervise.Tree { return b.op.Tree() }),
 	}
-	for _, p := range s.parts() {
+	for _, p := range b.parts() {
 		if p, ok := p.(Sections); ok {
 			cfg.Sections = append(cfg.Sections, p.Sections()...)
 		}
@@ -38,24 +40,44 @@ func (s *system) newShell(local bool) (*console.Shell, error) {
 		}
 	}
 	if local {
-		cfg.Commands = append(cfg.Commands, s.redfish.Commands()...)
+		cfg.Commands = append(cfg.Commands, b.redfish.Commands()...)
 	}
-	if s.canRestart() {
-		cfg.Reset = func() { s.restartNow("console") }
+	if b.canRestart() {
+		cfg.Reset = func() { b.restartNow("console") }
 	}
 	return bmccmd.NewShell(cfg)
 }
 
+// runShell runs the shell until ctx ends. The shell waits for a key whatever ctx
+// says, so it is left behind then. A panic in it is passed on to the supervisor.
+func runShell(ctx context.Context, sh *console.Shell, tty io.ReadWriter) error {
+	done := make(chan any, 1)
+	go func() {
+		defer func() { done <- recover() }()
+		sh.Run(tty)
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case p := <-done:
+		if p != nil {
+			panic(p)
+		}
+		<-ctx.Done() // the input has ended, a new shell would end as well
+		return ctx.Err()
+	}
+}
+
 // stateText renders the state of the BMC.
 func stateText(st bmcstate.Status) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "BMC:         %s for %s", st.State, time.Since(st.Since).Round(time.Second))
+	var out strings.Builder
+	fmt.Fprintf(&out, "BMC:         %s for %s", st.State, time.Since(st.Since).Round(time.Second))
 	for _, p := range st.Problems {
 		word := "warning"
 		if p.Critical {
 			word = "critical"
 		}
-		fmt.Fprintf(&b, "\n  %-10s %s: %s", p.Part, word, p.Text)
+		fmt.Fprintf(&out, "\n  %-10s %s: %s", p.Part, word, p.Text)
 	}
-	return b.String()
+	return out.String()
 }

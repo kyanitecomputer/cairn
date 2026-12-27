@@ -18,7 +18,7 @@ It shares the `src.kyanite.computer/core` microkernel with `vein`.
   BMC (AST2500, booted by fstart) is `target/gigabyte-mj11-ec1-bmc`.
 - `platform/<chip>/` — code for a SoC that any board with it can use: network, flash store, watchdog,
   host bridges. `platform/ast2500` still holds the flash map and pin names of the MJ11.
-- `target/sim` — the MJ11 wiring on the host (GOOS=linux, fake board, RAM store);
+- `target/sim` — Cairn on the host (GOOS=linux) with fake parts;
   see `docs/simulator.md`.
 - `pkg/` — hardware-agnostic, shareable packages (interfaces + value types).
 - `docs/` — building, simulator, Redfish and architecture; a board has its own
