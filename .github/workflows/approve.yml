@@ -24,3 +24,4 @@ jobs:
         ci
         codeql / analyze
         smoke
+        smoke-ast2700
