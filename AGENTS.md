@@ -6,7 +6,7 @@ put transient decisions and scratch notes in local (git-ignored) files, not here
 ## What this is
 
 Cairn is the Kyanite baseboard management controller (BMC) firmware: a bare-metal
-BMC OS for the ASPEED AST2500 (ARMv6) and AST2700 (arm64), built on
+BMC OS for the ASPEED AST2400 (ARMv5), AST2500 (ARMv6) and AST2700 (arm64), built on
 [TamaGo](https://github.com/usbarmory/tamago) — pure Go, no OS, no libc, no CGo.
 It shares the `src.kyanite.computer/core` microkernel with `vein`.
 
@@ -15,7 +15,8 @@ It shares the `src.kyanite.computer/core` microkernel with `vein`.
 - `cairn.go`, `main.go`, `shell.go` — package `cairn`: `cairn.Main` runs the BMC that a `cairn.Config` describes.
 - `target/<board>/` — the entry point (`main.go`) with the config of the board.
   The AST2700 DC-SCM target is `target/ast2700-dcscm-evb`; the Gigabyte MJ11-EC1
-  BMC (AST2500, booted by fstart) is `target/gigabyte-mj11-ec1-bmc`.
+  BMC (AST2500, booted by fstart) is `target/gigabyte-mj11-ec1-bmc`; the BMC of the OCP Leopard
+  (AST2400, booted by fstart) is `target/ocp-leopard-bmc`.
 - `platform/<chip>/` — code for a SoC that any board with it can use: network, flash store, watchdog,
   sensors, crash record, host bridges.
 - `target/sim` — Cairn on the host (GOOS=linux) with fake parts;
