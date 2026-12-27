@@ -119,10 +119,10 @@ const (
 	// femu, the emulator the smoke test boots the fstart image in.
 	femuGit = "https://github.com/ArthurHeymans/femu"
 	femuRef = "0c80880b7f23f937c9f29be64d6b61ac4eccfebb" // main
-	// femuMaxInstructions bounds the smoke run; cairn# comes up after ~320M
-	// instructions, the certificates of an administrator's first login take
-	// another ~1G, and the second boot comes after the reboot.
-	femuMaxInstructions = "4000000000"
+	// femuMaxInstructions bounds the smoke run, which boots twice. Unpacking
+	// the payload takes about 1G instructions each time, the certificates of
+	// an administrator's first login another 1G.
+	femuMaxInstructions = "12000000000"
 	// smokeBanner is cairn's first banner line.
 	smokeBanner = "Cairn Baseboard Management Controller"
 	// smokeSharedSaved is what the shared run ends on: the interface that was
@@ -132,8 +132,8 @@ const (
 	// of fault panic-child in the lab image.
 	smokeFault = `panicked: injected fault`
 	// faultMaxInstructions bounds the runs that inject faults: the one of
-	// faultSteps boots six times, for which 6G are not enough.
-	faultMaxInstructions = "9000000000"
+	// faultSteps boots six times.
+	faultMaxInstructions = "30000000000"
 	// smokeLease is what show net prints once femu's DHCP server (10.0.2.2
 	// leases 10.0.2.15/24) answered, and smokePing what net ping prints when
 	// that server answered all three echo requests.
