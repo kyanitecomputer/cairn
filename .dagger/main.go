@@ -118,7 +118,7 @@ const (
 
 	// femu, the emulator the smoke test boots the fstart image in.
 	femuGit = "https://github.com/ArthurHeymans/femu"
-	femuRef = "0c80880b7f23f937c9f29be64d6b61ac4eccfebb" // main
+	femuRef = "289bfc859fbb09fa3bbee596cf68d0264e5ec7fa" // main
 	// femuMaxInstructions bounds the smoke run, which boots twice. Unpacking
 	// the payload takes about 1G instructions each time, the certificates of
 	// an administrator's first login another 1G.
