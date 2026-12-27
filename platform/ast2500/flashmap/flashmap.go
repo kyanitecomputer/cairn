@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (c) The Kyanite Authors
 
-// Package flashmap is the layout of the boot flash of the MJ11-EC1 BMC, the
-// 64 MiB MT25QL512ABB on CE0 of the FMC.
+// Package flashmap says how the boot flash is divided, a chip of more than 16 MiB
+// on CE0 of the FMC.
 //
 // fstart builds the image padded to the whole chip. Its bootblock and FFS (the
 // RO and RW slots, the slot state, the optional flash log) lie in the first
@@ -23,28 +23,23 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/flash"
 )
 
-// The layout of the chip.
-const (
-	// ChipSize is the capacity of the boot flash.
-	ChipSize = 64 << 20
+// EraseSize is the erase unit of the store: one 64 KiB sector, which the chip
+// erases in 150 ms typically against 50 ms for each of the sixteen 4 KiB
+// sectors in it.
+const EraseSize = 64 << 10
 
-	// FirmwareSize is how much of the start of the chip fstart owns:
-	// everything it puts in the image lies below this offset.
-	FirmwareSize = 16 << 20
-
-	// EraseSize is the erase unit of the store: one 64 KiB sector, which the
-	// chip erases in 150 ms typically against 50 ms for each of the sixteen
-	// 4 KiB sectors in it.
-	EraseSize = 64 << 10
-
-	// StoreSize is the size of the store area, 32 erase blocks. Scree takes
-	// four of them for its own nodes, and splits the rest into two journal
-	// halves of 14 blocks, each of which holds 224 records of 4 KiB.
-	StoreSize = 2 << 20
-
-	// StoreBase is the offset of the store area, at the top of the chip.
-	StoreBase = ChipSize - StoreSize
-)
+// Map says how a boot flash is divided. The sizes are in bytes.
+type Map struct {
+	// Chip is the capacity of the flash.
+	Chip int64
+	// Firmware is how much of the start fstart owns: everything it puts in
+	// the image lies below.
+	Firmware int64
+	// Store is the size of the store, which is at the top. Scree takes four
+	// erase blocks of it for its own nodes, and splits the rest into two halves
+	// of a journal.
+	Store int64
+}
 
 // Area is a named part of the chip.
 type Area struct {
@@ -52,17 +47,12 @@ type Area struct {
 	flash.Region
 }
 
-// Areas returns the areas of the board: what fstart owns, and the store.
-func Areas() []Area {
-	return []Area{
-		{"fstart", flash.Region{Base: 0, Size: FirmwareSize}},
-		{"store", flash.Region{Base: StoreBase, Size: StoreSize}},
-	}
-}
+// Region returns the area cairn writes.
+func (m Map) Region() flash.Region { return flash.Region{Base: m.Chip - m.Store, Size: m.Store} }
 
-// Store returns the area cairn writes.
-func Store() flash.Region {
-	return flash.Region{Base: StoreBase, Size: StoreSize}
+// Areas returns what fstart owns, and the store.
+func (m Map) Areas() []Area {
+	return []Area{{"fstart", flash.Region{Size: m.Firmware}}, {"store", m.Region()}}
 }
 
 // Errors returned by Check.

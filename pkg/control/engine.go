@@ -121,7 +121,7 @@ func (e *engine) read(i int, clock func() time.Time) {
 		s.due = now.Add(desc.Interval)
 		var raw int32
 		raw, r.Err = e.hw.Read(desc)
-		r.Value, r.Time = desc.scale(raw), clock()
+		r.Value, r.Time = desc.Scale(raw), clock()
 		if r.Err == nil {
 			s.good = r
 		}
@@ -131,8 +131,9 @@ func (e *engine) read(i int, clock func() time.Time) {
 	e.mu.Unlock()
 }
 
-// scale turns a raw value into thousandths of the unit.
-func (s Sensor) scale(raw int32) int32 {
+// Scale turns a raw value into thousandths of the unit. The sensor has to be
+// normalized.
+func (s Sensor) Scale(raw int32) int32 {
 	v := int64(raw)*int64(s.Multiplier)/int64(s.Divisor) + int64(s.Offset)
 	return int32(min(max(v, -1<<31), 1<<31-1))
 }

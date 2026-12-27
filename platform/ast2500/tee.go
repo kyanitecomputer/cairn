@@ -1,7 +1,7 @@
 // Package crash records how the MJ11-EC1 BMC dies, in the RAM that its
 // watchdog reset leaves alone (core/crashrec), and finds the record after the
 // next boot.
-package crash
+package ast2500
 
 import "io"
 

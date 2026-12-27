@@ -17,7 +17,7 @@ It shares the `src.kyanite.computer/core` microkernel with `vein`.
   The AST2700 DC-SCM target is `target/ast2700-dcscm-evb`; the Gigabyte MJ11-EC1
   BMC (AST2500, booted by fstart) is `target/gigabyte-mj11-ec1-bmc`.
 - `platform/<chip>/` — code for a SoC that any board with it can use: network, flash store, watchdog,
-  host bridges. `platform/ast2500` still holds the flash map and pin names of the MJ11.
+  sensors, crash record, host bridges.
 - `target/sim` — Cairn on the host (GOOS=linux) with fake parts;
   see `docs/simulator.md`.
 - `pkg/` — hardware-agnostic, shareable packages (interfaces + value types).
@@ -30,7 +30,7 @@ No layer imports one above it. Every board is built the same way:
 
 - `target/<board>/` has a `main.go` with the configuration, and only what no other board can use.
 - Console, SSH, Redfish, web UI, accounts and store are shared. A board configures them and never
-  brings its own. The targets that still wire them by hand are being moved over.
+  brings its own.
 - Code for bringing up hardware, such as probes and register pokes, stays out of this repository.
 - Firmware for auxiliary cores (ColdFire, SSP, TSP, BootMCU) belongs into `mcu-runtime`.
 

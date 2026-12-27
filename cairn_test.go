@@ -259,6 +259,41 @@ func TestIdentity(t *testing.T) {
 	}
 }
 
+// full is a chip with everything that is optional.
+type full struct {
+	restartable
+	mac [6]byte
+	did []string
+}
+
+func (f *full) Start()               { f.did = append(f.did, "start") }
+func (f *full) Report(io.Writer)     { f.did = append(f.did, "report") }
+func (f *full) MAC() ([6]byte, bool) { return f.mac, f.mac != [6]byte{} }
+func (*full) Boot() string           { return "#3, reset by a test" }
+func (*full) CPUIdle() time.Duration { return time.Second }
+
+func TestWhatTheChipTells(t *testing.T) {
+	p := &full{restartable: restartable{platform: newPlatform()}, mac: [6]byte{2, 9, 9, 9, 9, 9}}
+	p.dog = dog{make(chan struct{}, 1)}
+	n := &network{}
+	cfg := board(p)
+	cfg.Network = n
+	b := start(t, cfg)
+	if !slices.Equal(p.did, []string{"start", "report"}) {
+		t.Errorf("the chip did %v", p.did)
+	}
+	if n.got.MAC != p.mac {
+		t.Errorf("the network got the address %x", n.got.MAC)
+	}
+	if f, err := b.identify(); err != nil || f.Unique != "020909090909" {
+		t.Errorf("facts %+v, %v", f, err)
+	}
+	_, _ = io.WriteString(p.keys, "show system\rwdt\r")
+	for _, want := range []string{"#3, reset by a test", "watchdog: 6s"} {
+		eventually(t, want, func() bool { return strings.Contains(p.String(), want) })
+	}
+}
+
 func TestBrokenPartsAreSaid(t *testing.T) {
 	p := newPlatform()
 	cfg := board(p)

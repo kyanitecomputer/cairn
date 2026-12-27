@@ -49,6 +49,8 @@ func start(t *testing.T, pin *fakePin) (*Driver, *bytes.Buffer) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx) }()
+	synctest.Wait()
+	log.Reset()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
@@ -58,7 +60,7 @@ func start(t *testing.T, pin *fakePin) (*Driver, *bytes.Buffer) {
 	return d, log
 }
 
-func TestNewReadsTheState(t *testing.T) {
+func TestFirstState(t *testing.T) {
 	tests := []struct {
 		name string
 		pin  fakePin
@@ -72,7 +74,8 @@ func TestNewReadsTheState(t *testing.T) {
 		tt := &tests[i]
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				if d, _ := start(t, &tt.pin); d.Power() != tt.want {
+				d, _ := start(t, &tt.pin)
+				if synctest.Wait(); d.Power() != tt.want {
 					t.Errorf("Power = %s, want %s", d.Power(), tt.want)
 				}
 			})
@@ -80,24 +83,17 @@ func TestNewReadsTheState(t *testing.T) {
 	}
 }
 
-// TestNewDoesNotSleep keeps a sleep out of the boot, where nothing serves the
-// interrupts that end it.
-func TestNewDoesNotSleep(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cfg := DefaultConfig()
-		cfg.PowerGood = &fakePin{}
-		began := time.Now()
-		if _, err := New(cfg); err != nil {
-			t.Fatal(err)
-		}
-		if took := time.Since(began); took != 0 {
-			t.Errorf("New slept for %v", took)
-		}
-	})
+// TestNewDoesNotLook has a config that touches no hardware.
+func TestNewDoesNotLook(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.PowerGood = &fakePin{high: true}
+	if d, err := New(cfg); err != nil || d.Power() != bmcdev.PowerUnknown {
+		t.Errorf("Power = %v, %v", d.Power(), err)
+	}
 }
 
-// TestRunCorrectsNew has New read a level that is gone at the next look.
-func TestRunCorrectsNew(t *testing.T) {
+// TestRunCorrectsItself reads a level first that is gone at the next look.
+func TestRunCorrectsItself(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		pin := &fakePin{high: true}
 		d, _ := start(t, pin)

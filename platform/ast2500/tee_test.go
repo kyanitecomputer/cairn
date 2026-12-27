@@ -1,4 +1,4 @@
-package crash
+package ast2500
 
 import (
 	"bytes"

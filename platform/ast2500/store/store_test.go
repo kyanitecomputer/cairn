@@ -28,6 +28,8 @@ import (
 const (
 	testChip   = 32 << 20
 	testRegion = 2 << 20
+
+	testFirmware = 16 << 20
 )
 
 func chipConfig() spinortest.Config {
@@ -39,7 +41,7 @@ func chipConfig() spinortest.Config {
 // firmware fills the first 16 MiB the way an image would: not erased, and
 // not the same everywhere.
 func firmware(chip *spinortest.Chip) {
-	data := chip.Data()[:flashmap.FirmwareSize]
+	data := chip.Data()[:testFirmware]
 	for i := range 4096 {
 		data[i] = byte(i*31 + i>>8)
 	}
@@ -49,10 +51,8 @@ func firmware(chip *spinortest.Chip) {
 }
 
 func testConfig(bus spinor.Bus) Config {
-	cfg := DefaultConfig()
+	cfg := DefaultConfig(flashmap.Map{Chip: testChip, Firmware: testFirmware, Store: testRegion})
 	cfg.Bus = bus
-	cfg.ChipSize = testChip
-	cfg.Region = flash.Region{Base: testChip - testRegion, Size: testRegion}
 	return cfg
 }
 
@@ -77,7 +77,7 @@ func mounted(t *testing.T, chip *spinortest.Chip) *Store {
 func TestBlankFlashIsFormattedAndRemounted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		chip := newChip()
-		boot := bytes.Clone(chip.Data()[:flashmap.FirmwareSize])
+		boot := bytes.Clone(chip.Data()[:testFirmware])
 		s := mounted(t, chip)
 		if st := s.Status(); !st.Mounted || !st.Formatted {
 			t.Fatalf("Status = %+v", st)
@@ -104,7 +104,7 @@ func TestBlankFlashIsFormattedAndRemounted(t *testing.T) {
 			t.Errorf("after the reboot: %s", m2.SystemSummary())
 		}
 
-		if !bytes.Equal(boot, chip.Data()[:flashmap.FirmwareSize]) {
+		if !bytes.Equal(boot, chip.Data()[:testFirmware]) {
 			t.Error("the firmware area changed")
 		}
 		for _, op := range chip.Ops() {
@@ -195,7 +195,7 @@ func TestRegionOverlappingTheFirmwareIsRefusedBeforeTheChipIsTouched(t *testing.
 		region flash.Region
 		want   error
 	}{
-		{"in the firmware", flash.Region{Base: flashmap.FirmwareSize - flashmap.EraseSize, Size: 4 * flashmap.EraseSize}, flashmap.ErrFirmware},
+		{"in the firmware", flash.Region{Base: testFirmware - flashmap.EraseSize, Size: 4 * flashmap.EraseSize}, flashmap.ErrFirmware},
 		{"at the start", flash.Region{Base: 0, Size: 2 << 20}, flashmap.ErrFirmware},
 		{"off the erase blocks", flash.Region{Base: testChip - testRegion + 4096, Size: testRegion - 4096}, flashmap.ErrLayout},
 		{"past the chip", flash.Region{Base: testChip - 1<<20, Size: 2 << 20}, flashmap.ErrLayout},
@@ -217,9 +217,8 @@ func TestRegionOverlappingTheFirmwareIsRefusedBeforeTheChipIsTouched(t *testing.
 
 func TestChipTooSmallForTheBoardIsRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cfg := testConfig(newChip())
-		cfg.ChipSize = 64 << 20
-		cfg.Region = flashmap.Store()
+		cfg := DefaultConfig(flashmap.Map{Chip: 2 * testChip, Firmware: testFirmware, Store: testRegion})
+		cfg.Bus = newChip()
 		if _, err := Attach(cfg); !errors.Is(err, spinor.ErrGeometry) {
 			t.Errorf("Attach error = %v, want ErrGeometry", err)
 		}
@@ -292,7 +291,7 @@ func TestPowerCutAtEveryStep(t *testing.T) {
 func cutMatrix(t *testing.T, frac float64) {
 	const regionBase = testChip - testRegion
 	chip := newChip()
-	boot := bytes.Clone(chip.Data()[:flashmap.FirmwareSize])
+	boot := bytes.Clone(chip.Data()[:testFirmware])
 
 	// A volume that holds the old value, and the work a change does.
 	old := mounted(t, chip)
@@ -317,7 +316,7 @@ func cutMatrix(t *testing.T, frac float64) {
 		seen = len(ops)
 	}
 	defer func() {
-		if !bytes.Equal(boot, chip.Data()[:flashmap.FirmwareSize]) {
+		if !bytes.Equal(boot, chip.Data()[:testFirmware]) {
 			t.Error("the firmware area changed")
 		}
 	}()
@@ -420,7 +419,7 @@ func TestBootCheck(t *testing.T) {
 		if _, changed, _ := s.CheckBoot(); changed {
 			t.Error("an unchanged boot area reads as changed")
 		}
-		chip.Data()[flashmap.FirmwareSize-1] ^= 1
+		chip.Data()[testFirmware-1] ^= 1
 		sum, changed, err := s.CheckBoot()
 		if err != nil || !changed || sum == first {
 			t.Errorf("after a write: %#x, %v, %v", sum, changed, err)

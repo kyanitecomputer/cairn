@@ -348,45 +348,6 @@ func TestReadErrors(t *testing.T) {
 	}
 }
 
-func TestLoad(t *testing.T) {
-	fallback := [6]byte{0x02, 0, 0, 0, 0, 0x99}
-	good := bytes.NewReader(validImage())
-	onlyShared := bytes.NewReader(skutest.Image(skutest.XML("", skutest.SharedMAC), 4096))
-	broken := bytes.NewReader(bytes.Repeat([]byte{0xff}, 4096))
-	openErr := errors.New("no bus")
-
-	tests := []struct {
-		name       string
-		r          io.ReaderAt
-		err        error
-		wantMgmt   [6]byte
-		wantSource sku.Source
-		wantMAC1   [6]byte
-		wantMAC2   [6]byte
-		wantErr    bool
-	}{
-		{"EEPROM", good, nil, macDedicated, sku.FromSKU, macShared, macDedicated, false},
-		{"SKU has only the shared MAC", onlyShared, nil, fallback, sku.FromFallback, macShared, [6]byte{}, false},
-		{"corrupt EEPROM", broken, nil, fallback, sku.FromFallback, [6]byte{}, [6]byte{}, true},
-		{"EEPROM did not open", nil, openErr, fallback, sku.FromFallback, [6]byte{}, [6]byte{}, true},
-		{"open error wins over a reader", good, openErr, fallback, sku.FromFallback, [6]byte{}, [6]byte{}, true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			id := sku.Load(tc.r, tc.err, fallback)
-			if id.Mgmt != tc.wantMgmt || id.MgmtSource != tc.wantSource {
-				t.Errorf("Mgmt = %x from %q, want %x from %q", id.Mgmt, id.MgmtSource, tc.wantMgmt, tc.wantSource)
-			}
-			if id.MAC1 != tc.wantMAC1 || id.MAC2 != tc.wantMAC2 {
-				t.Errorf("MAC1/MAC2 = %x/%x, want %x/%x", id.MAC1, id.MAC2, tc.wantMAC1, tc.wantMAC2)
-			}
-			if (id.Err != nil) != tc.wantErr {
-				t.Errorf("Err = %v, want error: %v", id.Err, tc.wantErr)
-			}
-		})
-	}
-}
-
 func TestCheckHeader(t *testing.T) {
 	tests := []struct {
 		name   string

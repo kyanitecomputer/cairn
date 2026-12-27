@@ -4,7 +4,7 @@ The BMC of a small AMD EPYC 3000 server board, and the first server that Cairn r
 on. The BMC is an ASPEED AST2500 (ARM1176JZ-S) with a 64 MiB boot flash.
 [fstart](https://github.com/fstart-io/fstart) starts it.
 
-Working: the serial console (UART5), the dedicated network port, Redfish over HTTPS,
+Working: the serial console (UART5), the dedicated network port, SSH, Redfish over HTTPS,
 accounts and settings in the flash, a log of the current boot, supply rails and the CPU
 fan, and the power state of the host.
 
@@ -23,9 +23,10 @@ of the original flash before you write it.
 ## On the console
 
 `help` lists the commands. The first one you need is `user add <name> Administrator`,
-which [turns Redfish on](../../docs/redfish.md). Some help with testing the board:
+which turns on SSH and [Redfish](../../docs/redfish.md). Some help with testing the board:
 
 | Command | What it does |
 |---|---|
+| `show state` | Shows whether the BMC is fine, and what is not |
 | `wdt` | Shows the watchdog and what feeds it |
 | `rng` | Shows the state of the hardware random number generator behind `crypto/rand` |

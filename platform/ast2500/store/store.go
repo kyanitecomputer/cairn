@@ -48,7 +48,9 @@ type Config struct {
 	Bus spinor.Bus
 	// ChipSize is the capacity of the flash.
 	ChipSize int64
-	// Region is the store area. It must lie above everything fstart owns.
+	// Firmware is how much of the start of the flash fstart owns.
+	Firmware int64
+	// Region is the store area. It must lie above the firmware.
 	Region flash.Region
 	// EraseSize is the erase unit of the volume, [flashmap.EraseSize].
 	EraseSize int
@@ -71,12 +73,11 @@ type Config struct {
 	Sleep func(time.Duration)
 }
 
-// DefaultConfig returns the layout of the board, [flashmap]. Bus has to be
-// set.
-func DefaultConfig() Config {
+// DefaultConfig returns the configuration for a flash that is divided as m
+// says. Bus has to be set.
+func DefaultConfig(m flashmap.Map) Config {
 	return Config{
-		ChipSize:  flashmap.ChipSize,
-		Region:    flashmap.Store(),
+		ChipSize: m.Chip, Firmware: m.Firmware, Region: m.Region(),
 		EraseSize: flashmap.EraseSize,
 		WriteUnit: defaultWriteUnit,
 	}
@@ -85,17 +86,11 @@ func DefaultConfig() Config {
 // Normalize fills defaults and reports whether the configuration is usable:
 // the store area has to be on erase blocks and clear of the firmware.
 func (c *Config) Normalize() error {
-	if c.ChipSize == 0 {
-		c.ChipSize = flashmap.ChipSize
-	}
 	if c.EraseSize == 0 {
 		c.EraseSize = flashmap.EraseSize
 	}
 	if c.WriteUnit == 0 {
 		c.WriteUnit = defaultWriteUnit
-	}
-	if c.Region.Empty() {
-		c.Region = flashmap.Store()
 	}
 	if c.Now == nil {
 		c.Now = time.Now
@@ -107,7 +102,7 @@ func (c *Config) Normalize() error {
 		return errors.New("store: no flash bus")
 	}
 	areas := []flashmap.Area{
-		{Name: "fstart", Region: flash.Region{Base: 0, Size: flashmap.FirmwareSize}},
+		{Name: "fstart", Region: flash.Region{Size: c.Firmware}},
 		{Name: "store", Region: c.Region},
 	}
 	return flashmap.Check(areas, c.ChipSize, int64(c.EraseSize))
@@ -215,6 +210,8 @@ func (s *Store) Format() error {
 // Status describes the store for the console.
 type Status struct {
 	Region flash.Region
+	// Firmware is the size of the area that fstart owns.
+	Firmware int64
 	// Chip is what the driver identified.
 	Chip spinor.Info
 	// StatusRegister is the status register of the chip, and Protected
@@ -242,6 +239,7 @@ func (s *Store) Status() Status {
 	s.mu.Unlock()
 	st := Status{
 		Region:    s.cfg.Region,
+		Firmware:  s.cfg.Firmware,
 		Chip:      s.nor.Info(),
 		EraseSize: s.cfg.EraseSize,
 		WriteUnit: s.cfg.WriteUnit,
@@ -267,8 +265,8 @@ const bootChunk = 1 << 20
 
 // BootSum is what the checks of the boot area found.
 type BootSum struct {
-	// Sum is the word sum of the first [flashmap.FirmwareSize] bytes of the
-	// flash, as of the first check since boot.
+	// Sum is the word sum of the firmware area, as of the first check since
+	// boot.
 	Sum uint32
 	// Checks counts the checks that finished, Changed those whose sum
 	// differed from the first one.
@@ -287,7 +285,7 @@ func (s *Store) CheckBoot() (sum uint32, changed bool, err error) {
 	if s.cfg.Checksum == nil {
 		return 0, false, errors.New("store: the controller does not add up the flash")
 	}
-	for off := int64(0); off < flashmap.FirmwareSize; off += bootChunk {
+	for off := int64(0); off < s.cfg.Firmware; off += bootChunk {
 		part, err := s.cfg.Checksum(off, bootChunk)
 		if err != nil {
 			s.mu.Lock()
