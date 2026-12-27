@@ -29,7 +29,7 @@ It is the management half of [Kyanite](https://github.com/kyanitecomputer).
 | Web UI | off by default, little more than signing in | no |
 | Firmware update over the network | no | no |
 
-A service that panics is restarted on its own, and the watchdog resets the MJ11 if
+A service that panics is restarted on its own, and the watchdog resets the BMC if
 the supervisor itself hangs. There is no default password: the network services stay closed
 until you create an administrator on the serial console.
 
