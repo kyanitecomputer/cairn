@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"unsafe"
 
@@ -168,7 +169,7 @@ type phyBus struct {
 
 	// lastScan is the scan result that was logged last, so that a PHY that
 	// keeps failing later does not repeat it.
-	lastScan string
+	lastScan []rtl8211e.Entry
 }
 
 func (b *phyBus) Read(phyAddr, devAddr uint8, regAddr uint16) (uint16, error) {
@@ -205,10 +206,9 @@ func (b *phyBus) finder(cfg Config) Finder {
 }
 
 func (b *phyBus) logScan(found []rtl8211e.Entry) {
-	desc := noPHYError(found).Error()
 	b.mu.Lock()
-	repeat := desc == b.lastScan
-	b.lastScan = desc
+	repeat := slices.Equal(found, b.lastScan)
+	b.lastScan = found
 	b.mu.Unlock()
 	if repeat {
 		return

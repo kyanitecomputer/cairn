@@ -177,11 +177,7 @@ func (s Status) phyLine() string {
 	if !s.Link.PHYFound {
 		return "not found"
 	}
-	name := "unknown"
-	if d, ok := phyDrivers[s.Link.PHY.ID]; ok {
-		name = d.name
-	}
-	return fmt.Sprintf("%s at MDIO address %d (id %08x)", name, s.Link.PHY.Addr, s.Link.PHY.ID)
+	return fmt.Sprintf("%s at MDIO address %d (id %08x)", driverOf(s.Link.PHY.ID).name, s.Link.PHY.Addr, s.Link.PHY.ID)
 }
 
 func (s Status) addrLine() string {

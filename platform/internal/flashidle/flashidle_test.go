@@ -264,6 +264,14 @@ func TestWaitMindsTheFilters(t *testing.T) {
 			t.Errorf("filters %v: Wait = %v, want %v", tt.filters, got, tt.want)
 		}
 	}
+	for i := range 8 {
+		b := newBoard(t, 0)
+		b.filters = true
+		b.regs[addrFilter] = 2 << (2 * i)
+		if got := b.flash().Wait(); got != Unknown {
+			t.Errorf("address filter %d: Wait = %v, want %v", i, got, Unknown)
+		}
+	}
 }
 
 // quiet is a flash that is always idle, without the allocations of the model.

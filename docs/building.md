@@ -15,6 +15,7 @@ dagger call ci                          # everything CI runs
 |--------|-----|--------|---------------|
 | `ast2700-dcscm-evb` | AST2700 (Cortex-A35) | `arm64` | BootMCU ([mcu-runtime](https://github.com/kyanitecomputer/mcu-runtime)) |
 | `gigabyte-mj11-ec1-bmc` | AST2500 (ARM1176JZ-S) | `arm`, `GOARM=6,softfloat` | [fstart](https://github.com/fstart-io/fstart) |
+| `asus-kommando` | AST2600 (Cortex-A7) | `arm`, `GOARM=7,softfloat` | fstart, a branch for now |
 | `ocp-leopard-bmc` | AST2400 (ARM926EJ-S) | `arm`, `GOARM=5` | fstart |
 
 The AST2500 needs `softfloat` because the ARM1176JZ-S has no VFP unit. It can use
@@ -72,7 +73,8 @@ with a reset after each. The checks are in `.dagger/smoke.go`.
 
 `dagger call smoke --target ast2700-dcscm-evb` does the same for the AST2700. It needs
 no files from the vendor: femu does not run them, so it gets stand-ins. With
-`--target ocp-leopard-bmc` it does so for the AST2400.
+`--target ocp-leopard-bmc` it does so for the AST2400, and with `--target asus-kommando`
+for the AST2600.
 
 ### OCP Leopard
 
@@ -81,6 +83,14 @@ dagger call image --target ocp-leopard-bmc export --path ./out
 ```
 
 This gives the whole 32 MiB flash, for development only like the image of the MJ11.
+
+### Asus Kommando
+
+```sh
+dagger call image --target asus-kommando export --path ./out
+```
+
+This gives the whole 64 MiB flash, for development only like the image of the MJ11.
 
 ### AST2700
 

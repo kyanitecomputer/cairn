@@ -51,7 +51,7 @@ const (
 	userMode       = 0x3
 	deselect       = 1 << 2 // raises CE#, which ends a command
 	cmdFilterOn    = 1 << 0
-	addrFiltersOn  = 0x2aa // the enable bits of the five address filters
+	addrFiltersOn  = 0xaaaa // the enable bits of the eight address filters; the AST2500 has five
 )
 
 // Commands of the chip.
