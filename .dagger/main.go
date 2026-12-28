@@ -123,7 +123,7 @@ const (
 	// The branch adds the network of the AST2600 and AST2700, the AST2400 and
 	// the Kommando to its main.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "f58b56a510d06118e673ef1f6e58b81729147e91" // feat/kommando
+	femuRef = "92187b8f7edbb828154535e0a5d33545db7fc436" // feat/kommando
 	// femuMaxInstructions bounds the smoke run, which boots twice. Unpacking
 	// the payload takes about 1G instructions each time, the certificates of
 	// an administrator's first login another 1G.
