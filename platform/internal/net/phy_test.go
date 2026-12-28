@@ -20,9 +20,11 @@ func TestOpenPHY(t *testing.T) {
 		err   string
 	}{
 		{"nothing", nil, PHYInfo{}, "no PHY answers"},
-		{"unknown", []rtl8211e.Entry{{Addr: 3, ID: other}}, PHYInfo{}, "no known PHY on the MDIO bus, found 3:00221622"},
+		{"unknown", []rtl8211e.Entry{{Addr: 3, ID: other}}, PHYInfo{Addr: 3, ID: other}, ""},
 		{"at the broadcast address and its own", []rtl8211e.Entry{{Addr: 0, ID: rtl8211e.PHYID}, {Addr: 1, ID: rtl8211e.PHYID}}, PHYInfo{Addr: 1, ID: rtl8211e.PHYID}, ""},
 		{"at the broadcast address only", []rtl8211e.Entry{{Addr: 0, ID: an8801r.PHYID}}, PHYInfo{Addr: 0, ID: an8801r.PHYID}, ""},
+		{"unknown, at the broadcast address and its own", []rtl8211e.Entry{{Addr: 0, ID: other}, {Addr: 4, ID: other}}, PHYInfo{Addr: 4, ID: other}, ""},
+		{"known at the broadcast address, next to an unknown one", []rtl8211e.Entry{{Addr: 0, ID: rtl8211e.PHYID}, {Addr: 4, ID: other}}, PHYInfo{Addr: 0, ID: rtl8211e.PHYID}, ""},
 		{"next to an unknown one", []rtl8211e.Entry{{Addr: 1, ID: other}, {Addr: 2, ID: an8801r.PHYID}}, PHYInfo{Addr: 2, ID: an8801r.PHYID}, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -38,6 +40,9 @@ func TestOpenPHY(t *testing.T) {
 			}
 			if _, isAiroha := phy.(*airoha); isAiroha != (info.ID == an8801r.PHYID) {
 				t.Errorf("driver %T for %08x", phy, info.ID)
+			}
+			if d, ok := phy.(*rtl8211e.Device); ok && d.Generic != (info.ID == other) {
+				t.Errorf("generic driver %t for %08x", d.Generic, info.ID)
 			}
 		})
 	}

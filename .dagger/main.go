@@ -36,7 +36,8 @@
 //	dagger call image --target gigabyte-mj11-ec1-bmc export --path ./out
 //	dagger call smoke                                  # boot the MJ11 image in femu
 //	dagger call smoke --target ast2700-dcscm-evb       # the same for the AST2700,
-//	dagger call smoke --target ocp-leopard-bmc         # and for the AST2400
+//	dagger call smoke --target ocp-leopard-bmc         # for the AST2400
+//	dagger call smoke --target asus-kommando           # and for the AST2600
 //	dagger call sim --password env://CAIRN_SIM_ADMIN_PASSWORD up --ports 8443:8443
 //	                                                   # the host simulator on https://localhost:8443
 //
@@ -110,7 +111,7 @@ const (
 	orgRepo             = "https://github.com/kyanitecomputer/.github"
 	orgRev              = "e750e9ffcf402fa691df0c1784189c4573c29d61"
 
-	// fstart, the boot firmware of the AST2400 and AST2500 targets. rustup installs the
+	// fstart, the boot firmware of the targets up to the AST2600. rustup installs the
 	// nightly its rust-toolchain.toml pins. SOURCE_DATE_EPOCH matches fstart's
 	// own CI so images are comparable.
 	fstartGit       = "https://github.com/fstart-io/fstart"
@@ -119,9 +120,10 @@ const (
 	sourceDateEpoch = "1735689600"
 
 	// femu, the emulator the smoke test boots the images in.
-	// The branch adds the network of the AST2600 and AST2700 to its main.
+	// The branch adds the network of the AST2600 and AST2700, the AST2400 and
+	// the Kommando to its main.
 	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "f3d587e4a740087cb3f0327c1d73f66c257129c3" // feat/ast2400
+	femuRef = "f58b56a510d06118e673ef1f6e58b81729147e91" // feat/kommando
 	// femuMaxInstructions bounds the smoke run, which boots twice. Unpacking
 	// the payload takes about 1G instructions each time, the certificates of
 	// an administrator's first login another 1G.
@@ -217,6 +219,8 @@ type buildTarget struct {
 	text string
 	// fstartBoard names the fstart board that boots this target, if any.
 	fstartBoard string
+	// fstartCommit is the fstart that has the board, until fstartRef has it.
+	fstartCommit string
 	// femuMachine names the femu machine that boots this target's image, if any.
 	femuMachine string
 	// basicSmoke says how smokeBasic tests this target. Without it, the target
@@ -257,6 +261,20 @@ var targets = map[string]buildTarget{
 		fstartBoard: "gigabyte-mj11-ec1-bmc",
 		femuMachine: "ast2500",
 	},
+	// linkcpuinit takes the start code of the board, which turns on the MMU
+	// before the runtime needs it.
+	"asus-kommando": {
+		pkg:          "./target/asus-kommando",
+		platform:     "./platform/ast2600",
+		goarch:       "arm",
+		goarm:        "7,softfloat",
+		tags:         "linkcpuinit,nethttpomithttp2",
+		text:         "0x80010000",
+		fstartBoard:  "asus-kommando",
+		fstartCommit: "a7e7a91eacfaf0de57da74d044783deb06a35a2e",
+		femuMachine:  "kommando",
+		basicSmoke:   &basicSmoke{maxInstructions: "80000000000", reset: "software (wdt1)", http: "1.1"},
+	},
 	// The ARM926EJ-S is ARMv5.
 	"ocp-leopard-bmc": {
 		pkg:         "./target/ocp-leopard-bmc",
@@ -271,7 +289,7 @@ var targets = map[string]buildTarget{
 	},
 }
 
-var targetNames = []string{"ast2700-dcscm-evb", "gigabyte-mj11-ec1-bmc", "ocp-leopard-bmc"}
+var targetNames = []string{"ast2700-dcscm-evb", "asus-kommando", "gigabyte-mj11-ec1-bmc", "ocp-leopard-bmc"}
 
 func lookupTarget(name string) (buildTarget, error) {
 	if name == "" {
@@ -823,9 +841,13 @@ mkdir -p /out && cp "$1" /out/`})
 func (m *Cairn) fstartOut(ctx context.Context, s *sources, t buildTarget, buildTags string, fstart *dagger.Directory) (*dagger.Directory, error) {
 	fstartRev := "local"
 	if fstart == nil {
-		var err error
-		if fstart, fstartRev, err = pinned(ctx, fstartGit, fstartRef); err != nil {
-			return nil, err
+		if t.fstartCommit != "" {
+			fstart, fstartRev = dag.Git(fstartGit).Commit(t.fstartCommit).Tree(), t.fstartCommit
+		} else {
+			var err error
+			if fstart, fstartRev, err = pinned(ctx, fstartGit, fstartRef); err != nil {
+				return nil, err
+			}
 		}
 	}
 	payload := withELF(m.base(s), s, t, buildTags, "/out/cairn.elf").
@@ -875,7 +897,7 @@ func femuBinary(src *dagger.Directory) *dagger.File {
 // training, DP FW) into an AST2700-A1 SPI flash image (ASTH secure-boot
 // header) using imgtools.
 //
-// For fstart-booted targets (gigabyte-mj11-ec1-bmc, ocp-leopard-bmc) it builds fstart and
+// For fstart-booted targets (all others) it builds fstart and
 // assembles the whole CE0 flash with cairn as the payload; write it off-board
 // with an SPI programmer. The output directory also holds cairn.elf and
 // SHA256SUMS.
@@ -938,6 +960,7 @@ func (m *Cairn) Image(
 	// +optional
 	aspeedData *dagger.Directory,
 	// +optional
+	// +ignore=["target"]
 	fstart *dagger.Directory,
 	// +default="stagex/pallet-rust:sx2026.06.0"
 	rustImage string,
@@ -1086,8 +1109,10 @@ func (m *Cairn) Smoke(
 	// +optional
 	facet *dagger.Directory,
 	// +optional
+	// +ignore=["target"]
 	fstart *dagger.Directory,
 	// +optional
+	// +ignore=["target"]
 	femu *dagger.Directory,
 	// lab boots the lab image and injects faults too.
 	// +optional
@@ -1652,8 +1677,10 @@ func (m *Cairn) RedfishValidateFemu(
 	// +optional
 	facet *dagger.Directory,
 	// +optional
+	// +ignore=["target"]
 	fstart *dagger.Directory,
 	// +optional
+	// +ignore=["target"]
 	femu *dagger.Directory,
 	// keepReports returns the reports of a failed validation instead of an error.
 	// +optional

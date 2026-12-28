@@ -69,3 +69,16 @@ jobs:
           version: "1.0.0"
           verb: call
           args: smoke --target ocp-leopard-bmc --revision ${{ github.event.pull_request.head.sha || github.sha }}
+
+  smoke-ast2600:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Boot the AST2600 image in femu (dagger call smoke --target)
+        uses: dagger/dagger-for-github@27b130bf0f79a7f6fbbbe0fbca6760dc9bb40a77 # v8.4.1
+        with:
+          version: "1.0.0"
+          verb: call
+          args: smoke --target asus-kommando --revision ${{ github.event.pull_request.head.sha || github.sha }}

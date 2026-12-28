@@ -29,8 +29,9 @@ It is the management half of [Kyanite](https://github.com/kyanitecomputer).
 | Web UI | off by default, little more than signing in | no |
 | Firmware update over the network | no | no |
 
-The [OCP Leopard](target/ocp-leopard-bmc/README.md) with an AST2400 has only run in an
-emulator so far.
+The [OCP Leopard](target/ocp-leopard-bmc/README.md) with an AST2400 and the
+[Asus Kommando](target/asus-kommando/README.md) with an AST2600 have only run in an emulator
+so far.
 
 A service that panics is restarted on its own, and the watchdog resets the BMC if
 the supervisor itself hangs. There is no default password: the network services stay closed

@@ -4,17 +4,25 @@
 package net
 
 import (
-	"fmt"
+	"errors"
+	"slices"
 
 	"src.kyanite.computer/aspeed-go/hal/an8801r"
 	"src.kyanite.computer/aspeed-go/hal/rtl8211e"
 )
+
+var errNoPHY = errors.New("no PHY answers on the MDIO bus")
 
 // phyDriver makes a PHY that this package can drive.
 type phyDriver struct {
 	name string
 	open func(bus rtl8211e.MDIOBus, addr uint8) PHY
 }
+
+// genericPHY drives a PHY that has no driver, with its strapped RGMII delays.
+var genericPHY = phyDriver{"generic", func(bus rtl8211e.MDIOBus, addr uint8) PHY {
+	return &rtl8211e.Device{MDIO: bus, Addr: addr, Generic: true}
+}}
 
 // phyDrivers has the drivers by the identifier that the PHY reports.
 var phyDrivers = map[uint32]phyDriver{
@@ -26,48 +34,47 @@ var phyDrivers = map[uint32]phyDriver{
 	}},
 }
 
-// selectPHY picks the PHY to drive from those that a scan found. A PHY answers
-// at the address of its strap pins and, as every PHY on a bus may, at the
-// broadcast address 0. The strapped one is the one to use: address 0 would also
-// answer for a second PHY, and a write to it reaches them all. Address 0 is only
-// chosen when nothing else answers.
-func selectPHY(found []rtl8211e.Entry) (rtl8211e.Entry, bool) {
-	var broadcast rtl8211e.Entry
-	ok := false
-	for _, e := range found {
-		if _, known := phyDrivers[e.ID]; !known {
-			continue
-		}
-		if e.Addr != 0 {
-			return e, true
-		}
-		broadcast, ok = e, true
+// driverOf returns the driver of a PHY.
+func driverOf(id uint32) phyDriver {
+	if d, known := phyDrivers[id]; known {
+		return d
 	}
-	return broadcast, ok
+	return genericPHY
+}
+
+// selectPHY picks the PHY to drive from those that a scan found, one with a
+// driver of its own if there is any. A PHY answers at the address of its strap
+// pins and, as every PHY on a bus may, at the broadcast address 0. The strapped
+// one is the one to use: address 0 would also answer for a second PHY, and a
+// write to it reaches them all. Address 0 is only chosen when nothing else
+// answers.
+func selectPHY(found []rtl8211e.Entry) (rtl8211e.Entry, bool) {
+	if len(found) == 0 {
+		return rtl8211e.Entry{}, false
+	}
+	return slices.MaxFunc(found, func(a, b rtl8211e.Entry) int {
+		return phyRank(a) - phyRank(b)
+	}), true
+}
+
+func phyRank(e rtl8211e.Entry) int {
+	rank := 0
+	if _, known := phyDrivers[e.ID]; known {
+		rank += 2
+	}
+	if e.Addr != 0 {
+		rank++
+	}
+	return rank
 }
 
 // openPHY returns the PHY to drive of those that were found.
 func openPHY(bus rtl8211e.MDIOBus, found []rtl8211e.Entry) (PHY, PHYInfo, error) {
 	e, ok := selectPHY(found)
 	if !ok {
-		return nil, PHYInfo{}, noPHYError(found)
+		return nil, PHYInfo{}, errNoPHY
 	}
-	return phyDrivers[e.ID].open(bus, e.Addr), PHYInfo(e), nil
-}
-
-// noPHYError says that a scan found no PHY with a driver, and what it found
-// instead.
-type noPHYError []rtl8211e.Entry
-
-func (e noPHYError) Error() string {
-	if len(e) == 0 {
-		return "no PHY answers on the MDIO bus"
-	}
-	msg := "no known PHY on the MDIO bus, found"
-	for _, p := range e {
-		msg += fmt.Sprintf(" %d:%08x", p.Addr, p.ID)
-	}
-	return msg
+	return driverOf(e.ID).open(bus, e.Addr), PHYInfo(e), nil
 }
 
 // airoha is an AN8801R. The mode of its RGMII side has to follow the speed of
