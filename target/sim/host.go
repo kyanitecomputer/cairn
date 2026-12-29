@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 )
 
@@ -29,8 +30,8 @@ type host struct {
 
 func (h *host) Open() (hostpower.Driver, error) { return h, nil }
 
-func (*host) Buttons() []hostpower.Button {
-	return []hostpower.Button{hostpower.PowerButton, hostpower.ResetButton, hostpower.NMIButton}
+func (*host) Buttons() []bmcdev.Button {
+	return []bmcdev.Button{bmcdev.PowerButton, bmcdev.ResetButton, bmcdev.NMIButton}
 }
 
 func (h *host) PowerGood() (bool, error) {
@@ -44,10 +45,10 @@ func (h *host) PowerGood() (bool, error) {
 	return h.on, nil
 }
 
-func (h *host) Press(b hostpower.Button) error {
+func (h *host) Press(b bmcdev.Button) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if b != hostpower.PowerButton {
+	if b != bmcdev.PowerButton {
 		return nil
 	}
 	h.pressed = time.Now()
@@ -58,7 +59,7 @@ func (h *host) Press(b hostpower.Button) error {
 	return nil
 }
 
-func (h *host) Release(hostpower.Button) error {
+func (h *host) Release(bmcdev.Button) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.pressed = time.Time{}

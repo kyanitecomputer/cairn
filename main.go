@@ -20,6 +20,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/facetui"
 	"src.kyanite.computer/cairn/pkg/hostpower"
+	"src.kyanite.computer/cairn/pkg/panel"
 	"src.kyanite.computer/cairn/pkg/pwprompt"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishunit"
@@ -51,6 +52,7 @@ const (
 	clientConsole = "console"
 	clientRedfish = "redfish"
 	clientSensors = "sensors"
+	clientPanel   = "panel"
 )
 
 // The parts of the BMC that report to its state.
@@ -92,7 +94,8 @@ type BMC struct {
 	console, web *busview.View
 	measure      *busview.View // what the sensors know of the host
 
-	host *hostpower.Machine // nil without a host
+	host  *hostpower.Machine // nil without a host
+	panel *panel.Service     // nil if the BMC does not handle the front panel
 
 	link    Link // nil without a network
 	sensors []*sensor.Monitor
@@ -240,7 +243,7 @@ func (b *BMC) openStore() error {
 // startBus starts the internal bus. The BMC works without it.
 func (b *BMC) startBus() error {
 	pb := auth.NewPolicy().DenySystem()
-	busview.Allow(pb, clientConsole, clientRedfish, clientSensors)
+	busview.Allow(pb, clientConsole, clientRedfish, clientSensors, clientPanel)
 	policy, err := pb.Build()
 	if err != nil {
 		return err
@@ -287,7 +290,7 @@ func (b *BMC) newView(client string, rights ...auth.Capability) (*busview.View, 
 func (b *BMC) startState() error {
 	cfg := bmcstate.DefaultConfig()
 	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork, partHost, partSensors}
-	cfg.Quiesce = []func(context.Context) error{b.drainHost}
+	cfg.Quiesce = []func(context.Context) error{b.drainHost, b.stopPanel}
 	cfg.Reset = func(bmcstate.Reason) {
 		b.logger.Flush()
 		if r, ok := b.cfg.Platform.(Restarter); ok {
@@ -451,6 +454,9 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 	}
 	if b.host != nil {
 		add("host", b.host.Run)
+	}
+	if b.panel != nil {
+		add("panel", b.panel.Run)
 	}
 	if b.measure != nil && b.host != nil && len(b.sensors) > 0 {
 		add("sensors-bus", b.measure.Run)

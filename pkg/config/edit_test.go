@@ -24,6 +24,7 @@ func newManager(t *testing.T) *Manager {
 		MgmtMAC:  [6]byte{0xd8, 0x5e, 0xd3, 0x12, 0x3f, 0x13},
 
 		MgmtInterfaces: []string{"dedicated", "shared", "failover"},
+		PanelButtons:   true,
 	})
 }
 
@@ -33,6 +34,7 @@ func TestEditorSetRejects(t *testing.T) {
 		want        error
 	}{
 		{"nope", "x", ErrUnknownSetting},
+		{SettingPanelButtons, "off", ErrInvalidValue},
 		{SettingHostname, "", ErrInvalidValue},
 		{SettingHostname, "-bad", ErrInvalidValue},
 		{SettingHostname, "bad-", ErrInvalidValue},
@@ -74,6 +76,7 @@ func TestEditorStagesUntilSave(t *testing.T) {
 		{SettingMgmtIP, "10.1.2.3/23"},
 		{SettingMgmtMAC, "02:AA:BB:CC:DD:EE"},
 		{SettingMgmtIface, "Failover"},
+		{SettingPanelButtons, "disabled"},
 	} {
 		if err := ed.Set(kv[0], kv[1]); err != nil {
 			t.Fatal(err)

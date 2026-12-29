@@ -62,7 +62,7 @@ func (b *BMC) newShell(user string) (*console.Shell, error) {
 func (b *BMC) systemInfo() bmccmd.SystemInfo {
 	i := bmccmd.SystemInfo{Hostname: b.settings.Hostname(), Model: b.cfg.Board.Manufacturer + " " + b.cfg.Board.Model, Start: b.start}
 	if b.cfg.Host.Lines != nil {
-		i.Host = bmccmd.HostText(b.console.Host())
+		i.Host, i.Panel = bmccmd.HostText(b.console.Host()), bmccmd.PanelText(b.console.Host())
 	}
 	if v, ok := b.cfg.Platform.(Vitals); ok {
 		i.Boot = v.Boot()

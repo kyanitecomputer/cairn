@@ -91,6 +91,7 @@ var resetTypes = map[bmcdev.PowerAction]v1.ResetType{
 	bmcdev.ActionReset:       v1.ResetType_RESET_TYPE_FORCE_RESTART,
 	bmcdev.ActionCycle:       v1.ResetType_RESET_TYPE_POWER_CYCLE,
 	bmcdev.ActionNMI:         v1.ResetType_RESET_TYPE_NMI,
+	bmcdev.ActionPush:        v1.ResetType_RESET_TYPE_PUSH_POWER_BUTTON,
 }
 
 // action returns the action of a reset type, and 0 if there is none.
@@ -120,6 +121,7 @@ var refusals = map[string]error{
 	"busy":        bmcdev.ErrPowerBusy,
 	"state":       bmcdev.ErrPowerState,
 	"unsupported": bmcdev.ErrPowerUnsupported,
+	"locked":      bmcdev.ErrPanelLocked,
 	"updating":    bmcstate.ErrUpdating,
 	"restarting":  bmcstate.ErrRestarting,
 }

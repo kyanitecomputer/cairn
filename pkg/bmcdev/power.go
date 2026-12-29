@@ -13,6 +13,8 @@ var (
 	// ErrPowerState refuses a request that the host is in the wrong state
 	// for, such as a reset while it is off.
 	ErrPowerState = errors.New("not possible in the power state of the host")
+	// ErrPanelLocked refuses what the front panel asks for.
+	ErrPanelLocked = errors.New("the buttons of the front panel are disabled")
 )
 
 // PowerAction is something that can be done to the power of the host.
@@ -31,6 +33,22 @@ const (
 	ActionCycle
 	// ActionNMI sends a non-maskable interrupt.
 	ActionNMI
+	// ActionPush presses the power button for as long as somebody holds the one
+	// of the front panel. Only the front panel can ask for it.
+	ActionPush
+)
+
+// SourcePanel is the Source of a request that a button of the front panel made.
+const SourcePanel = "front panel"
+
+// Button is a button of the host.
+type Button uint8
+
+// The buttons.
+const (
+	PowerButton Button = iota + 1
+	ResetButton
+	NMIButton
 )
 
 // String returns the action in lower case.
@@ -48,6 +66,8 @@ func (a PowerAction) String() string {
 		return "power cycle"
 	case ActionNMI:
 		return "NMI"
+	case ActionPush:
+		return "power button"
 	}
 	return "unknown power action"
 }

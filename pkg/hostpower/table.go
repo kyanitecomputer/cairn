@@ -113,7 +113,7 @@ func (m *Machine) pressAfterPause(ctx context.Context, _ transition, _ struct{})
 	case m.pressed != 0:
 		err = bmcdev.ErrPowerBusy // The button of the force off is stuck.
 	default:
-		err = m.press(PowerButton, m.cfg.Timing.On)
+		err = m.press(bmcdev.PowerButton, m.cfg.Timing.On)
 	}
 	if err != nil {
 		m.log(ctx, slog.LevelError, err.Error())
@@ -206,6 +206,9 @@ func (m *Machine) cause(tr transition) (slog.Level, string) {
 		return slog.LevelInfo, "the fault was acknowledged"
 	case m.op != nil && tr.Source != on && tr.Source != off:
 		return slog.LevelInfo, m.op.Action.String() + " by " + m.op.Actor
+	}
+	if !m.pushed.IsZero() && time.Since(m.pushed) < m.cfg.Timing.Shutdown {
+		return slog.LevelInfo, "the power button of the front panel"
 	}
 	return slog.LevelInfo, "not by the BMC"
 }

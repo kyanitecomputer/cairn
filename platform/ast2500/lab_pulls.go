@@ -14,7 +14,6 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/gpio"
 	"src.kyanite.computer/aspeed-go/hal/scu"
 	"src.kyanite.computer/cairn/pkg/bmcdev"
-	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/core/console"
 )
 
@@ -34,9 +33,9 @@ func (h *hostLines) Commands() []console.Command {
 			var b strings.Builder
 			for _, l := range []struct {
 				name   string
-				button hostpower.Button
+				button bmcdev.Button
 				pair   uint32
-			}{{"NMI", hostpower.NMIButton, 1 << 10}, {"reset", hostpower.ResetButton, 1 << 9}, {"power", hostpower.PowerButton, 1 << 8}} {
+			}{{"NMI", bmcdev.NMIButton, 1 << 10}, {"reset", bmcdev.ResetButton, 1 << 9}, {"power", bmcdev.PowerButton, 1 << 8}} {
 				var level string
 				if err := h.driver.Exclusive(func() (err error) {
 					level, err = h.pull(h.cfg.Buttons[l.button]+1, l.pair)

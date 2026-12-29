@@ -13,8 +13,8 @@ import (
 
 	"src.kyanite.computer/aspeed-go/hal/gpio"
 	"src.kyanite.computer/cairn"
+	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
-	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/platform/ast2500"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlines"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
@@ -32,8 +32,8 @@ func hostWiring() hostlines.Config {
 	return hostlines.Config{
 		PowerGood: 56, // H0
 		Ready:     3,  // A3
-		Buttons: map[hostpower.Button]gpio.Pin{
-			hostpower.PowerButton: 24, hostpower.ResetButton: 26, hostpower.NMIButton: 28,
+		Buttons: map[bmcdev.Button]gpio.Pin{
+			bmcdev.PowerButton: 24, bmcdev.ResetButton: 26, bmcdev.NMIButton: 28,
 		},
 	}
 }
@@ -52,6 +52,7 @@ func main() {
 			MgmtIP:         netip.MustParsePrefix("192.168.0.2/24"),
 			MgmtInterface:  "dedicated",
 			MgmtInterfaces: ast2500.Ports(),
+			PanelButtons:   true,
 		},
 		Platform: soc,
 		Store:    soc.Flash(ast2500.FlashMap{Chip: 64 << 20, Firmware: 16 << 20, Store: 2 << 20}),

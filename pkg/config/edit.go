@@ -22,6 +22,16 @@ const (
 	// SettingMgmtIface is the port that carries the management address, one
 	// of [Defaults.MgmtInterfaces]. Platforms read it once at boot.
 	SettingMgmtIface = "mgmt_iface"
+	// SettingPanelButtons is whether the buttons of the front panel do
+	// something, for boards with [Defaults.PanelButtons]. It is read once at
+	// boot.
+	SettingPanelButtons = "panel_buttons"
+)
+
+// The values of [SettingPanelButtons].
+const (
+	PanelEnabled  = "enabled"
+	PanelDisabled = "disabled"
 )
 
 // Errors returned by [Editor].
@@ -46,6 +56,7 @@ var settings = []setting{
 	{SettingMgmtIP, "sys.mgmt_ip", plain(canonPrefix), func(m *Manager) string { return m.MgmtIP().String() }},
 	{SettingMgmtMAC, "sys.mgmt_mac", plain(canonMAC), func(m *Manager) string { return macString(m.MgmtMAC()) }},
 	{SettingMgmtIface, "sys.mgmt_iface", canonIface, (*Manager).MgmtInterface},
+	{SettingPanelButtons, "host.panel_buttons", canonPanel, (*Manager).PanelButtons},
 }
 
 // Settings returns the names of the settings, in the order they are saved.
@@ -90,6 +101,16 @@ func canonIface(m *Manager, v string) (string, error) {
 		return "", fmt.Errorf("%w: this platform has a single management interface", ErrInvalidValue)
 	}
 	return "", fmt.Errorf("%w: %q is not one of %s", ErrInvalidValue, v, strings.Join(m.def.MgmtInterfaces, ", "))
+}
+
+func canonPanel(m *Manager, v string) (string, error) {
+	switch {
+	case !m.def.PanelButtons:
+		return "", fmt.Errorf("%w: this board does not handle the buttons of its front panel", ErrInvalidValue)
+	case v != PanelEnabled && v != PanelDisabled:
+		return "", fmt.Errorf("%w: %s or %s", ErrInvalidValue, PanelEnabled, PanelDisabled)
+	}
+	return v, nil
 }
 
 func canonHostname(v string) (string, error) {
@@ -214,6 +235,8 @@ func (e *Editor) defaultValue(s setting) string {
 		return e.m.def.MgmtIP.String()
 	case SettingMgmtIface:
 		return e.m.def.MgmtInterface
+	case SettingPanelButtons:
+		return PanelEnabled
 	default:
 		return macString(e.m.def.MgmtMAC)
 	}

@@ -34,7 +34,9 @@ type host struct {
 	stuck    int  // so many calls of Release fail
 	dead     bool // does not react to the buttons
 	obedient bool // shuts down 3 s after a short press
-	buttons  []hostpower.Button
+	buttons  []bmcdev.Button
+	finger   bool   // on the power button of the panel
+	locked   bool   // the config refuses the panel
 	ready    []bool // what the host was told
 
 	down  time.Time
@@ -77,7 +79,7 @@ func (h *host) PowerGood() (bool, error) {
 	return h.on, h.inputErr
 }
 
-func (h *host) Buttons() []hostpower.Button { return h.buttons }
+func (h *host) Buttons() []bmcdev.Button { return h.buttons }
 
 func (h *host) Announce(ready bool) error {
 	h.mu.Lock()
@@ -86,7 +88,13 @@ func (h *host) Announce(ready bool) error {
 	return errBroken // which stops nothing
 }
 
-func (h *host) Press(b hostpower.Button) error {
+func (h *host) Held(b bmcdev.Button) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.finger && b == bmcdev.PowerButton, nil
+}
+
+func (h *host) Press(b bmcdev.Button) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.pressErr != nil {
@@ -98,7 +106,7 @@ func (h *host) Press(b hostpower.Button) error {
 	h.down = time.Now()
 	h.gen++
 	h.note(fmt.Sprintf("press %d", b))
-	if b != hostpower.PowerButton || h.dead {
+	if b != bmcdev.PowerButton || h.dead {
 		return nil
 	}
 	wasOn, gen := h.on, h.gen
@@ -116,7 +124,7 @@ func (h *host) Press(b hostpower.Button) error {
 	return nil
 }
 
-func (h *host) Release(b hostpower.Button) error {
+func (h *host) Release(b bmcdev.Button) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.stuck > 0 {
@@ -126,7 +134,7 @@ func (h *host) Release(b hostpower.Button) error {
 	held := time.Since(h.down)
 	h.down = time.Time{}
 	h.note(fmt.Sprintf("release %d", b))
-	if b == hostpower.PowerButton && h.on && h.obedient && held < time.Second {
+	if b == bmcdev.PowerButton && h.on && h.obedient && held < time.Second {
 		time.AfterFunc(3*time.Second, func() { h.set(false) })
 	}
 	return nil
@@ -164,11 +172,12 @@ func run(t *testing.T, h *host, test func(r *rig)) {
 	synctest.Test(t, func(t *testing.T) {
 		h.start = time.Now()
 		if h.buttons == nil {
-			h.buttons = []hostpower.Button{hostpower.PowerButton, hostpower.ResetButton, hostpower.NMIButton}
+			h.buttons = []bmcdev.Button{bmcdev.PowerButton, bmcdev.ResetButton, bmcdev.NMIButton}
 		}
 		r := &rig{t: t, host: h}
 		cfg := hostpower.DefaultConfig()
 		cfg.Driver = h
+		cfg.PanelLocked = h.locked
 		cfg.Log = slog.New(slog.NewTextHandler(&r.log, nil))
 		cfg.Changed = func(s hostpower.Status) {
 			name := s.Power.String()
@@ -342,8 +351,8 @@ func TestRefused(t *testing.T) {
 			[]bmcdev.PowerAction{bmcdev.ActionReset, bmcdev.ActionCycle, bmcdev.ActionNMI}, bmcdev.ErrPowerState,
 		},
 		{"unknown", &host{inputErr: errBroken}, func(*rig) {}, all, bmcdev.ErrPowerState},
-		{"no buttons", &host{buttons: []hostpower.Button{}}, func(*rig) {}, all, bmcdev.ErrPowerUnsupported},
-		{"no such action", &host{}, func(*rig) {}, []bmcdev.PowerAction{0, 99}, bmcdev.ErrPowerUnsupported},
+		{"no buttons", &host{buttons: []bmcdev.Button{}}, func(*rig) {}, all, bmcdev.ErrPowerUnsupported},
+		{"no such action", &host{}, func(*rig) {}, []bmcdev.PowerAction{0, 99, bmcdev.ActionPush}, bmcdev.ErrPowerUnsupported},
 		{"button held at the front", &host{pressErr: errBroken}, func(*rig) {}, []bmcdev.PowerAction{bmcdev.ActionOn}, errBroken},
 		{"powering on", &host{dead: true}, func(r *rig) { _ = r.ask(bmcdev.ActionOn); r.after(time.Second) }, all, bmcdev.ErrPowerBusy},
 		{"forcing off", &host{on: true}, func(r *rig) { _ = r.ask(bmcdev.ActionForceOff) }, all, bmcdev.ErrPowerBusy},

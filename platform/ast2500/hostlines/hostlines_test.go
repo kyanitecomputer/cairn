@@ -12,7 +12,6 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/gpio"
 	"src.kyanite.computer/aspeed-go/hal/scu"
 	"src.kyanite.computer/cairn/pkg/bmcdev"
-	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlines"
 )
 
@@ -73,13 +72,13 @@ func (c *chip) Write(addr, val uint32) {
 	c.regs[addr] = val
 }
 
-func (c *chip) open(buttons map[hostpower.Button]gpio.Pin) (*hostlines.Driver, error) {
+func (c *chip) open(buttons map[bmcdev.Button]gpio.Pin) (*hostlines.Driver, error) {
 	return hostlines.Open(hostlines.Config{PowerGood: powerGood, Buttons: buttons},
 		gpio.New(gpio.Config{Base: gpioBase, Registers: c}), scu.Unit{Base: scuBase, Registers: c})
 }
 
-func mj11() map[hostpower.Button]gpio.Pin {
-	return map[hostpower.Button]gpio.Pin{hostpower.NMIButton: 28, hostpower.PowerButton: 24, hostpower.ResetButton: 26}
+func mj11() map[bmcdev.Button]gpio.Pin {
+	return map[bmcdev.Button]gpio.Pin{bmcdev.NMIButton: 28, bmcdev.PowerButton: 24, bmcdev.ResetButton: 26}
 }
 
 func TestButtons(t *testing.T) {
@@ -88,10 +87,10 @@ func TestButtons(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := d.Buttons(); !slices.Equal(got, []hostpower.Button{hostpower.PowerButton, hostpower.ResetButton, hostpower.NMIButton}) {
+	if got := d.Buttons(); !slices.Equal(got, []bmcdev.Button{bmcdev.PowerButton, bmcdev.ResetButton, bmcdev.NMIButton}) {
 		t.Errorf("Buttons = %v", got)
 	}
-	for b, out := range map[hostpower.Button]uint32{hostpower.PowerButton: d1, hostpower.ResetButton: d1 << 2, hostpower.NMIButton: d1 << 4} {
+	for b, out := range map[bmcdev.Button]uint32{bmcdev.PowerButton: d1, bmcdev.ResetButton: d1 << 2, bmcdev.NMIButton: d1 << 4} {
 		if err := d.Press(b); err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +104,7 @@ func TestButtons(t *testing.T) {
 			t.Errorf("after button %v: %#x low, SCU8C = %#x", b, low, c.Read(scu8c))
 		}
 	}
-	if err := d.Press(hostpower.PowerButton); err != nil {
+	if err := d.Press(bmcdev.PowerButton); err != nil {
 		t.Fatal(err)
 	}
 	d.Abandon()
@@ -126,7 +125,7 @@ func TestPowerGood(t *testing.T) {
 			t.Errorf("PowerGood = %v, %v, want %v", on, err, want)
 		}
 	}
-	if len(d.Buttons()) != 0 || !errors.Is(d.Press(hostpower.PowerButton), bmcdev.ErrPowerUnsupported) || d.Release(hostpower.PowerButton) != nil {
+	if len(d.Buttons()) != 0 || !errors.Is(d.Press(bmcdev.PowerButton), bmcdev.ErrPowerUnsupported) || d.Release(bmcdev.PowerButton) != nil {
 		t.Error("a board without buttons has some")
 	}
 	d.Abandon()
@@ -142,7 +141,7 @@ func TestSomebodyHoldsTheButton(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.in &^= d0
-	if err := d.Press(hostpower.PowerButton); !errors.Is(err, bmcdev.ErrPowerBusy) {
+	if err := d.Press(bmcdev.PowerButton); !errors.Is(err, bmcdev.ErrPowerBusy) {
 		t.Errorf("Press = %v", err)
 	}
 }
@@ -158,7 +157,7 @@ func TestBrokenButtons(t *testing.T) {
 	if _, err := d.PowerGood(); err != nil {
 		t.Error(err)
 	}
-	if err := d.Press(hostpower.PowerButton); !errors.Is(err, bmcdev.ErrPowerUnsupported) {
+	if err := d.Press(bmcdev.PowerButton); !errors.Is(err, bmcdev.ErrPowerUnsupported) {
 		t.Errorf("Press = %v", err)
 	}
 	if d, err := hostlines.Open(hostlines.Config{PowerGood: 255}, gpio.New(gpio.Config{Registers: c}), scu.Unit{}); err == nil || d != nil {
@@ -173,13 +172,13 @@ func TestExclusive(t *testing.T) {
 	}
 	ran := 0
 	fn := func() error { ran++; return nil }
-	if err := errors.Join(d.Exclusive(fn), d.Press(hostpower.PowerButton)); err != nil {
+	if err := errors.Join(d.Exclusive(fn), d.Press(bmcdev.PowerButton)); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Exclusive(fn); !errors.Is(err, bmcdev.ErrPowerBusy) {
 		t.Errorf("during a press: %v", err)
 	}
-	if err := errors.Join(d.Release(hostpower.PowerButton), d.Exclusive(fn)); err != nil || ran != 2 {
+	if err := errors.Join(d.Release(bmcdev.PowerButton), d.Exclusive(fn)); err != nil || ran != 2 {
 		t.Errorf("after the press: %v, ran %d times", err, ran)
 	}
 }
