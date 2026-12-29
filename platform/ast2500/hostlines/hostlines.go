@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+// Copyright (c) The Kyanite Authors
+
+// Package hostlines is the wiring of an AST2500 to its host: the power good
+// input, and the buttons of the front panel, which the BMC can press.
+package hostlines
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+
+	"src.kyanite.computer/aspeed-go/hal/frontpanel"
+	"src.kyanite.computer/aspeed-go/hal/gpio"
+	"src.kyanite.computer/aspeed-go/hal/scu"
+	"src.kyanite.computer/cairn/pkg/bmcdev"
+	"src.kyanite.computer/cairn/pkg/hostpower"
+)
+
+// Config is how the board is wired.
+type Config struct {
+	// PowerGood is high while the supplies of the host are up.
+	PowerGood gpio.Pin
+	// Buttons are the pins on the side of the front panel, see package
+	// frontpanel. A host without them can only be watched.
+	Buttons map[hostpower.Button]gpio.Pin
+}
+
+// Driver implements [hostpower.Driver].
+type Driver struct {
+	good    *gpio.Line
+	pins    map[hostpower.Button]gpio.Pin
+	panel   *frontpanel.Panel // nil without buttons
+	buttons []hostpower.Button
+
+	mu      sync.Mutex // held while the buttons are used
+	pressed bool
+}
+
+var _ hostpower.Driver = (*Driver)(nil)
+
+// Open takes the pins. If only the buttons do not work, it returns a driver
+// without them and the error.
+func Open(cfg Config, pins *gpio.Controller, unit scu.Unit) (*Driver, error) {
+	good, err := pins.Line(cfg.PowerGood)
+	if err != nil {
+		return nil, err
+	}
+	d := &Driver{good: good, pins: cfg.Buttons}
+	if len(cfg.Buttons) == 0 {
+		return d, nil
+	}
+	panel := frontpanel.Config{GPIO: pins, SCU: unit}
+	var buttons []hostpower.Button
+	for _, b := range []hostpower.Button{hostpower.PowerButton, hostpower.ResetButton, hostpower.NMIButton} {
+		if pin, ok := cfg.Buttons[b]; ok {
+			buttons, panel.Buttons = append(buttons, b), append(panel.Buttons, pin)
+		}
+	}
+	d.panel, err = frontpanel.New(panel)
+	if err != nil {
+		d.panel = nil
+		return d, fmt.Errorf("the buttons of the host: %w", err)
+	}
+	d.buttons = buttons
+	return d, nil
+}
+
+// PowerGood implements [hostpower.Driver].
+func (d *Driver) PowerGood() (bool, error) { return d.good.IsHigh() }
+
+// Buttons implements [hostpower.Driver].
+func (d *Driver) Buttons() []hostpower.Button { return d.buttons }
+
+// Press implements [hostpower.Driver].
+func (d *Driver) Press(b hostpower.Button) error {
+	if d.panel == nil {
+		return bmcdev.ErrPowerUnsupported
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	err := d.panel.Press(d.pins[b])
+	d.pressed = d.pressed || err == nil
+	if errors.Is(err, frontpanel.ErrHeld) {
+		return fmt.Errorf("%w: somebody holds the button on the front panel", bmcdev.ErrPowerBusy)
+	}
+	return err
+}
+
+// Release implements [hostpower.Driver].
+func (d *Driver) Release(b hostpower.Button) error {
+	if d.panel == nil {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	err := d.panel.Release(d.pins[b])
+	d.pressed = d.pressed && err != nil
+	return err
+}
+
+// Exclusive runs fn while nobody presses or releases a button, and refuses while
+// one is pressed. fn has to leave the pins as it found them.
+func (d *Driver) Exclusive(fn func() error) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pressed {
+		return bmcdev.ErrPowerBusy
+	}
+	return fn()
+}
+
+// Abandon gives the buttons back to the front panel before a reset of the BMC,
+// whatever state the program is in. It does not allocate.
+func (d *Driver) Abandon() {
+	if d.panel != nil {
+		d.panel.Abandon()
+	}
+}

@@ -6,11 +6,11 @@ on. The BMC is an ASPEED AST2500 (ARM1176JZ-S) with a 64 MiB boot flash.
 
 Working: the serial console (UART5), the dedicated network port, SSH, Redfish over HTTPS,
 accounts and settings in the flash, a log of the current boot, supply rails and the CPU
-fan, and the power state of the host.
+fan, and the power of the host.
 
 Not working yet:
 
-- Switching the host on or off, and controlling the fans.
+- Controlling the fans. They run at full speed.
 - Updating over the network. You need a flash programmer or the vendor's firmware to
   install an image, and to go back.
 - Keeping the host out from the first moment. Cairn closes the bridges of the AST2500
@@ -27,6 +27,7 @@ which turns on SSH and [Redfish](../../docs/redfish.md). Some help with testing 
 
 | Command | What it does |
 |---|---|
+| `power` | Switches the host on and off, resets it, or sends it an NMI. The buttons of the front panel keep working |
 | `show state` | Shows whether the BMC is fine, and what is not |
 | `wdt` | Shows the watchdog and what feeds it |
 | `rng` | Shows the state of the hardware random number generator behind `crypto/rand` |

@@ -25,13 +25,14 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/gpio"
 	"src.kyanite.computer/aspeed-go/hal/hostbridge"
 	"src.kyanite.computer/aspeed-go/hal/pwmtach"
+	"src.kyanite.computer/aspeed-go/hal/scu"
 	"src.kyanite.computer/aspeed-go/hal/spi"
 	"src.kyanite.computer/aspeed-go/reg"
 	"src.kyanite.computer/cairn"
-	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/platform/ast2500/chipid"
+	"src.kyanite.computer/cairn/platform/ast2500/hostlines"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlink"
 	"src.kyanite.computer/cairn/platform/ast2500/measure"
 	"src.kyanite.computer/cairn/platform/internal/chip"
@@ -151,29 +152,23 @@ func (s *SoC) Measure(sensors []control.Sensor) (control.Driver, error) {
 	return measure.New(measure.Config{ADC: adc.DefaultConfig(), Tach: pwmtach.DefaultConfig(), Sensors: sensors, Log: slog.Default()})
 }
 
-// Host returns the lines to the host of a board on which powerGood is high while
-// the supplies of the host are up. It can only be watched.
-func (s *SoC) Host(powerGood gpio.Pin) cairn.HostLines { return hostLines{s, powerGood} }
+// Host returns the lines to the host.
+func (s *SoC) Host(cfg hostlines.Config) cairn.HostLines { return &hostLines{soc: s, cfg: cfg} }
 
 type hostLines struct {
-	soc       *SoC
-	powerGood gpio.Pin
+	soc    *SoC
+	cfg    hostlines.Config
+	driver *hostlines.Driver // nil before Open, and if it failed
 }
 
-func (h hostLines) Open() (hostpower.Driver, error) {
-	line, err := h.soc.gpios.Line(h.powerGood)
-	if err != nil {
+// Open implements [cairn.HostLines]. From then on every reset gives the buttons
+// back to the front panel first.
+func (h *hostLines) Open() (hostpower.Driver, error) {
+	d, err := hostlines.Open(h.cfg, h.soc.gpios, scu.Unit{})
+	if d == nil {
 		return nil, err
 	}
-	return watched{line}, nil
+	h.soc.BeforeReset(d.Abandon)
+	h.driver = d
+	return d, err
 }
-
-// watched is a host without buttons.
-type watched struct {
-	powerGood interface{ IsHigh() (bool, error) }
-}
-
-func (w watched) PowerGood() (bool, error)     { return w.powerGood.IsHigh() }
-func (watched) Buttons() []hostpower.Button    { return nil }
-func (watched) Press(hostpower.Button) error   { return bmcdev.ErrPowerUnsupported }
-func (watched) Release(hostpower.Button) error { return nil }
