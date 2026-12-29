@@ -121,7 +121,7 @@ const (
 
 	// femu, the emulator the smoke test boots the images in.
 	femuGit = "https://github.com/ArthurHeymans/femu"
-	femuRef = "4e5440bc97431d69e022cad897ca22c2d7ac9b76" // main
+	femuRef = "c0230277cf9fd662c7c22eccaa5ddd52ae5f8cf8" // main
 	// femuMaxInstructions bounds the smoke run, which boots twice. Unpacking
 	// the payload takes about 1G instructions each time, the certificates of
 	// an administrator's first login another 1G.
@@ -150,6 +150,8 @@ const (
 	smokeNCSILink = "Shared:    up, 1000 Mbit/s full duplex on NC-SI package 0 channel 0"
 	// smokePower is what power status prints: the host of femu is off.
 	smokePower = "host power: off"
+	// smokePowerOn is what power on prints once the host has started.
+	smokePowerOn = "(power on by console)"
 	// smokeSharedMAC is the address of MAC1 in the synthetic SKU image
 	// (skutest.SharedMAC), which the shared image's stack uses.
 	smokeSharedMAC = "02:4b:59:00:00:02 (MAC1, RMII, NC-SI)"
@@ -1163,8 +1165,8 @@ func (m *Cairn) Smoke(
 	// in at the first prompt, show net once the DHCP server of femu leased
 	// an address, net ping to its gateway when show net lists it, ncsi when
 	// all three requests were answered, show net once the NC-SI sideband of
-	// the emulated host NIC is active and lists its link, power status, show
-	// sensors, and user list, which must say that Redfish waits for an
+	// the emulated host NIC is active and lists its link, power status, power
+	// on, show sensors, and user list, which must say that Redfish waits for an
 	// administrator. An administrator is made and the HTTPS listener has to
 	// come up, then Redfish is opted out, a hostname set and everything saved,
 	// and the reboot comes. The second boot has to read the hostname back and report
@@ -1184,7 +1186,7 @@ func (m *Cairn) Smoke(
 		smokeNCSI + `=show net\r`,
 		smokeNCSILink + `=power status\r`,
 	}
-	steps = append(steps, smokePower+`=show sensors\r`)
+	steps = append(steps, smokePower+`=power on\r`, smokePowerOn+`=show sensors\r`)
 	last := smokeSensor
 	if lab {
 		steps = append(steps, last+`=fault panic-child\r`)
