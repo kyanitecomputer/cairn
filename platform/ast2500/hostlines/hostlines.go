@@ -21,6 +21,9 @@ import (
 type Config struct {
 	// PowerGood is high while the supplies of the host are up.
 	PowerGood gpio.Pin
+	// Ready tells the host that the BMC is ready for it. It is low then, and
+	// otherwise the board pulls it up. 0 is for a board without.
+	Ready gpio.Pin
 	// Buttons are the pins on the side of the front panel, see package
 	// frontpanel. A host without them can only be watched.
 	Buttons map[hostpower.Button]gpio.Pin
@@ -29,6 +32,7 @@ type Config struct {
 // Driver implements [hostpower.Driver].
 type Driver struct {
 	good    *gpio.Line
+	ready   *gpio.Line // nil without one
 	pins    map[hostpower.Button]gpio.Pin
 	panel   *frontpanel.Panel // nil without buttons
 	buttons []hostpower.Button
@@ -37,7 +41,10 @@ type Driver struct {
 	pressed bool
 }
 
-var _ hostpower.Driver = (*Driver)(nil)
+var _ interface {
+	hostpower.Driver
+	hostpower.Announcer
+} = (*Driver)(nil)
 
 // Open takes the pins. If only the buttons do not work, it returns a driver
 // without them and the error.
@@ -47,6 +54,15 @@ func Open(cfg Config, pins *gpio.Controller, unit scu.Unit) (*Driver, error) {
 		return nil, err
 	}
 	d := &Driver{good: good, pins: cfg.Buttons}
+	if cfg.Ready != 0 {
+		if d.ready, err = pins.Line(cfg.Ready); err != nil {
+			return nil, err
+		}
+		// After a reset the BMC is not ready, so the pin must not outlast one.
+		if err := errors.Join(d.ready.Release(), d.ready.KeepOverReset(false)); err != nil {
+			return nil, fmt.Errorf("the ready line: %w", err)
+		}
+	}
 	if len(cfg.Buttons) == 0 {
 		return d, nil
 	}
@@ -68,6 +84,17 @@ func Open(cfg Config, pins *gpio.Controller, unit scu.Unit) (*Driver, error) {
 
 // PowerGood implements [hostpower.Driver].
 func (d *Driver) PowerGood() (bool, error) { return d.good.IsHigh() }
+
+// Announce implements [hostpower.Announcer].
+func (d *Driver) Announce(ready bool) error {
+	switch {
+	case d.ready == nil:
+		return nil
+	case ready:
+		return d.ready.Drive(false)
+	}
+	return d.ready.Release()
+}
 
 // Buttons implements [hostpower.Driver].
 func (d *Driver) Buttons() []hostpower.Button { return d.buttons }

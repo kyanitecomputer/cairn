@@ -183,3 +183,23 @@ func TestExclusive(t *testing.T) {
 		t.Errorf("after the press: %v, ran %d times", err, ran)
 	}
 }
+
+func TestReady(t *testing.T) {
+	const a3 = 1 << 3
+	c := newChip()
+	c.regs[dir] = a3 // of an earlier program
+	d, err := hostlines.Open(hostlines.Config{PowerGood: powerGood, Ready: 3},
+		gpio.New(gpio.Config{Base: gpioBase, Registers: c}), scu.Unit{Base: scuBase, Registers: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Read(dir) != 0 {
+		t.Error("the BMC is ready before anybody said so")
+	}
+	if err := d.Announce(true); err != nil || c.Read(dir) != a3 || c.Read(latch)&a3 != 0 {
+		t.Errorf("ready: %v, direction %#x, latch %#x", err, c.Read(dir), c.Read(latch))
+	}
+	if err := d.Announce(false); err != nil || c.Read(dir) != 0 {
+		t.Errorf("not ready: %v, direction %#x", err, c.Read(dir))
+	}
+}

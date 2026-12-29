@@ -31,6 +31,7 @@ const (
 func hostWiring() hostlines.Config {
 	return hostlines.Config{
 		PowerGood: 56, // H0
+		Ready:     3,  // A3
 		Buttons: map[hostpower.Button]gpio.Pin{
 			hostpower.PowerButton: 24, hostpower.ResetButton: 26, hostpower.NMIButton: 28,
 		},

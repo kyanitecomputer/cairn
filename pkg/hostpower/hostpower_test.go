@@ -35,6 +35,7 @@ type host struct {
 	dead     bool // does not react to the buttons
 	obedient bool // shuts down 3 s after a short press
 	buttons  []hostpower.Button
+	ready    []bool // what the host was told
 
 	down  time.Time
 	gen   int // of the last press
@@ -77,6 +78,13 @@ func (h *host) PowerGood() (bool, error) {
 }
 
 func (h *host) Buttons() []hostpower.Button { return h.buttons }
+
+func (h *host) Announce(ready bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ready = append(h.ready, ready)
+	return errBroken // which stops nothing
+}
 
 func (h *host) Press(b hostpower.Button) error {
 	h.mu.Lock()
@@ -203,6 +211,27 @@ func (r *rig) logged(what string) {
 	r.t.Helper()
 	if !strings.Contains(r.log.String(), what) {
 		r.t.Errorf("the log lacks %q:\n%s", what, r.log.String())
+	}
+}
+
+// TestAnnounce tells the host that the BMC is there while it is.
+func TestAnnounce(t *testing.T) {
+	h := &host{}
+	run(t, h, func(r *rig) {
+		r.after(time.Second)
+		if !slices.Equal(h.ready, []bool{true}) {
+			t.Errorf("a running machine told the host %v", h.ready)
+		}
+		if err := r.Drain(r.t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(h.ready, []bool{true, false}) {
+			t.Errorf("a drained machine told the host %v", h.ready)
+		}
+		r.logged("tell the host whether the BMC is ready: broken")
+	})
+	if h.ready[len(h.ready)-1] {
+		t.Error("the BMC still counts as ready after the end")
 	}
 }
 
