@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -154,7 +155,7 @@ func TestStates(t *testing.T) {
 	}
 
 	pub.SetBMC(bmcstate.Status{State: bmcstate.Degraded, Problems: []bmcstate.Problem{{Part: "store", Critical: true}}})
-	pub.SetHost(hostpower.Status{Power: bmcdev.PoweringOn, Fault: true, Cause: "test"})
+	pub.SetHost(hostpower.Status{Power: bmcdev.PoweringOn, Fault: true, Cause: "test"}, []bmcdev.PowerAction{bmcdev.ActionOn, bmcdev.ActionNMI})
 	rs.set(0, sensor.Critical, 9)
 	eventually(t, "the changes", func() bool {
 		return v.BMC().GetPhase() == v1.BmcPhase_BMC_PHASE_DEGRADED && v.Host() != nil &&
@@ -163,7 +164,8 @@ func TestStates(t *testing.T) {
 	if ps := v.BMC().GetProblems(); len(ps) != 1 || ps[0].GetPart() != "store" || ps[0].GetSeverity() != v1.Health_HEALTH_CRITICAL {
 		t.Errorf("problems = %v", ps)
 	}
-	if h := v.Host(); h.GetPowerState() != v1.PowerState_POWER_STATE_POWERING_ON || !h.GetFault() || h.GetCause() != "test" {
+	if h := v.Host(); h.GetPowerState() != v1.PowerState_POWER_STATE_POWERING_ON || !h.GetFault() || h.GetCause() != "test" ||
+		!slices.Equal(busview.Actions(h), []bmcdev.PowerAction{bmcdev.ActionOn, bmcdev.ActionNMI}) {
 		t.Errorf("host = %v", h)
 	}
 }
@@ -186,7 +188,7 @@ func TestOldValues(t *testing.T) {
 	rs := &readings{r: []sensor.Reading{{Sensor: &sensor.Sensor{ID: "T1", Unit: sensor.Celsius}, State: sensor.OK, Value: 40}}}
 	pub := publisher(t, p, busview.PublisherConfig{Sensors: rs.get, Repeat: 50 * time.Millisecond})
 	pub.SetBMC(bmcstate.Status{State: bmcstate.Ready})
-	pub.SetHost(hostpower.Status{Power: bmcdev.PowerOn})
+	pub.SetHost(hostpower.Status{Power: bmcdev.PowerOn}, nil)
 	stop := run(t, pub.Run)
 	v := view(t, p, "reader", time.Second)
 	eventually(t, "the states", func() bool { return v.BMC() != nil && v.Host() != nil && len(v.Sensors()) == 1 })
@@ -271,7 +273,7 @@ func TestOnlyWhatIsGranted(t *testing.T) {
 		Power:   func(context.Context, bmcdev.PowerRequest) error { asked <- struct{}{}; return nil },
 		Restart: func(bmcstate.Reason) error { asked <- struct{}{}; return nil },
 	})
-	pub.SetHost(hostpower.Status{Power: bmcdev.PowerOff})
+	pub.SetHost(hostpower.Status{Power: bmcdev.PowerOff}, nil)
 	run(t, pub.Run)
 	v := view(t, p, "reader", 0)
 	eventually(t, "the state", func() bool { return v.Host() != nil })

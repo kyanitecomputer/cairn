@@ -18,7 +18,8 @@ one above it. Vein has the same split.
 
 | Package | Purpose |
 |---|---|
-| `pkg/bmcdev` | The interface a board implements for its chassis, and the types it uses |
+| `pkg/hostpower` | The one owner of the power of the host. It follows the power good input and presses the buttons through the driver of the board |
+| `pkg/bmcdev` | The words for the power of the host that its owner and the clients share |
 | `pkg/bmccmd` | The console: prompt, `show`, `config` and `power`. A board adds its own commands |
 | `pkg/busview` | The internal bus: what the services publish, and the view of it that Redfish and the console have |
 | `pkg/config` | Typed configuration on top of core's store |

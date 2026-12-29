@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
-	"src.kyanite.computer/cairn/pkg/chassis"
 	"src.kyanite.computer/cairn/pkg/control"
+	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/sensor"
 )
 
@@ -45,11 +45,16 @@ func (r *rails) set(main int32) {
 	r.main = main
 }
 
-// IsHigh makes the main rail the power good input as well.
-func (r *rails) IsHigh() (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.main > 0, nil
+// supplied is a host whose main rail is the power good input as well.
+type supplied struct {
+	host
+	rails *rails
+}
+
+func (s supplied) PowerGood() (bool, error) {
+	s.rails.mu.Lock()
+	defer s.rails.mu.Unlock()
+	return s.rails.main > 0, nil
 }
 
 func group() Control {
@@ -77,9 +82,9 @@ func TestPowerEdges(t *testing.T) {
 		hw := &rails{standby: 12_000, main: 12_000}
 		var log bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&log, nil))
-		cc := chassis.DefaultConfig()
-		cc.PowerGood, cc.Log = hw, slog.New(slog.DiscardHandler)
-		host, err := chassis.New(cc)
+		cc := hostpower.DefaultConfig()
+		cc.Driver, cc.Log = supplied{rails: hw}, slog.New(slog.DiscardHandler)
+		host, err := hostpower.New(cc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +142,7 @@ func TestInterval(t *testing.T) {
 			t.Fatal(err)
 		}
 		hw := &counting{rails: rails{standby: 12_000, main: 12_000}}
-		m, err := c.monitor(hw, nil, host{}.Power, slog.New(slog.DiscardHandler))
+		m, err := c.monitor(hw, nil, func() bmcdev.PowerState { return bmcdev.PowerOn }, slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -174,7 +179,7 @@ func TestSensorsOnTheConsole(t *testing.T) {
 
 func TestBrokenSensorsAreSaid(t *testing.T) {
 	cfg := board(measuring{platform: newPlatform(), err: errBroken})
-	cfg.Control, cfg.Host = []Control{group()}, host{}
+	cfg.Control, cfg.Host = []Control{group()}, Host{Lines: host{}}
 	b := start(t, cfg)
 	if ps := b.bmc.Status().Problems; len(ps) != 1 || ps[0].Part != partSensors {
 		t.Errorf("problems = %v", ps)
@@ -183,9 +188,7 @@ func TestBrokenSensorsAreSaid(t *testing.T) {
 		r := b.readings()[0]
 		return r.State == sensor.Unavailable && r.Err != nil
 	})
-	if cfg.Host.Power() != bmcdev.PowerOn {
-		t.Error("the host has no power")
-	}
+	eventually(t, "the sensors know that the host is on", func() bool { return hostSupplied(b.measure) == bmcdev.PowerOn })
 }
 
 func TestSensorsNeedAPlatform(t *testing.T) {

@@ -5,17 +5,22 @@ package redfishbmc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
+	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
+	"src.kyanite.computer/cairn/pkg/busview"
 	"src.kyanite.computer/redfish/auth"
 	"src.kyanite.computer/redfish/gen"
 	"src.kyanite.computer/redfish/odata"
 	"src.kyanite.computer/redfish/server"
 	"src.kyanite.computer/redfish/task"
 	"src.kyanite.computer/redfish/update"
+	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
 )
 
 // provider implements the provider interfaces of the generated resources
@@ -89,25 +94,19 @@ func (p *provider) GetServiceRoot(context.Context) (*gen.ServiceRoot, error) {
 
 // --- Chassis ----------------------------------------------------------------
 
-func redfishPower(s bmcdev.PowerState) gen.ResourcePowerState {
-	switch s {
-	case bmcdev.PowerOn:
+// power is the state of the host, empty if it is not known.
+func (p *provider) power() gen.ResourcePowerState {
+	switch p.cfg.States.Host().GetPowerState() {
+	case v1.PowerState_POWER_STATE_ON:
 		return gen.ResourcePowerStateOn
-	case bmcdev.PowerOff:
+	case v1.PowerState_POWER_STATE_OFF:
 		return gen.ResourcePowerStateOff
-	case bmcdev.PoweringOn:
+	case v1.PowerState_POWER_STATE_POWERING_ON:
 		return gen.ResourcePowerStatePoweringOn
-	case bmcdev.PoweringOff:
+	case v1.PowerState_POWER_STATE_POWERING_OFF:
 		return gen.ResourcePowerStatePoweringOff
 	}
 	return ""
-}
-
-func (p *provider) power() gen.ResourcePowerState {
-	if p.cfg.Chassis == nil {
-		return ""
-	}
-	return redfishPower(p.cfg.Chassis.Power())
 }
 
 func (p *provider) ListChassis(context.Context) ([]string, error) {
@@ -189,17 +188,17 @@ func (p *provider) ListControl(context.Context, server.Params) ([]string, error)
 // --- ComputerSystem -----------------------------------------------------------
 
 // hasSystem is whether id names the host. A BMC without one has no system.
-func (p *provider) hasSystem(id string) bool { return p.cfg.Chassis != nil && id == systemID }
+func (p *provider) hasSystem(id string) bool { return p.cfg.Host && id == systemID }
 
 func (p *provider) systems() []odata.Link {
-	if p.cfg.Chassis == nil {
+	if !p.cfg.Host {
 		return nil
 	}
 	return []odata.Link{systemLink}
 }
 
 func (p *provider) ListComputerSystem(context.Context) ([]string, error) {
-	if p.cfg.Chassis == nil {
+	if !p.cfg.Host {
 		return []string{}, nil
 	}
 	return []string{string(systemLink)}, nil
@@ -228,9 +227,12 @@ func (p *provider) GetComputerSystem(_ context.Context, prm server.Params) (*gen
 	if s.PowerState != "" {
 		s.Status = enabled()
 	}
-	if p.cfg.PowerControl {
+	if types := p.systemResets(); len(types) > 0 {
 		s.Actions = &gen.ComputerSystemActions{
-			Reset: &odata.ActionTarget{Target: "/redfish/v1/Systems/" + systemID + "/Actions/ComputerSystem.Reset"},
+			Reset: &odata.ActionTarget{
+				Target:          string(systemLink) + "/Actions/ComputerSystem.Reset",
+				AllowableValues: map[string][]string{"ResetType": types},
+			},
 		}
 	}
 	return s, nil
@@ -243,30 +245,71 @@ func (p *provider) PatchComputerSystem(ctx context.Context, prm server.Params, p
 	return p.GetComputerSystem(ctx, prm)
 }
 
-// ResetComputerSystem drives the chassis power. Only the transitions the
-// Chassis interface has are offered: on, and off at once. It cannot ask the
-// host to shut down, and it has no restart.
+// resets are the reset types of a system, in the order that they are offered.
+var resets = []struct {
+	is     gen.ResourceResetType
+	action bmcdev.PowerAction
+}{
+	{gen.ResourceResetTypeOn, bmcdev.ActionOn},
+	{gen.ResourceResetTypeGracefulShutdown, bmcdev.ActionGracefulOff},
+	{gen.ResourceResetTypeForceOff, bmcdev.ActionForceOff},
+	{gen.ResourceResetTypeForceRestart, bmcdev.ActionReset},
+	{gen.ResourceResetTypePowerCycle, bmcdev.ActionCycle},
+	{gen.ResourceResetTypeNmi, bmcdev.ActionNMI},
+}
+
+// systemResets returns the reset types that the host has now.
+func (p *provider) systemResets() []string {
+	can := busview.Actions(p.cfg.States.Host())
+	var types []string
+	for _, r := range resets {
+		if slices.Contains(can, r.action) {
+			types = append(types, string(r.is))
+		}
+	}
+	return types
+}
+
+// ResetComputerSystem asks for an action on the power of the host. It succeeds
+// once that was accepted: how it ends is in the PowerState and in the log.
 func (p *provider) ResetComputerSystem(ctx context.Context, prm server.Params, params *gen.ComputerSystemResetParameters) (*server.ActionResult, error) {
 	if !p.hasSystem(prm.Get("ComputerSystemId")) {
 		return nil, notFound(prm)
 	}
-	rt := gen.ResourceResetTypeForceRestart
-	if params.ResetType != nil {
-		rt = *params.ResetType
+	if params.ResetType == nil {
+		// The type to take then is up to the service, and none is harmless.
+		return nil, &server.Error{
+			Status: http.StatusBadRequest, MessageID: odata.MsgActionParameterMissing,
+			Message: "The action ComputerSystem.Reset requires the parameter ResetType.",
+		}
 	}
-	var on bool
-	switch rt {
-	case gen.ResourceResetTypeOn, gen.ResourceResetTypeForceOn:
-		on = true
-	case gen.ResourceResetTypeForceOff:
-	default:
-		return nil, badResetType("ComputerSystem", rt)
+	for _, r := range resets {
+		if r.is == *params.ResetType {
+			err := p.cfg.States.RequestPower(ctx, bmcdev.PowerRequest{Action: r.action, Actor: actor(ctx), Source: "redfish"})
+			return nil, powerError(r.is, err)
+		}
 	}
-	if err := p.cfg.Chassis.SetPower(on); err != nil {
-		return nil, &server.Error{Status: http.StatusInternalServerError, MessageID: odata.MsgInternalError, Message: "The power change failed: " + err.Error()}
+	return nil, badResetType("ComputerSystem", *params.ResetType)
+}
+
+// powerRetry is when a client may try again while another action runs.
+const powerRetry = 10 * time.Second
+
+func powerError(rt gen.ResourceResetType, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, bmcdev.ErrPowerUnsupported):
+		return badResetType("ComputerSystem", rt)
+	case errors.Is(err, bmcdev.ErrPowerState):
+		return &server.Error{Status: http.StatusConflict, MessageID: odata.MsgResourceInStandby, Message: "The request was refused: " + err.Error() + "."}
+	case errors.Is(err, bmcdev.ErrPowerBusy):
+		return &server.Error{
+			Status: http.StatusServiceUnavailable, MessageID: odata.MsgServiceTemporarilyUnavailable, RetryAfter: powerRetry,
+			Message: "The request was refused: " + err.Error() + ".",
+		}
 	}
-	p.log(ctx, "system reset ("+string(rt)+")")
-	return nil, nil
+	return &server.Error{Status: http.StatusInternalServerError, MessageID: odata.MsgInternalError, Message: "The power action failed: " + err.Error()}
 }
 
 func badResetType(what string, rt gen.ResourceResetType) error {

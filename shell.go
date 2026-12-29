@@ -19,9 +19,17 @@ var errNoRestart = errors.New("this board cannot restart its BMC yet")
 
 // newShell makes a shell. Only the local one, on the serial console, manages the
 // accounts: it asks for passwords there.
-func (b *BMC) newShell(local bool) (*console.Shell, error) {
+func (b *BMC) newShell(user string) (*console.Shell, error) {
+	local := user == ""
 	cfg := bmccmd.DefaultConfig()
-	cfg.Cfg, cfg.Persistent, cfg.Chassis = b.settings, b.kept, b.cfg.Host
+	cfg.Cfg, cfg.Persistent = b.settings, b.kept
+	cfg.Actor, cfg.Source = user, "ssh"
+	if local {
+		cfg.Actor, cfg.Source = "console", "serial console"
+	}
+	if b.cfg.Host.Lines != nil {
+		cfg.Host = b.console
+	}
 	cfg.Sections = []bmccmd.Section{
 		bmccmd.System(b.systemInfo),
 		bmccmd.State(b.console.BMC),
@@ -46,17 +54,16 @@ func (b *BMC) newShell(local bool) (*console.Shell, error) {
 		cfg.Commands = append(cfg.Commands, b.labCommands()...)
 	}
 	if b.canRestart() {
-		source := "ssh"
-		if local {
-			source = "serial console"
-		}
-		cfg.Reset = func() { b.askRestart(b.console, "console", source) }
+		cfg.Reset = func() { b.askRestart(b.console, cfg.Actor, cfg.Source) }
 	}
 	return bmccmd.NewShell(cfg)
 }
 
 func (b *BMC) systemInfo() bmccmd.SystemInfo {
-	i := bmccmd.SystemInfo{Hostname: b.settings.Hostname(), Chassis: b.cfg.Host, Start: b.start}
+	i := bmccmd.SystemInfo{Hostname: b.settings.Hostname(), Model: b.cfg.Board.Manufacturer + " " + b.cfg.Board.Model, Start: b.start}
+	if b.cfg.Host.Lines != nil {
+		i.Host = bmccmd.HostText(b.console.Host())
+	}
 	if v, ok := b.cfg.Platform.(Vitals); ok {
 		i.Boot = v.Boot()
 	}

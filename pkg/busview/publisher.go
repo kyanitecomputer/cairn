@@ -125,9 +125,13 @@ func (p *Publisher) SetBMC(s bmcstate.Status) {
 	p.poke()
 }
 
-// SetHost takes a new state of the host, like [Publisher.SetBMC].
-func (p *Publisher) SetHost(s hostpower.Status) {
+// SetHost takes a new state of the host, like [Publisher.SetBMC], and what can be
+// done to it.
+func (p *Publisher) SetHost(s hostpower.Status, actions []bmcdev.PowerAction) {
 	m := &v1.HostState{PowerState: powerState(s.Power), Fault: s.Fault, Since: timestamppb.New(s.Since), Cause: s.Cause}
+	for _, a := range actions {
+		m.ResetTypes = append(m.ResetTypes, resetTypes[a])
+	}
 	p.mu.Lock()
 	p.host, p.hostNew = m, true
 	p.mu.Unlock()

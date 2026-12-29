@@ -1,17 +1,6 @@
-// Package bmcdev defines the hardware-agnostic baseboard-management contract
-// shared by cairn's target-independent services.
-//
-// The concrete management driver (per hardware platform, e.g.
-// platform/ast2500) drives the vendor GPIO/PMBus/I2C fabric and
-// implements [Chassis]; the shared services depend only on this interface and
-// the value types here, so they contain no platform detail. This mirrors the
-// role vein's pkg/switchdev plays for the switch data plane: cairn manages a
-// host baseboard, vein manages a switch fabric, but both invert platform
-// specifics behind a small interface so pkg/ and core/ stay reusable.
-//
-// It is deliberately minimal: this is the seed of the BMC management surface,
-// grown as real sensor/power/inventory drivers land during hardware
-// enablement.
+// Package bmcdev has the words for the power of the host, which the service that
+// switches it (package hostpower), its clients and the messages between them
+// share.
 package bmcdev
 
 import (
@@ -19,11 +8,11 @@ import (
 	"fmt"
 )
 
-// ErrPowerUnsupported is what [Chassis.SetPower] returns while the driver has
-// no way to switch the host, so that a request never reads as done.
-var ErrPowerUnsupported = fmt.Errorf("host power control is not implemented: %w", errors.ErrUnsupported)
+// ErrPowerUnsupported refuses an action that this board has no way to do, so that
+// a request never reads as done.
+var ErrPowerUnsupported = fmt.Errorf("this board cannot do that to its host: %w", errors.ErrUnsupported)
 
-// PowerState enumerates the managed host's chassis power condition.
+// PowerState enumerates the managed host's power condition.
 type PowerState uint8
 
 const (
@@ -55,17 +44,4 @@ func (p PowerState) String() string {
 	default:
 		return "unknown"
 	}
-}
-
-// Chassis is the management surface of a managed host baseboard, as used by the
-// target-independent services. A platform's concrete driver implements it.
-type Chassis interface {
-	// Model returns the human-readable board/chassis model identifier.
-	Model() string
-	// Power reports the current host chassis power state.
-	Power() PowerState
-	// SetPower requests a host power transition (on powers up, off powers
-	// down). It returns an error if the transition cannot be initiated, and
-	// [ErrPowerUnsupported] while the driver cannot switch the host at all.
-	SetPower(on bool) error
 }

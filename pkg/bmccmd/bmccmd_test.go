@@ -13,7 +13,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"src.kyanite.computer/cairn/pkg/bmccmd"
-	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/busview"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
@@ -63,49 +62,6 @@ func TestShow(t *testing.T) {
 	}
 }
 
-func TestPower(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		args []string
-		want string
-		sets []bool
-		is   bmcdev.PowerState
-	}{
-		{"status of a new chassis", []string{"status"}, "chassis power: unknown", nil, bmcdev.PowerUnknown},
-		{"on", []string{"on"}, "chassis power on requested", []bool{true}, bmcdev.PowerOn},
-		{"off", []string{"off"}, "chassis power off requested", []bool{false}, bmcdev.PowerOff},
-		{"no argument", nil, "usage: power on|off|status", nil, bmcdev.PowerUnknown},
-		{"unknown", []string{"cycle"}, "usage: power on|off|status", nil, bmcdev.PowerUnknown},
-		{"too many", []string{"on", "off"}, "usage: power on|off|status", nil, bmcdev.PowerUnknown},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			chassis := &redfishtest.Chassis{}
-			got, err := bmccmd.Power(chassis).Run(tc.args)
-			if err != nil || got != tc.want {
-				t.Errorf("Run(%v) = %q, %v, want %q", tc.args, got, err, tc.want)
-			}
-			if len(chassis.Sets) != len(tc.sets) || len(tc.sets) == 1 && chassis.Sets[0] != tc.sets[0] {
-				t.Errorf("SetPower calls = %v, want %v", chassis.Sets, tc.sets)
-			}
-			if chassis.Power() != tc.is {
-				t.Errorf("power = %s, want %s", chassis.Power(), tc.is)
-			}
-		})
-	}
-}
-
-type failing struct{ redfishtest.Chassis }
-
-func (*failing) SetPower(bool) error { return errors.New("no power good") }
-
-func TestPowerFails(t *testing.T) {
-	for _, arg := range []string{"on", "off"} {
-		if _, err := bmccmd.Power(&failing{}).Run([]string{arg}); err == nil {
-			t.Errorf("power %s: no error", arg)
-		}
-	}
-}
-
 func TestSystemText(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -119,14 +75,16 @@ func TestSystemText(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			out := bmccmd.SystemText(bmccmd.SystemInfo{
 				Hostname: "bmc-1",
-				Chassis:  &redfishtest.Chassis{},
+				Model:    "Example One",
+				Host:     "on",
 				Boot:     "#3, reset by power-on",
 				Start:    time.Now(),
 				CPUIdle:  tc.cpuIdle,
 			})
 			want := append([]string{
 				"Hostname:    bmc-1\n",
-				"Chassis:     Gigabyte MJ11-EC1 (power unknown)\n",
+				"Board:       Example One\n",
+				"Host power:  on\n",
 				"Boot:        #3, reset by power-on\n",
 				"Uptime:      ",
 				"Heap:        ",
@@ -170,7 +128,7 @@ func newConfig(t *testing.T) bmccmd.Config {
 	}
 	c := bmccmd.DefaultConfig()
 	c.Cfg = config.New(store, config.Defaults{Hostname: "bmc-1"})
-	c.Chassis = &redfishtest.Chassis{}
+	c.Host = &redfishtest.States{}
 	c.Sections = sections()
 	return c
 }
@@ -216,7 +174,7 @@ func TestNewShell(t *testing.T) {
 	}{
 		{"complete", func(*bmccmd.Config) {}, true},
 		{"no configuration", func(c *bmccmd.Config) { c.Cfg = nil }, false},
-		{"no chassis", func(c *bmccmd.Config) { c.Chassis = nil }, true},
+		{"no host", func(c *bmccmd.Config) { c.Host = nil }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := full
@@ -253,7 +211,7 @@ func TestSession(t *testing.T) {
 	p := &pipe{in: strings.NewReader("show sys\rpower on\rconfig get hostname\rextra\rreboot\r")}
 	sh.Run(p)
 	out := p.out.String()
-	for _, w := range []string{"Cairn BMC console", "cairn# ", "system text", "chassis power on requested", "bmc-1", "from the target"} {
+	for _, w := range []string{"Cairn BMC console", "cairn# ", "system text", "host power: on for", "bmc-1", "from the target"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("session lacks %q:\n%s", w, out)
 		}

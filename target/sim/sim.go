@@ -133,7 +133,7 @@ func New(cfg Config) (*Sim, error) {
 		Platform: (*platform)(s),
 		Identity: identity{},
 		Network:  network{fake.Net.Ports},
-		Host:     fake.Chassis,
+		Host:     cairn.Host{Lines: &host{}},
 		Control:  simSensors(),
 		Ports: cairn.Ports{
 			HTTPS: port, Listen: s.listen,

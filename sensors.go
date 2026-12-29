@@ -41,10 +41,7 @@ func (c *Control) descriptions() []control.Sensor {
 // startSensors makes a monitor for each group. The sensors of a group that does
 // not start are unavailable and say why.
 func (b *BMC) startSensors() error {
-	host := func() bmcdev.PowerState { return bmcdev.PowerUnknown }
-	if b.cfg.Host != nil {
-		host = b.cfg.Host.Power
-	}
+	host := func() bmcdev.PowerState { return hostSupplied(b.measure) }
 	platform, ok := b.cfg.Platform.(Measurer)
 	if !ok {
 		return nil // then there is no sensor either, see Normalize

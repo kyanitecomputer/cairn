@@ -149,7 +149,7 @@ const (
 	smokeNCSI     = "State:     active, package 0 channel 0"
 	smokeNCSILink = "Shared:    up, 1000 Mbit/s full duplex on NC-SI package 0 channel 0"
 	// smokePower is what power status prints: the host of femu is off.
-	smokePower = "chassis power: off"
+	smokePower = "host power: off"
 	// smokeSharedMAC is the address of MAC1 in the synthetic SKU image
 	// (skutest.SharedMAC), which the shared image's stack uses.
 	smokeSharedMAC = "02:4b:59:00:00:02 (MAC1, RMII, NC-SI)"

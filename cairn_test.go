@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/bmcstate"
+	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
@@ -124,11 +124,14 @@ func (link) Services() []operator.Service {
 	})}
 }
 
+// host is on, and nobody can change that.
 type host struct{}
 
-func (host) Model() string            { return "fake host" }
-func (host) Power() bmcdev.PowerState { return bmcdev.PowerOn }
-func (host) SetPower(bool) error      { return bmcdev.ErrPowerUnsupported }
+func (h host) Open() (hostpower.Driver, error) { return h, nil }
+func (host) PowerGood() (bool, error)          { return true, nil }
+func (host) Buttons() []hostpower.Button       { return nil }
+func (host) Press(hostpower.Button) error      { return errBroken }
+func (host) Release(hostpower.Button) error    { return nil }
 
 func ramStore(t *testing.T) *cfgstore.Store {
 	t.Helper()
@@ -214,7 +217,7 @@ func TestLeftOutIsNotThere(t *testing.T) {
 	if !strings.Contains(p.String(), `unknown command: "reboot"`) {
 		t.Errorf("a reboot command without a way to restart:\n%s", p)
 	}
-	if out := p.String(); strings.Contains(out, "chassis power") {
+	if out := p.String(); strings.Contains(out, "host power") {
 		t.Errorf("a power command without a host:\n%s", out)
 	}
 }
@@ -224,11 +227,11 @@ func TestEverythingThere(t *testing.T) {
 	p.dog = dog{make(chan struct{}, 1)}
 	n := &network{}
 	cfg := board(p)
-	cfg.Store, cfg.Network, cfg.Host = store{kv: ramStore(t)}, n, host{}
+	cfg.Store, cfg.Network, cfg.Host = store{kv: ramStore(t)}, n, Host{Lines: host{}}
 	cfg.Defaults.Hostname, cfg.Defaults.MgmtMAC = "bmc7", [6]byte{2, 0, 0, 0, 0, 7}
 	s := start(t, cfg)
 
-	for _, want := range []string{"frames", "watchdog", "state", "state-bus", "console", "redfish", "ssh", "eraser"} {
+	for _, want := range []string{"frames", "watchdog", "state", "state-bus", "console", "console-bus", "redfish-bus", "host", "redfish", "ssh", "eraser"} {
 		if !slices.Contains(services(s), want) {
 			t.Errorf("no service %s in %v", want, services(s))
 		}
@@ -237,8 +240,8 @@ func TestEverythingThere(t *testing.T) {
 		t.Errorf("the network got %+v", n.got)
 	}
 	<-p.dog.(dog).kicks
-	_, _ = io.WriteString(p.keys, "power status\r")
-	eventually(t, "the power on the console", func() bool { return strings.Contains(p.String(), "chassis power: on") })
+	p.typeUntil(t, "power status", "host power: on for")
+	p.typeUntil(t, "power reset", "cannot do that to its host")
 	_, _ = io.WriteString(p.keys, "reboot\r")
 	<-p.restarted
 	if st := s.bmc.Status(); st.State != bmcstate.Restarting {
@@ -362,15 +365,15 @@ func TestAccountsOnlyOnTheSerialConsole(t *testing.T) {
 	cfg := board(newPlatform())
 	cfg.Network = &network{}
 	s := start(t, cfg)
-	for local, want := range map[bool]bool{true: true, false: false} {
-		sh, err := s.newShell(local)
+	for user, want := range map[string]bool{"": true, "alice": false} {
+		sh, err := s.newShell(user)
 		if err != nil {
 			t.Fatal(err)
 		}
 		session := &tty{in: strings.NewReader("user list\r")}
 		sh.Run(session)
 		if got := !strings.Contains(session.String(), "unknown command"); got != want {
-			t.Errorf("local %v: user command there = %v\n%s", local, got, session)
+			t.Errorf("user %q: user command there = %v\n%s", user, got, session)
 		}
 	}
 }
@@ -378,7 +381,7 @@ func TestAccountsOnlyOnTheSerialConsole(t *testing.T) {
 func TestFail(t *testing.T) {
 	p := newPlatform()
 	cfg := board(p)
-	cfg.Host = crasher{}
+	cfg.Host.Lines = crasher{}
 	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
