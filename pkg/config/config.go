@@ -16,6 +16,8 @@
 //	                      platform defines, e.g. "dedicated"
 //	sys.redfish           "on" or "off": Redfish over HTTPS, on by default
 //	sys.webui             "on" or "off": the web UI, off by default
+//	host.panel_buttons    "enabled" or "disabled": whether the buttons of the
+//	                      front panel do something, enabled by default
 //
 // # Defaults
 //
@@ -63,6 +65,9 @@ type Defaults struct {
 	RedfishOff bool
 	// WebUIOn offers the web UI from the factory, under the same conditions.
 	WebUIOn bool
+	// PanelButtons says that the BMC can disable the buttons of the front
+	// panel. Without it the setting is refused.
+	PanelButtons bool
 }
 
 // DefaultDefaults returns the generic, platform-neutral factory defaults used
@@ -198,6 +203,14 @@ func (m *Manager) RedfishAtBoot(kept bool) bool {
 // until the next restart even when the store refuses it, which the error says:
 // a flash that cannot be written must not keep an operator from closing a port.
 func (m *Manager) SetRedfishEnabled(on bool) error { return m.setEnabled(redfishKey, on, &m.redfish) }
+
+// PanelButtons returns [PanelEnabled] or [PanelDisabled].
+func (m *Manager) PanelButtons() string {
+	if m.def.PanelButtons && m.getString("host.panel_buttons", PanelEnabled) == PanelDisabled {
+		return PanelDisabled
+	}
+	return PanelEnabled
+}
 
 // WebUIEnabled tells whether the web UI may be offered, by the rules of
 // [Manager.RedfishEnabled]. Without a choice it is as the platform's defaults

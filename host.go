@@ -6,20 +6,23 @@ package cairn
 import (
 	"context"
 	"errors"
+	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/busview"
+	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/hostpower"
+	"src.kyanite.computer/cairn/pkg/panel"
 	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
 )
 
 // brokenLines are lines to a host that did not open.
 type brokenLines struct{ err error }
 
-func (l brokenLines) PowerGood() (bool, error)     { return false, l.err }
-func (brokenLines) Buttons() []hostpower.Button    { return nil }
-func (l brokenLines) Press(hostpower.Button) error { return l.err }
-func (brokenLines) Release(hostpower.Button) error { return nil }
+func (l brokenLines) PowerGood() (bool, error)  { return false, l.err }
+func (brokenLines) Buttons() []bmcdev.Button    { return nil }
+func (l brokenLines) Press(bmcdev.Button) error { return l.err }
+func (brokenLines) Release(bmcdev.Button) error { return nil }
 
 // startHost makes the machine that owns the power of the host. An error is why
 // not all of the lines work.
@@ -36,6 +39,7 @@ func (b *BMC) startHost() error {
 	}
 	cfg := hostpower.DefaultConfig()
 	cfg.Driver, cfg.Timing = lines, b.cfg.Host.Timing
+	cfg.PanelLocked = b.settings.PanelButtons() == config.PanelDisabled
 	cfg.Changed = func(s hostpower.Status) {
 		if b.states != nil && b.host != nil {
 			b.states.SetHost(s, b.host.PowerActions())
@@ -47,7 +51,50 @@ func (b *BMC) startHost() error {
 	}
 	b.host = m
 	cfg.Changed(m.Status()) // New has not told it, as there was no machine yet.
-	return broken
+	return errors.Join(broken, b.startPanel(lines, cfg.PanelLocked))
+}
+
+// startPanel makes the service for the buttons of the front panel. Without a bus
+// they stay with the hardware.
+func (b *BMC) startPanel(driver hostpower.Driver, locked bool) error {
+	lines, ok := driver.(panel.Lines)
+	if !ok || len(driver.Buttons()) == 0 || b.states == nil {
+		return nil
+	}
+	view, err := b.newView(clientPanel, busview.CapPower)
+	if err != nil {
+		return err
+	}
+	handled := v1.PanelButtons_PANEL_BUTTONS_MANAGED
+	if locked {
+		handled = v1.PanelButtons_PANEL_BUTTONS_LOCKED
+	}
+	changed := func(on bool) {
+		if on {
+			b.states.SetPanel(handled)
+		} else {
+			b.states.SetPanel(v1.PanelButtons_PANEL_BUTTONS_DIRECT)
+		}
+	}
+	changed(false)
+	b.panel, err = panel.New(panel.Config{
+		Lines: lines, Buttons: driver.Buttons(), Host: view, Healthy: b.pressable, Changed: changed, Settle: b.cfg.Host.settle,
+	})
+	return err
+}
+
+// hostAlive is how long the machine of the host may take for one round.
+const hostAlive = 2 * time.Second
+
+// pressable returns why a press of a button would not get to the host.
+func (b *BMC) pressable() error {
+	switch {
+	case !b.host.Alive(hostAlive):
+		return errors.New("the power control does not run")
+	case b.console.Host() == nil:
+		return errors.New("the internal bus does not answer")
+	}
+	return nil
 }
 
 // power carries out a request that came over the bus.
@@ -64,6 +111,14 @@ func (b *BMC) drainHost(ctx context.Context) error {
 		return nil
 	}
 	return b.host.Drain(ctx)
+}
+
+// stopPanel gives the buttons back to the hardware before the BMC restarts.
+func (b *BMC) stopPanel(ctx context.Context) error {
+	if b.panel == nil {
+		return nil
+	}
+	return b.panel.Stop(ctx)
 }
 
 // hostSupplied is what the sensors go by: whether the supplies of the host are

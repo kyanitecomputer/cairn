@@ -8,9 +8,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/bmcstate"
+	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 )
 
@@ -26,7 +28,7 @@ type buttons struct {
 
 func (h *buttons) Open() (hostpower.Driver, error) { return h, h.broken }
 
-func (*buttons) Buttons() []hostpower.Button { return []hostpower.Button{hostpower.PowerButton} }
+func (*buttons) Buttons() []bmcdev.Button { return []bmcdev.Button{bmcdev.PowerButton} }
 
 func (h *buttons) PowerGood() (bool, error) {
 	h.mu.Lock()
@@ -34,7 +36,7 @@ func (h *buttons) PowerGood() (bool, error) {
 	return h.on, nil
 }
 
-func (h *buttons) Press(hostpower.Button) error {
+func (h *buttons) Press(bmcdev.Button) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.on, h.pressed = true, true
@@ -42,7 +44,7 @@ func (h *buttons) Press(hostpower.Button) error {
 	return nil
 }
 
-func (h *buttons) Release(hostpower.Button) error {
+func (h *buttons) Release(bmcdev.Button) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.pressed = false
@@ -89,6 +91,70 @@ func TestRestartWaitsForTheButton(t *testing.T) {
 	}
 	if err := b.power(t.Context(), bmcdev.PowerRequest{Action: bmcdev.ActionForceOff, Actor: "test"}); !errors.Is(err, bmcdev.ErrPowerBusy) {
 		t.Errorf("a request on the way down: %v", err)
+	}
+}
+
+// frontPanel is a host whose buttons the BMC can take over.
+type frontPanel struct {
+	buttons
+
+	finger, taken bool
+}
+
+func (h *frontPanel) Open() (hostpower.Driver, error) { return h, nil }
+
+func (h *frontPanel) Held(bmcdev.Button) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.finger, nil
+}
+
+func (h *frontPanel) TakeOver() error { h.set(&h.taken, true); return nil }
+
+func (h *frontPanel) PassOn() error { h.set(&h.taken, false); return nil }
+
+func (h *frontPanel) set(what *bool, on bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	*what = on
+}
+
+// TestFrontPanel goes from a finger over the bus to the host.
+func TestFrontPanel(t *testing.T) {
+	for want, setting := range map[string]string{"handled by the BMC": config.PanelEnabled, "disabled": config.PanelDisabled} {
+		t.Run(setting, func(t *testing.T) {
+			p := newPlatform()
+			h := &frontPanel{}
+			cfg := board(p)
+			cfg.Host.Lines, cfg.Host.settle = h, 50*time.Millisecond
+			cfg.Defaults.PanelButtons = true
+			kv := ramStore(t)
+			ed := config.New(kv, cfg.Defaults).NewEditor()
+			if err := ed.Set(config.SettingPanelButtons, setting); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ed.Save(); err != nil {
+				t.Fatal(err)
+			}
+			cfg.Store = store{kv: kv}
+			b := start(t, cfg)
+			p.typeUntil(t, "show system", "Front panel: "+want)
+			h.set(&h.finger, true)
+			if setting == config.PanelDisabled {
+				p.typeUntil(t, "show log", "the buttons of the front panel are disabled")
+			} else {
+				p.typeUntil(t, "power status", "(the power button of the front panel)")
+				if pressed, _ := h.state(); !pressed {
+					t.Error("the button was let go before the finger")
+				}
+			}
+			if _, n := h.state(); (n == 1) != (setting == config.PanelEnabled) {
+				t.Errorf("the button was pressed %d times", n)
+			}
+			if err := b.stopPanel(t.Context()); err != nil || h.taken {
+				t.Errorf("stopPanel = %v, taken over = %v", err, h.taken)
+			}
+		})
 	}
 }
 

@@ -104,13 +104,17 @@ type Host struct {
 	Lines HostLines
 	// Timing is filled from [hostpower.DefaultTiming] where it is zero.
 	Timing hostpower.Timing
+
+	settle time.Duration // of the front panel, for tests
 }
 
 // HostLines is the wiring to the host. It may also have [Services], [Commands]
 // and [Sections].
 type HostLines interface {
 	// Open sets up the lines without an effect on the host. If only a part of
-	// them works, it returns the driver of that part and the error.
+	// them works, it returns the driver of that part and the error. If the
+	// driver is also panel.Lines and a [hostpower.Panel], the BMC handles the
+	// buttons of the front panel.
 	Open() (hostpower.Driver, error)
 }
 

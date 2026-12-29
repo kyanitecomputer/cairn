@@ -24,7 +24,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
@@ -40,28 +42,24 @@ const (
 	releasePause = 50 * time.Millisecond
 )
 
-// Button is a button of the host's front panel that the BMC can press.
-type Button uint8
-
-// The buttons.
-const (
-	PowerButton Button = iota + 1
-	ResetButton
-	NMIButton
-)
-
 // Driver is the wiring to the host. The machine calls it from one goroutine,
 // and never presses two buttons at once.
 type Driver interface {
 	// PowerGood reports whether the supplies of the host are up.
 	PowerGood() (bool, error)
 	// Buttons returns the buttons that can be pressed.
-	Buttons() []Button
+	Buttons() []bmcdev.Button
 	// Press presses a button until Release. It fails without an effect if the
 	// button is already held at the front panel.
-	Press(b Button) error
+	Press(b bmcdev.Button) error
 	// Release lets go of the button. It is called again if it fails.
-	Release(b Button) error
+	Release(b bmcdev.Button) error
+}
+
+// Panel is a [Driver] that sees the buttons of the front panel.
+type Panel interface {
+	// Held reports whether somebody holds the button of the panel down.
+	Held(b bmcdev.Button) (bool, error)
 }
 
 // Announcer is a [Driver] with a line that tells the host that the BMC is ready
@@ -108,6 +106,8 @@ type Config struct {
 	Driver Driver
 	// Timing is filled from [DefaultTiming] where it is zero.
 	Timing Timing
+	// PanelLocked refuses every request of the front panel.
+	PanelLocked bool
 	// Changed is told about every new status, from the goroutine of the
 	// machine. It must neither block nor call the machine.
 	Changed func(Status)
@@ -181,6 +181,9 @@ type Machine struct {
 	requests chan call
 	drains   chan chan struct{}
 
+	alive atomic.Int64 // when Run last went round, in ns since start
+	begin time.Time
+
 	mu     sync.Mutex
 	status Status
 
@@ -189,9 +192,11 @@ type Machine struct {
 	good     bool  // the last level of the input, if known
 	inputErr error // why it is unknown
 	op       *operation
-	pressed  Button // 0 for none
+	pressed  bmcdev.Button // 0 for none
 	release  time.Time
-	stuck    bool // Release failed, which was logged
+	stuck    bool       // Release failed, which was logged
+	push     *operation // set while the front panel holds the power button
+	pushed   time.Time  // when it last did
 	draining bool
 	drained  []chan struct{}
 	changes  changeLog
@@ -217,8 +222,8 @@ func New(cfg Config) (*Machine, error) {
 	m := &Machine{
 		cfg: cfg, actions: actions(cfg.Driver.Buttons()),
 		requests: make(chan call), drains: make(chan chan struct{}),
-		changes: changeLog{log: cfg.Log},
-		status:  Status{Since: time.Now(), Cause: "not read yet"},
+		changes: changeLog{log: cfg.Log}, begin: time.Now(),
+		status: Status{Since: time.Now(), Cause: "not read yet"},
 	}
 	table, err := m.table()
 	if err != nil {
@@ -230,15 +235,15 @@ func New(cfg Config) (*Machine, error) {
 }
 
 // actions returns what can be done with the buttons.
-func actions(buttons []Button) []bmcdev.PowerAction {
+func actions(buttons []bmcdev.Button) []bmcdev.PowerAction {
 	var a []bmcdev.PowerAction
 	for _, b := range buttons {
 		switch b {
-		case PowerButton:
+		case bmcdev.PowerButton:
 			a = append(a, bmcdev.ActionOn, bmcdev.ActionGracefulOff, bmcdev.ActionForceOff, bmcdev.ActionCycle)
-		case ResetButton:
+		case bmcdev.ResetButton:
 			a = append(a, bmcdev.ActionReset)
-		case NMIButton:
+		case bmcdev.NMIButton:
 			a = append(a, bmcdev.ActionNMI)
 		}
 	}
@@ -254,6 +259,12 @@ func (m *Machine) Status() Status {
 
 // Power returns the power state of the host.
 func (m *Machine) Power() bmcdev.PowerState { return m.Status().Power }
+
+// Alive reports whether [Machine.Run] went round within d.
+func (m *Machine) Alive(d time.Duration) bool {
+	last := m.alive.Load()
+	return last != 0 && time.Since(m.begin)-time.Duration(last) <= d
+}
 
 // PowerActions returns what [Machine.RequestPower] can do on this board, and
 // nil if it can only watch.
@@ -311,6 +322,7 @@ func (m *Machine) Run(ctx context.Context) error {
 	t := time.NewTimer(0)
 	defer t.Stop()
 	for {
+		m.alive.Store(int64(time.Since(m.begin)))
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -346,7 +358,7 @@ func (m *Machine) wait() time.Duration {
 	d := m.cfg.Timing.Poll
 	if m.pressed != 0 {
 		d = max(0, min(m.cfg.Timing.Hold, time.Until(m.release)))
-		if m.stuck {
+		if m.stuck || m.push != nil {
 			d = m.cfg.Timing.Hold
 		}
 	}
@@ -428,6 +440,12 @@ func (m *Machine) handle(ctx context.Context, r bmcdev.PowerRequest, sure bool) 
 
 // start begins an action. It reports false if there is nothing to do.
 func (m *Machine) start(ctx context.Context, r bmcdev.PowerRequest, sure bool) (accepted bool, err error) {
+	if r.Source == bmcdev.SourcePanel && m.cfg.PanelLocked {
+		return false, bmcdev.ErrPanelLocked
+	}
+	if r.Action == bmcdev.ActionPush {
+		return true, m.follow(ctx, r)
+	}
 	p, ok := m.plan(r.Action)
 	switch {
 	case !ok:
@@ -469,9 +487,40 @@ func (m *Machine) start(ctx context.Context, r bmcdev.PowerRequest, sure bool) (
 	return true, nil
 }
 
+// follow presses the power button until somebody lets go of the one of the front
+// panel. What the host makes of it depends on how long that is, so it changes no
+// state here.
+func (m *Machine) follow(ctx context.Context, r bmcdev.PowerRequest) error {
+	if _, ok := m.cfg.Driver.(Panel); !ok || r.Source != bmcdev.SourcePanel || !slices.Contains(m.cfg.Driver.Buttons(), bmcdev.PowerButton) {
+		return bmcdev.ErrPowerUnsupported
+	}
+	if m.draining || m.pressed != 0 {
+		return bmcdev.ErrPowerBusy
+	}
+	// A finger may be faster than the request.
+	if err := m.press(bmcdev.PowerButton, m.cfg.Timing.Soft); err != nil {
+		return err
+	}
+	m.push = &operation{PowerRequest: r, from: m.Power(), start: time.Now()}
+	m.pushed = time.Now()
+	m.audit(ctx, slog.LevelInfo, r.Action.String()+" pressed", r, m.push.from)
+	return nil
+}
+
+// followed reports whether the button has to stay pressed for a finger. A drain
+// does not wait for it: the panel gets its button back then.
+func (m *Machine) followed() bool {
+	p, ok := m.cfg.Driver.(Panel)
+	if !ok || m.push == nil || m.draining {
+		return false
+	}
+	held, err := p.Held(bmcdev.PowerButton)
+	return held && err == nil
+}
+
 // plan is how an action is carried out.
 type plan struct {
-	button Button
+	button bmcdev.Button
 	length time.Duration
 	// needs is the level of the input that the action makes sense at. At the
 	// other one an idempotent action has nothing to do.
@@ -482,12 +531,12 @@ type plan struct {
 func (m *Machine) plan(a bmcdev.PowerAction) (plan, bool) {
 	t := m.cfg.Timing
 	p, ok := map[bmcdev.PowerAction]plan{
-		bmcdev.ActionOn:          {PowerButton, t.On, false, true, pressOn},
-		bmcdev.ActionGracefulOff: {PowerButton, t.Soft, true, true, pressSoft},
-		bmcdev.ActionForceOff:    {PowerButton, t.Force, true, true, pressHard},
-		bmcdev.ActionCycle:       {PowerButton, t.Force, true, false, pressHard},
-		bmcdev.ActionReset:       {ResetButton, t.Reset, true, false, 0},
-		bmcdev.ActionNMI:         {NMIButton, t.NMI, true, false, 0},
+		bmcdev.ActionOn:          {bmcdev.PowerButton, t.On, false, true, pressOn},
+		bmcdev.ActionGracefulOff: {bmcdev.PowerButton, t.Soft, true, true, pressSoft},
+		bmcdev.ActionForceOff:    {bmcdev.PowerButton, t.Force, true, true, pressHard},
+		bmcdev.ActionCycle:       {bmcdev.PowerButton, t.Force, true, false, pressHard},
+		bmcdev.ActionReset:       {bmcdev.ResetButton, t.Reset, true, false, 0},
+		bmcdev.ActionNMI:         {bmcdev.NMIButton, t.NMI, true, false, 0},
 	}[a]
 	for _, can := range m.actions {
 		if can == a {
@@ -497,7 +546,7 @@ func (m *Machine) plan(a bmcdev.PowerAction) (plan, bool) {
 	return plan{}, false
 }
 
-func (m *Machine) press(b Button, d time.Duration) error {
+func (m *Machine) press(b bmcdev.Button, d time.Duration) error {
 	if err := m.cfg.Driver.Press(b); err != nil {
 		return fmt.Errorf("press the button: %w", err)
 	}
@@ -510,7 +559,7 @@ func (m *Machine) hold(ctx context.Context) {
 	if m.draining && m.sm.IsIn(pause) {
 		m.fire(ctx, pressHard)
 	}
-	if m.pressed != 0 && !time.Now().Before(m.release) {
+	if m.pressed != 0 && !time.Now().Before(m.release) && !m.followed() {
 		m.letGo(ctx)
 	}
 	if m.pressed != 0 {
@@ -534,6 +583,11 @@ func (m *Machine) letGo(ctx context.Context) {
 		return
 	}
 	m.pressed, m.stuck = 0, false
+	if p := m.push; p != nil {
+		m.push, m.pushed = nil, time.Now()
+		m.audit(ctx, slog.LevelInfo, p.Action.String()+" released", p.PowerRequest, p.from, slog.Duration("took", time.Since(p.start)))
+		return
+	}
 	if m.op != nil && (m.op.Action == bmcdev.ActionReset || m.op.Action == bmcdev.ActionNMI) {
 		m.finish(ctx, slog.LevelInfo, "sent")
 	}

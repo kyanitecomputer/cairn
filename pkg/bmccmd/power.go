@@ -116,3 +116,16 @@ func HostText(s *v1.HostState) string {
 	}
 	return fmt.Sprintf("%s for %s (%s)", power, time.Since(s.GetSince().AsTime()).Round(time.Second), s.GetCause())
 }
+
+// PanelText renders who handles the buttons of the front panel.
+func PanelText(s *v1.HostState) string {
+	switch s.GetPanelButtons() {
+	case v1.PanelButtons_PANEL_BUTTONS_DIRECT:
+		return "connected to the host"
+	case v1.PanelButtons_PANEL_BUTTONS_MANAGED:
+		return "handled by the BMC"
+	case v1.PanelButtons_PANEL_BUTTONS_LOCKED:
+		return "disabled"
+	}
+	return ""
+}

@@ -133,8 +133,9 @@ func Show(sections ...Section) console.Command {
 type SystemInfo struct {
 	Hostname string
 	Model    string
-	// Host is the power of the host, empty without one.
-	Host string
+	// Host is the power of the host, empty without one, and Panel who handles
+	// the buttons of its front panel, empty if nobody knows.
+	Host, Panel string
 	// Boot says which boot this is and why the BMC started.
 	Boot string
 	// Start is when the BMC started, for the uptime.
@@ -163,6 +164,9 @@ func SystemText(i SystemInfo) string {
 	fmt.Fprintf(&b, "Board:       %s\n", i.Model)
 	if i.Host != "" {
 		fmt.Fprintf(&b, "Host power:  %s\n", i.Host)
+	}
+	if i.Panel != "" {
+		fmt.Fprintf(&b, "Front panel: %s\n", i.Panel)
 	}
 	fmt.Fprintf(&b, "Firmware:    cairn %s\n", buildinfo.Version())
 	if i.Boot != "" {

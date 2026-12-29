@@ -30,7 +30,11 @@ func (m *Machine) log(ctx context.Context, level slog.Level, msg string) {
 // audit logs what became of a request. Who asked is in the message, as the
 // logbook keeps no attributes.
 func (m *Machine) audit(ctx context.Context, level slog.Level, msg string, r bmcdev.PowerRequest, from bmcdev.PowerState, attrs ...slog.Attr) {
-	m.cfg.Log.LogAttrs(ctx, level, fmt.Sprintf("%s (%s, %s)", msg, r.Actor, r.Source), append(attrs,
+	who := r.Actor
+	if r.Source != who {
+		who += ", " + r.Source
+	}
+	m.cfg.Log.LogAttrs(ctx, level, fmt.Sprintf("%s (%s)", msg, who), append(attrs,
 		slog.String(keys.Component, component), slog.String("action", r.Action.String()),
 		slog.String("actor", r.Actor), slog.String("source", r.Source),
 		slog.String("from", from.String()), slog.String("to", m.Power().String()))...)

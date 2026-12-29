@@ -93,7 +93,8 @@ type Publisher struct {
 	mu              sync.Mutex
 	bmc             *v1.BmcState  // nil until SetBMC
 	host            *v1.HostState // nil without a host
-	bmcNew, hostNew bool          // not published yet
+	panel           v1.PanelButtons
+	bmcNew, hostNew bool // not published yet
 	judged          map[string]sensor.State
 	failed          bool // whether the last publish failed, to log it once
 }
@@ -133,7 +134,21 @@ func (p *Publisher) SetHost(s hostpower.Status, actions []bmcdev.PowerAction) {
 		m.ResetTypes = append(m.ResetTypes, resetTypes[a])
 	}
 	p.mu.Lock()
+	m.PanelButtons = p.panel
 	p.host, p.hostNew = m, true
+	p.mu.Unlock()
+	p.poke()
+}
+
+// SetPanel takes who handles the buttons of the front panel.
+func (p *Publisher) SetPanel(b v1.PanelButtons) {
+	p.mu.Lock()
+	p.panel = b
+	if h := p.host; h != nil {
+		// The old message may be on its way out, so it stays as it is.
+		p.host = &v1.HostState{PowerState: h.PowerState, Fault: h.Fault, Since: h.Since, Cause: h.Cause, ResetTypes: h.ResetTypes, PanelButtons: b}
+		p.hostNew = true
+	}
 	p.mu.Unlock()
 	p.poke()
 }

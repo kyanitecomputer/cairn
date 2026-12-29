@@ -28,6 +28,7 @@ which turns on SSH and [Redfish](../../docs/redfish.md). Some help with testing 
 | Command | What it does |
 |---|---|
 | `power` | Switches the host on and off, resets it, or sends it an NMI. The buttons of the front panel keep working |
+| `config set panel_buttons disabled` | Turns the buttons of the front panel off, from the next start of the BMC on. While the BMC starts they still work |
 | `show state` | Shows whether the BMC is fine, and what is not |
 | `wdt` | Shows the watchdog and what feeds it |
 | `rng` | Shows the state of the hardware random number generator behind `crypto/rand` |

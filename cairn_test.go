@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/bmcstate"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
@@ -129,9 +130,9 @@ type host struct{}
 
 func (h host) Open() (hostpower.Driver, error) { return h, nil }
 func (host) PowerGood() (bool, error)          { return true, nil }
-func (host) Buttons() []hostpower.Button       { return nil }
-func (host) Press(hostpower.Button) error      { return errBroken }
-func (host) Release(hostpower.Button) error    { return nil }
+func (host) Buttons() []bmcdev.Button          { return nil }
+func (host) Press(bmcdev.Button) error         { return errBroken }
+func (host) Release(bmcdev.Button) error       { return nil }
 
 func ramStore(t *testing.T) *cfgstore.Store {
 	t.Helper()
