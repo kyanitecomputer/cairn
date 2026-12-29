@@ -45,6 +45,12 @@ const (
 	heartbeat = time.Second
 )
 
+// The clients of the internal bus.
+const (
+	clientConsole = "console"
+	clientRedfish = "redfish"
+)
+
 // The parts of the BMC that report to its state.
 const (
 	partIdentity = "identity"
@@ -79,6 +85,8 @@ type BMC struct {
 	bmc    *bmcstate.Machine
 	plane  *mgmt.Plane        // nil if the bus did not start
 	states *busview.Publisher // nil without a bus
+	// What the console and Redfish know and ask for, nil without a bus.
+	console, web *busview.View
 
 	link    Link // nil without a network
 	sensors []*sensor.Monitor
@@ -225,7 +233,7 @@ func (b *BMC) openStore() error {
 // startBus starts the internal bus. The BMC works without it.
 func (b *BMC) startBus() error {
 	pb := auth.NewPolicy().DenySystem()
-	busview.Allow(pb)
+	busview.Allow(pb, clientConsole, clientRedfish)
 	policy, err := pb.Build()
 	if err != nil {
 		return err
@@ -241,10 +249,27 @@ func (b *BMC) startBus() error {
 	}
 	b.states, err = busview.NewPublisher(busview.PublisherConfig{
 		Conn: conn, Domain: busDomain, Device: b.cfg.Board.ID,
-		// It is called only after the machine exists, once the services run.
+		// They are called only once the services run, when all of it exists.
+		Sensors: b.readings,
 		Restart: func(r bmcstate.Reason) error { return b.restart(r) },
 	})
+	if err != nil {
+		return err
+	}
+	if b.console, err = b.newView(clientConsole); err != nil {
+		return err
+	}
+	b.web, err = b.newView(clientRedfish)
 	return err
+}
+
+// newView connects a client to the bus.
+func (b *BMC) newView(client string) (*busview.View, error) {
+	conn, err := b.plane.ConnectLocal(client, busview.CapRead, busview.CapRestart)
+	if err != nil {
+		return nil, err
+	}
+	return busview.NewView(busview.ViewConfig{Conn: conn, Domain: busDomain, Device: b.cfg.Board.ID})
 }
 
 // startState starts the state of the BMC.
@@ -342,20 +367,27 @@ func (b *BMC) describe(facts Facts) redfishbmc.Config {
 	c.Chassis = b.cfg.Host
 	c.Network = netView{b.settings, b.link}
 	c.Logs = b.logs
+	c.States = b.web
 	c.HTTPSPort = b.cfg.Ports.HTTPS
 	c.Log = func(msg string, args ...any) {
 		slog.Info(msg, append(args, slog.String(keys.Component, "redfish"))...)
 	}
 	if b.canRestart() {
-		c.Restart = func() { b.restartNow("redfish") }
+		c.Restart = func(account string) { b.askRestart(b.web, account, "redfish") }
 	}
 	return c
 }
 
-// restartNow restarts the BMC for a caller that expects no return. One that is
-// refused is logged.
-func (b *BMC) restartNow(source string) {
-	if err := b.restart(bmcstate.Reason{Text: "asked for by " + source}); err != nil {
+// askRestart asks for a restart of the BMC over the bus, for a caller that
+// expects no return. One that is refused is logged. A bus that does not answer
+// must not keep the BMC from the restart that repairs it.
+func (b *BMC) askRestart(v *busview.View, account, source string) {
+	err := v.Restart(context.Background(), account, source)
+	if err != nil && !busview.Refused(err) {
+		slog.Warn("restarting the BMC without the internal bus", "err", err)
+		err = b.restart(bmcstate.Reason{Text: "asked for by " + source, Actor: account})
+	}
+	if err != nil {
 		slog.Warn("restart refused", "err", err)
 		return
 	}
@@ -415,6 +447,12 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 	}
 	if b.states != nil {
 		add("state-bus", b.states.Run)
+	}
+	if b.console != nil {
+		add("console-bus", b.console.Run)
+	}
+	if b.web != nil {
+		add("redfish-bus", b.web.Run)
 	}
 	local, err := b.newShell(true)
 	if err != nil {

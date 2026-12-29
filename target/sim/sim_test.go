@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -286,6 +287,27 @@ func TestRedfishRoot(t *testing.T) {
 				t.Errorf("protocol %s, want HTTP/1.1 from a build without HTTP/2", proto)
 			}
 		})
+	}
+}
+
+// TestSensors reads a value that goes from its driver over the bus to Redfish.
+func TestSensors(t *testing.T) {
+	r := start(t, t.TempDir(), admin)
+	r.ready(t)
+	var code int
+	var body string
+	for range 50 {
+		code, body = r.do(t, http.MethodGet, "/redfish/v1/Chassis/1/Sensors/CPU_TEMP", testAdmin, testPassword, "")
+		if strings.Contains(body, `"Reading":48.5`) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if code != http.StatusOK || !strings.Contains(body, `"Reading":48.5`) || !strings.Contains(body, `"Health":"OK"`) {
+		t.Errorf("CPU_TEMP = %d %s", code, body)
+	}
+	if _, body := r.do(t, http.MethodGet, "/redfish/v1/Chassis/1", testAdmin, testPassword, ""); !strings.Contains(body, `"Health":"Warning"`) {
+		t.Errorf("a chassis with a sensor that cannot be read: %s", body)
 	}
 }
 

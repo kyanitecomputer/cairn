@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
+	"src.kyanite.computer/cairn/pkg/busview"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/core/telemetry"
 	"src.kyanite.computer/core/telemetry/keys"
+	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
 )
 
 // Chassis is a bmcdev.Chassis with a power state the test chooses.
@@ -49,6 +51,18 @@ func (c *Chassis) SetPower(on bool) error {
 	return nil
 }
 
+// States is a redfishbmc.States that the test fills in.
+type States struct {
+	State    *v1.BmcState
+	Measured []busview.Sensor
+}
+
+// BMC implements redfishbmc.States.
+func (s *States) BMC() *v1.BmcState { return s.State }
+
+// Sensors implements redfishbmc.States.
+func (s *States) Sensors() []busview.Sensor { return s.Measured }
+
 // Net is a redfishbmc.Network with fixed ports.
 type Net struct {
 	Host  string
@@ -66,6 +80,7 @@ type Board struct {
 	Chassis *Chassis
 	Net     *Net
 	Logs    *redfishbmc.Logbook
+	States  *States
 	// Restarts counts the calls of the restart function.
 	Restarts chan struct{}
 }
@@ -107,6 +122,7 @@ func New() *Board {
 			Fallback:   netip.MustParsePrefix("192.168.0.2/24"),
 		}}},
 		Logs:     logs,
+		States:   &States{},
 		Restarts: make(chan struct{}, 1),
 	}
 }
@@ -132,7 +148,8 @@ func (b *Board) Config() redfishbmc.Config {
 	cfg.Chassis = b.Chassis
 	cfg.Network = b.Net
 	cfg.Logs = b.Logs
-	cfg.Restart = func() {
+	cfg.States = b.States
+	cfg.Restart = func(string) {
 		select {
 		case b.Restarts <- struct{}{}:
 		default:

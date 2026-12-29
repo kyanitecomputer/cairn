@@ -20,6 +20,7 @@ one above it. Vein has the same split.
 |---|---|
 | `pkg/bmcdev` | The interface a board implements for its chassis, and the types it uses |
 | `pkg/bmccmd` | The console: prompt, `show`, `config` and `power`. A board adds its own commands |
+| `pkg/busview` | The internal bus: what the services publish, and the view of it that Redfish and the console have |
 | `pkg/config` | Typed configuration on top of core's store |
 | `pkg/redfishbmc` | The Redfish resources of a BMC, from data the board provides |
 | `pkg/redfishunit` | Accounts, certificates and the HTTPS service around them |
@@ -31,6 +32,11 @@ one above it. Vein has the same split.
   under `core/operator`, which contains a panic and restarts the service.
 - **Configuration is a struct.** Take the defaults, override fields, normalize. No
   functional options: they allocate, and they hide who owns the memory.
+- **Services talk over the internal bus.** Each one owns its state, and whoever shows it or asks
+  for an action does that over NATS (`core/mgmt`), each with only the rights it needs. So there is one
+  way for everything, and another BMC can use it later. A test keeps the clients from importing the
+  owners. What happens inside a service, such as a fan loop, does not depend on the bus, and the
+  BMC can still be restarted without it.
 - **Identity lives with the board.** Host name, addresses and drivers come from the
   target. `pkg/` has no hardware detail in it.
 

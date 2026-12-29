@@ -25,7 +25,7 @@ It is the management half of [Kyanite](https://github.com/kyanitecomputer).
 | Redfish over HTTPS | yes | yes, not yet tried on the board |
 | SSH | yes | yes |
 | Host power | shows the state | no |
-| Sensors | supply rails and the CPU fan | no |
+| Sensors | supply rails and the CPU fan, on the console and in Redfish | no |
 | Web UI | off by default, little more than signing in | no |
 | Firmware update over the network | no | no |
 

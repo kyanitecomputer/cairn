@@ -16,11 +16,12 @@ import (
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/buildinfo"
+	"src.kyanite.computer/cairn/pkg/busview"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/configcmd"
-	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/supervise"
+	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
 )
 
 // ErrNoConfig is returned by [Config.Normalize] for a configuration without
@@ -191,28 +192,71 @@ func TreeText(t supervise.Tree) string {
 }
 
 // Sensors returns the section that shows the measurements of the board.
-func Sensors(readings func() []sensor.Reading) Section {
+func Sensors(sensors func() []busview.Sensor) Section {
 	return Section{
 		Name: "sensors",
 		Help: "voltages, fans and temperatures",
-		Text: func() string { return SensorsText(readings()) },
+		Text: func() string { return SensorsText(sensors()) },
 	}
 }
 
 // SensorsText lists the readings, with the reason for those that failed.
-func SensorsText(readings []sensor.Reading) string {
-	lines := make([]string, len(readings))
-	for i, r := range readings {
-		value := r.Text()
-		if r.State == sensor.Unavailable {
-			value = "-"
+func SensorsText(sensors []busview.Sensor) string {
+	if len(sensors) == 0 {
+		return "nothing is known about the sensors"
+	}
+	lines := make([]string, len(sensors))
+	for i, s := range sensors {
+		value, verdict := "-", "unavailable"
+		if r := s.Reading; !r.GetUnavailable() {
+			digits := 0
+			if r.GetType() == v1.SensorType_SENSOR_TYPE_VOLTAGE {
+				digits = 3
+			}
+			value, verdict = fmt.Sprintf("%.*f %s", digits, r.GetValue(), r.GetUnit()), judged(r.GetHealth())
 		}
-		lines[i] = fmt.Sprintf("%-12s %10s  %s", r.Sensor.Name, value, r.State)
-		if r.Err != nil {
-			lines[i] += fmt.Sprintf(" (%v)", r.Err)
+		lines[i] = fmt.Sprintf("%-12s %10s  %s", s.Info.GetName(), value, verdict)
+		if why := s.Reading.GetReason(); why != "" {
+			lines[i] += " (" + why + ")"
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func judged(h v1.Health) string {
+	switch h {
+	case v1.Health_HEALTH_OK:
+		return "ok"
+	case v1.Health_HEALTH_WARNING:
+		return "warning"
+	case v1.Health_HEALTH_CRITICAL:
+		return "critical"
+	}
+	return "not judged"
+}
+
+// State returns the section that shows the state of the BMC, which is nil if it
+// is not known.
+func State(state func() *v1.BmcState) Section {
+	return Section{
+		Name: "state",
+		Help: "state of the BMC and what is wrong",
+		Text: func() string { return StateText(state()) },
+	}
+}
+
+// StateText renders the state of the BMC with its problems.
+func StateText(s *v1.BmcState) string {
+	if s == nil {
+		return "BMC:         unknown, the internal bus does not answer"
+	}
+	phase := strings.ToLower(strings.TrimPrefix(s.GetPhase().String(), "BMC_PHASE_"))
+	var out strings.Builder
+	fmt.Fprintf(&out, "BMC:         %s for %s", phase, time.Since(s.GetSince().AsTime()).Round(time.Second))
+	for _, p := range s.GetProblems() {
+		fmt.Fprintf(&out, "\n  %-10s %s: %s", p.GetPart(), judged(p.GetSeverity()), p.GetText())
+	}
+	return out.String()
 }
 
 // Power returns the power command, which drives the chassis.

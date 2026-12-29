@@ -134,6 +134,7 @@ func New(cfg Config) (*Sim, error) {
 		Identity: identity{},
 		Network:  network{fake.Net.Ports},
 		Host:     fake.Chassis,
+		Control:  simSensors(),
 		Ports: cairn.Ports{
 			HTTPS: port, Listen: s.listen,
 			NoRedirect: true, NoSSH: true,

@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmccmd"
-	"src.kyanite.computer/cairn/pkg/bmcstate"
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/supervise"
 )
@@ -26,11 +24,11 @@ func (b *BMC) newShell(local bool) (*console.Shell, error) {
 	cfg.Cfg, cfg.Persistent, cfg.Chassis = b.settings, b.kept, b.cfg.Host
 	cfg.Sections = []bmccmd.Section{
 		bmccmd.System(b.systemInfo),
-		{Name: "state", Help: "state of the BMC and what is wrong", Text: func() string { return stateText(b.bmc.Status()) }},
+		bmccmd.State(b.console.BMC),
 		bmccmd.Tree(func() supervise.Tree { return b.op.Tree() }),
 	}
 	if len(b.sensors) > 0 {
-		cfg.Sections = append(cfg.Sections, bmccmd.Sensors(b.readings))
+		cfg.Sections = append(cfg.Sections, bmccmd.Sensors(b.console.Sensors))
 	}
 	if b.feeder != nil {
 		cfg.Commands = append(cfg.Commands, b.watchdogCommand())
@@ -48,7 +46,11 @@ func (b *BMC) newShell(local bool) (*console.Shell, error) {
 		cfg.Commands = append(cfg.Commands, b.labCommands()...)
 	}
 	if b.canRestart() {
-		cfg.Reset = func() { b.restartNow("console") }
+		source := "ssh"
+		if local {
+			source = "serial console"
+		}
+		cfg.Reset = func() { b.askRestart(b.console, "console", source) }
 	}
 	return bmccmd.NewShell(cfg)
 }
@@ -105,18 +107,4 @@ func runShell(ctx context.Context, sh *console.Shell, tty io.ReadWriter) error {
 		<-ctx.Done() // the input has ended, a new shell would end as well
 		return ctx.Err()
 	}
-}
-
-// stateText renders the state of the BMC.
-func stateText(st bmcstate.Status) string {
-	var out strings.Builder
-	fmt.Fprintf(&out, "BMC:         %s for %s", st.State, time.Since(st.Since).Round(time.Second))
-	for _, p := range st.Problems {
-		word := "warning"
-		if p.Critical {
-			word = "critical"
-		}
-		fmt.Fprintf(&out, "\n  %-10s %s: %s", p.Part, word, p.Text)
-	}
-	return out.String()
 }
