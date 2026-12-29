@@ -36,6 +36,9 @@ type Config struct {
 	// Host is what the power command shows and switches. Without one there is
 	// no such command.
 	Host Host
+	// Indicators is what the identify command switches. Without them there is
+	// no such command.
+	Indicators Indicators
 	// Actor is who uses this console and Source the way to it, such as "ssh".
 	// Both are for the log.
 	Actor, Source string
@@ -77,6 +80,9 @@ func NewShell(cfg Config) (*console.Shell, error) {
 	}
 	if cfg.Host != nil {
 		cmds = append(cmds, Power(cfg.Host, cfg.Actor, cfg.Source))
+	}
+	if cfg.Indicators != nil {
+		cmds = append(cmds, Identify(cfg.Indicators, cfg.Actor, cfg.Source))
 	}
 	return console.New(console.Config{
 		Prompt:   "cairn# ",

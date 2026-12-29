@@ -23,6 +23,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/redfish/auth"
+	"src.kyanite.computer/redfish/gen"
 )
 
 // simDefaults is the factory configuration of the MJ11-EC1 BMC, with the MAC
@@ -128,13 +129,14 @@ func New(cfg Config) (*Sim, error) {
 	s := &Sim{cfg: cfg, certs: certStore{dir: cfg.CacheDir}, ready: make(chan struct{})}
 	fake := redfishtest.New()
 	board := cairn.Config{
-		Board:    cairn.Board{ID: "sim", Manufacturer: "Gigabyte", Model: "MJ11-EC1 (simulated)"},
-		Defaults: simDefaults,
-		Platform: (*platform)(s),
-		Identity: identity{},
-		Network:  network{fake.Net.Ports},
-		Host:     cairn.Host{Lines: &host{}},
-		Control:  simSensors(),
+		Board:      cairn.Board{ID: "sim", Manufacturer: "Gigabyte", Model: "MJ11-EC1 (simulated)", Chassis: gen.ChassisTypeRackMount},
+		Defaults:   simDefaults,
+		Platform:   (*platform)(s),
+		Identity:   identity{},
+		Network:    network{fake.Net.Ports},
+		Host:       cairn.Host{Lines: &host{}},
+		Control:    simSensors(),
+		Indicators: lights{},
 		Ports: cairn.Ports{
 			HTTPS: port, Listen: s.listen,
 			NoRedirect: true, NoSSH: true,

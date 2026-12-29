@@ -45,6 +45,9 @@ type PublisherConfig struct {
 	// was accepted or refused. Nil refuses all.
 	Power   func(context.Context, bmcdev.PowerRequest) error
 	Restart func(bmcstate.Reason) error
+	// Location switches the location LED for an account that came in over
+	// source. Nil refuses it.
+	Location func(on bool, account, source string) error
 	// Repeat is how often everything is published without a change, and Look
 	// how often the sensors are looked at.
 	Repeat, Look time.Duration
@@ -77,6 +80,9 @@ func (c *PublisherConfig) Normalize() error {
 	if c.Restart == nil {
 		c.Restart = func(bmcstate.Reason) error { return errors.ErrUnsupported }
 	}
+	if c.Location == nil {
+		c.Location = func(bool, string, string) error { return ErrNoLocation }
+	}
 	if c.Log == nil {
 		c.Log = slog.Default()
 	}
@@ -94,7 +100,9 @@ type Publisher struct {
 	bmc             *v1.BmcState  // nil until SetBMC
 	host            *v1.HostState // nil without a host
 	panel           v1.PanelButtons
-	bmcNew, hostNew bool // not published yet
+	led             *v1.IndicatorState // nil without a location LED
+	bmcNew, hostNew bool               // not published yet
+	ledNew          bool
 	judged          map[string]sensor.State
 	failed          bool // whether the last publish failed, to log it once
 }
@@ -153,6 +161,14 @@ func (p *Publisher) SetPanel(b v1.PanelButtons) {
 	p.poke()
 }
 
+// SetLocation takes whether the location LED is lit, like [Publisher.SetBMC].
+func (p *Publisher) SetLocation(on bool) {
+	p.mu.Lock()
+	p.led, p.ledNew = &v1.IndicatorState{LocationActive: on}, true
+	p.mu.Unlock()
+	p.poke()
+}
+
 func (p *Publisher) poke() {
 	select {
 	case p.wake <- struct{}{}:
@@ -163,7 +179,7 @@ func (p *Publisher) poke() {
 // Run publishes and answers until ctx ends.
 func (p *Publisher) Run(ctx context.Context) error {
 	for subject, answer := range map[string]func(context.Context, []byte) *nats.Msg{
-		subjectGet: p.snapshot, subjectPower: p.power, subjectRestart: p.restart,
+		subjectGet: p.snapshot, subjectPower: p.power, subjectRestart: p.restart, subjectLocation: p.location,
 	} {
 		sub, err := p.cfg.Conn.Subscribe(p.cfg.prefix+subject, func(m *nats.Msg) {
 			ctx, cancel := context.WithTimeout(ctx, answerTime)
@@ -202,9 +218,9 @@ type message interface{ MarshalVT() ([]byte, error) }
 // publish sends what changed, or everything.
 func (p *Publisher) publish(ctx context.Context, all bool) {
 	p.mu.Lock()
-	bmc, host := p.bmc, p.host
-	bmcNew, hostNew := p.bmcNew || all, p.hostNew || all
-	p.bmcNew, p.hostNew = false, false
+	bmc, host, led := p.bmc, p.host, p.led
+	bmcNew, hostNew, ledNew := p.bmcNew || all, p.hostNew || all, p.ledNew || all
+	p.bmcNew, p.hostNew, p.ledNew = false, false, false
 	p.mu.Unlock()
 
 	var errs []error
@@ -213,6 +229,9 @@ func (p *Publisher) publish(ctx context.Context, all bool) {
 	}
 	if host != nil && hostNew {
 		errs = append(errs, p.send(subjectHost, host))
+	}
+	if led != nil && ledNew {
+		errs = append(errs, p.send(subjectLED, led))
 	}
 	for _, r := range p.cfg.Sensors() {
 		if was, ok := p.judged[r.Sensor.ID]; ok && was == r.State && !all {
@@ -251,7 +270,7 @@ func reply(m message) *nats.Msg {
 
 func (p *Publisher) snapshot(context.Context, []byte) *nats.Msg {
 	p.mu.Lock()
-	s := &v1.BmcSnapshot{Bmc: p.bmc, Host: p.host}
+	s := &v1.BmcSnapshot{Bmc: p.bmc, Host: p.host, Indicators: p.led}
 	p.mu.Unlock()
 	for _, r := range p.cfg.Sensors() {
 		s.Sensors = append(s.Sensors, p.reading(r))
@@ -290,6 +309,17 @@ func (p *Publisher) restart(_ context.Context, data []byte) *nats.Msg {
 		return refuse(err)
 	}
 	return reply(&v1.BmcRestartResponse{})
+}
+
+func (p *Publisher) location(_ context.Context, data []byte) *nats.Msg {
+	var r v1.SetLocationIndicatorRequest
+	if err := r.UnmarshalVT(data); err != nil {
+		return refuse(err)
+	}
+	if err := p.cfg.Location(r.GetActive(), r.GetRequester().GetAccount(), r.GetRequester().GetSource()); err != nil {
+		return refuse(err)
+	}
+	return reply(&v1.IndicatorState{LocationActive: r.GetActive()})
 }
 
 func (p *Publisher) reading(r sensor.Reading) *v1.SensorReading {

@@ -58,6 +58,30 @@ func readOnly(patch any) error {
 	}
 }
 
+// location is the state of the location LED, nil without one.
+func (p *provider) location() *bool {
+	if i := p.cfg.States.Indicators(); i != nil {
+		return new(i.GetLocationActive())
+	}
+	return nil
+}
+
+// setLocation carries out a PATCH of the location LED. on is its field in patch. If
+// anything else is in there, which nothing can change, all of it is refused.
+func (p *provider) setLocation(ctx context.Context, patch any, on **bool) (*bool, error) {
+	want := *on
+	if want != nil && p.location() != nil {
+		*on = nil
+	}
+	if err := readOnly(patch); err != nil || *on != nil || want == nil {
+		return nil, err
+	}
+	if err := p.cfg.States.SetLocation(ctx, *want, actor(ctx), "redfish"); err != nil {
+		return nil, &server.Error{Status: http.StatusInternalServerError, MessageID: odata.MsgInternalError, Message: "The location LED was not switched: " + err.Error()}
+	}
+	return want, nil
+}
+
 // actor names the account of a request, for the log.
 func actor(ctx context.Context) string {
 	if p, ok := auth.PrincipalFrom(ctx); ok {
@@ -120,18 +144,21 @@ func (p *provider) GetChassis(_ context.Context, prm server.Params) (*gen.Chassi
 	id := p.cfg.Identity
 	base := "/redfish/v1/Chassis/" + chassisID
 	return &gen.Chassis{
-		Id:                 chassisID,
-		Name:               "Chassis",
-		ChassisType:        p.cfg.ChassisType,
-		Manufacturer:       id.Manufacturer,
-		Model:              id.Model,
-		PartNumber:         id.PartNumber,
-		SerialNumber:       id.SerialNumber,
-		AssetTag:           id.AssetTag,
-		PowerState:         p.power(),
-		Status:             p.chassisStatus(),
-		ThermalSubsystem:   odata.Link(base + "/ThermalSubsystem"),
-		PowerSubsystem:     odata.Link(base + "/PowerSubsystem"),
+		Id:               chassisID,
+		Name:             "Chassis",
+		ChassisType:      p.cfg.ChassisType,
+		Manufacturer:     id.Manufacturer,
+		Model:            id.Model,
+		PartNumber:       id.PartNumber,
+		SerialNumber:     id.SerialNumber,
+		AssetTag:         id.AssetTag,
+		PowerState:       p.power(),
+		Status:           p.chassisStatus(),
+		ThermalSubsystem: odata.Link(base + "/ThermalSubsystem"),
+		PowerSubsystem:   odata.Link(base + "/PowerSubsystem"),
+
+		LocationIndicatorActive: p.location(),
+
 		Sensors:            odata.Link(base + "/Sensors"),
 		Controls:           odata.Link(base + "/Controls"),
 		EnvironmentMetrics: odata.Link(base + "/EnvironmentMetrics"),
@@ -143,10 +170,18 @@ func (p *provider) GetChassis(_ context.Context, prm server.Params) (*gen.Chassi
 }
 
 func (p *provider) PatchChassis(ctx context.Context, prm server.Params, patch *gen.ChassisPatch) (*gen.Chassis, error) {
-	if err := readOnly(patch); err != nil {
+	c, err := p.GetChassis(ctx, prm)
+	if c == nil || err != nil {
 		return nil, err
 	}
-	return p.GetChassis(ctx, prm)
+	on, err := p.setLocation(ctx, patch, &patch.LocationIndicatorActive)
+	if err != nil {
+		return nil, err
+	}
+	if on != nil {
+		c.LocationIndicatorActive = on // The bus may tell it a moment later.
+	}
+	return c, nil
 }
 
 const (
@@ -219,6 +254,9 @@ func (p *provider) GetComputerSystem(_ context.Context, prm server.Params) (*gen
 		SerialNumber: id.SerialNumber,
 		AssetTag:     id.AssetTag,
 		PowerState:   p.power(),
+
+		LocationIndicatorActive: p.location(),
+
 		Links: &gen.ComputerSystemLinks{
 			Chassis:   []odata.Link{"/redfish/v1/Chassis/" + chassisID},
 			ManagedBy: []odata.Link{managerLink},
@@ -239,10 +277,18 @@ func (p *provider) GetComputerSystem(_ context.Context, prm server.Params) (*gen
 }
 
 func (p *provider) PatchComputerSystem(ctx context.Context, prm server.Params, patch *gen.ComputerSystemPatch) (*gen.ComputerSystem, error) {
-	if err := readOnly(patch); err != nil {
+	s, err := p.GetComputerSystem(ctx, prm)
+	if s == nil || err != nil {
 		return nil, err
 	}
-	return p.GetComputerSystem(ctx, prm)
+	on, err := p.setLocation(ctx, patch, &patch.LocationIndicatorActive)
+	if err != nil {
+		return nil, err
+	}
+	if on != nil {
+		s.LocationIndicatorActive = on
+	}
+	return s, nil
 }
 
 // resets are the reset types of a system, in the order that they are offered.

@@ -19,7 +19,7 @@ import (
 func TestClientsUseTheBus(t *testing.T) {
 	const pkg = "src.kyanite.computer/cairn/pkg/"
 	clients := []string{"bmccmd", "configcmd", "panel", "redfishbmc", "redfishunit", "usercmd"}
-	owners := []string{pkg + "bmcstate", pkg + "control", pkg + "hostpower", pkg + "sensor"}
+	owners := []string{pkg + "bmcstate", pkg + "control", pkg + "hostpower", pkg + "indicator", pkg + "sensor"}
 	for _, client := range clients {
 		files, err := filepath.Glob(filepath.Join("pkg", client, "*.go"))
 		if err != nil || len(files) == 0 {

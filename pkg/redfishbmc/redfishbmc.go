@@ -155,15 +155,24 @@ type States interface {
 	// Host returns nil if the state is not known.
 	Host() *v1.HostState
 	Sensors() []busview.Sensor
+	// Indicators returns nil if the BMC has no location LED.
+	Indicators() *v1.IndicatorState
 	// RequestPower returns once the request was accepted or refused.
 	RequestPower(ctx context.Context, r bmcdev.PowerRequest) error
+	// SetLocation switches the location LED.
+	SetLocation(ctx context.Context, on bool, account, source string) error
 }
 
 type noStates struct{}
 
-func (noStates) BMC() *v1.BmcState         { return nil }
-func (noStates) Host() *v1.HostState       { return nil }
-func (noStates) Sensors() []busview.Sensor { return nil }
+func (noStates) BMC() *v1.BmcState              { return nil }
+func (noStates) Host() *v1.HostState            { return nil }
+func (noStates) Sensors() []busview.Sensor      { return nil }
+func (noStates) Indicators() *v1.IndicatorState { return nil }
+
+func (noStates) SetLocation(context.Context, bool, string, string) error {
+	return busview.ErrNoLocation
+}
 
 func (noStates) RequestPower(context.Context, bmcdev.PowerRequest) error {
 	return bmcdev.ErrPowerUnsupported

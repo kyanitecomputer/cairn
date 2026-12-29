@@ -17,8 +17,10 @@ import (
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/platform/ast2500"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlines"
+	"src.kyanite.computer/cairn/platform/ast2500/indicators"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sensors"
+	"src.kyanite.computer/redfish/gen"
 )
 
 const (
@@ -44,9 +46,7 @@ func main() {
 		OpenBridges: openBridges,
 	})
 	cairn.Main(cairn.Config{
-		// The enclosure is a rack mount one, but that makes the OCP Baseline
-		// profile ask for a health and an indicator LED, which are missing yet.
-		Board: cairn.Board{ID: "gigabyte-mj11-ec1-bmc", Manufacturer: "Gigabyte", Model: "MJ11-EC1"},
+		Board: cairn.Board{ID: "gigabyte-mj11-ec1-bmc", Manufacturer: "Gigabyte", Model: "MJ11-EC1", Chassis: gen.ChassisTypeRackMount},
 		Defaults: config.Defaults{
 			Hostname:       "mj11-ec1-bmc",
 			MgmtIP:         netip.MustParsePrefix("192.168.0.2/24"),
@@ -60,5 +60,9 @@ func main() {
 		Network:  soc.Network(ast2500.NetworkConfig{NCSI: true}),
 		Host:     cairn.Host{Lines: soc.Host(hostWiring())},
 		Control:  sensors.Groups(),
+		Indicators: soc.Indicators(indicators.Config{
+			Heartbeat: 48, Location: 49, Power: 50, Fault: 51, // G0 to G3
+			Button: 134, // Q6
+		}),
 	})
 }

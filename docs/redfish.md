@@ -54,6 +54,12 @@ The answer comes when the request was accepted. How it ends is in `PowerState` a
 another action runs, the answer is 503, except for a `ForceOff` during a shutdown. It is 409 if the
 action needs a host that is on.
 
+## Finding the machine
+
+`LocationIndicatorActive` of the chassis and of the system is the location LED. It can be changed, and
+so can the button at the LED and `identify` on the console. The property is only there if the board has
+the LED. It is off after a restart of the BMC.
+
 ## Sensors and health
 
 Every sensor of the board is in the `Sensors` of the chassis, with its limits, and every fan with a

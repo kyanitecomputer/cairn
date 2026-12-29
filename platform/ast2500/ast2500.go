@@ -31,9 +31,11 @@ import (
 	"src.kyanite.computer/cairn"
 	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/pkg/hostpower"
+	"src.kyanite.computer/cairn/pkg/indicator"
 	"src.kyanite.computer/cairn/platform/ast2500/chipid"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlines"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlink"
+	"src.kyanite.computer/cairn/platform/ast2500/indicators"
 	"src.kyanite.computer/cairn/platform/ast2500/measure"
 	"src.kyanite.computer/cairn/platform/internal/chip"
 	"src.kyanite.computer/cairn/platform/internal/flashidle"
@@ -154,6 +156,17 @@ func (s *SoC) Measure(sensors []control.Sensor) (control.Driver, error) {
 
 // Host returns the lines to the host.
 func (s *SoC) Host(cfg hostlines.Config) cairn.HostLines { return &hostLines{soc: s, cfg: cfg} }
+
+// Indicators returns the LEDs and the location button.
+func (s *SoC) Indicators(cfg indicators.Config) cairn.Indicators { return leds{s, cfg} }
+
+type leds struct {
+	soc *SoC
+	cfg indicators.Config
+}
+
+// Open implements [cairn.Indicators].
+func (l leds) Open() (indicator.Driver, error) { return indicators.Open(l.cfg, l.soc.gpios) }
 
 type hostLines struct {
 	soc    *SoC

@@ -34,14 +34,7 @@ func health(h v1.Health) gen.ResourceHealth {
 func (p *provider) managerStatus() *gen.ResourceStatus {
 	s := enabled()
 	bmc := p.cfg.States.BMC()
-	if bmc == nil {
-		return s
-	}
-	worst := v1.Health_HEALTH_OK
-	for _, pr := range bmc.GetProblems() {
-		worst = max(worst, pr.GetSeverity())
-	}
-	s.Health = health(worst)
+	s.Health = health(busview.BMCHealth(bmc))
 	switch bmc.GetPhase() {
 	case v1.BmcPhase_BMC_PHASE_STARTING:
 		s.State = gen.ResourceStateStarting
@@ -51,19 +44,10 @@ func (p *provider) managerStatus() *gen.ResourceStatus {
 	return s
 }
 
-// chassisStatus has the health of the worst sensor. One that cannot be read may
-// hide anything, so it counts as a warning.
+// chassisStatus has the health of the worst sensor.
 func (p *provider) chassisStatus() *gen.ResourceStatus {
-	worst := v1.Health_HEALTH_UNSPECIFIED
-	for _, s := range p.cfg.States.Sensors() {
-		h := max(s.Reading.GetHealth(), v1.Health_HEALTH_OK)
-		if s.Reading.GetUnavailable() {
-			h = v1.Health_HEALTH_WARNING
-		}
-		worst = max(worst, h)
-	}
 	s := enabled()
-	s.Health = health(worst)
+	s.Health = health(busview.SensorHealth(p.cfg.States.Sensors()))
 	return s
 }
 
