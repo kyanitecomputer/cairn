@@ -18,8 +18,7 @@
 // makes writable is refused with PropertyNotWritable. One that has only
 // properties the redfish library does not know as writable changes nothing and
 // is not refused, as the library drops them before this package sees them.
-// Actions that need hardware drivers (host power) are offered only when the
-// target says it can perform them.
+// The reset types of the system are those that the state of the host lists.
 package redfishbmc
 
 import (
@@ -148,18 +147,27 @@ type Logs interface {
 	Persistent() bool
 }
 
-// States is the last known state of the BMC and its sensors, as a
+// States is the last known state of the BMC, its host and its sensors, as a
 // [busview.View] has it.
 type States interface {
 	// BMC returns nil if the state is not known.
 	BMC() *v1.BmcState
+	// Host returns nil if the state is not known.
+	Host() *v1.HostState
 	Sensors() []busview.Sensor
+	// RequestPower returns once the request was accepted or refused.
+	RequestPower(ctx context.Context, r bmcdev.PowerRequest) error
 }
 
 type noStates struct{}
 
 func (noStates) BMC() *v1.BmcState         { return nil }
+func (noStates) Host() *v1.HostState       { return nil }
 func (noStates) Sensors() []busview.Sensor { return nil }
+
+func (noStates) RequestPower(context.Context, bmcdev.PowerRequest) error {
+	return bmcdev.ErrPowerUnsupported
+}
 
 // Config describes the platform to the Redfish resources.
 type Config struct {
@@ -168,18 +176,15 @@ type Config struct {
 	// Sessions keeps the sessions, for a BMC whose other surfaces have some
 	// too. Nil means the handler has its own.
 	Sessions auth.SessionStore
-	// Chassis is the host. Nil is a BMC without one, which has no
+	// Host says whether the BMC has a host. Without one there is no
 	// ComputerSystem.
-	Chassis bmcdev.Chassis
-	// PowerControl offers ComputerSystem.Reset, which drives Chassis. A
-	// target turns it on when its driver does what it says.
-	PowerControl bool
+	Host bool
 	// Network supplies the management network; nil serves no interfaces.
 	Network Network
 	// Logs supplies the log; nil serves an empty one.
 	Logs Logs
-	// States is what the services of the BMC tell about themselves. Nil
-	// knows nothing: no sensors and no health.
+	// States is what the services of the BMC tell about themselves, and the
+	// way to ask for something. Nil knows nothing: no sensors and no health.
 	States States
 	// Restart restarts the BMC for Manager.Reset, after the response was
 	// sent, for the account that asked. It does not return unless the
@@ -316,9 +321,7 @@ func (h *Handler) register() {
 	gen.RegisterChassis(m, p)
 	gen.RegisterComputerSystemCollection(m, p)
 	gen.RegisterComputerSystem(m, p)
-	if h.cfg.PowerControl {
-		gen.RegisterResetComputerSystem(m, p)
-	}
+	gen.RegisterResetComputerSystem(m, p)
 	gen.RegisterManagerCollection(m, p)
 	gen.RegisterManager(m, p)
 	if h.cfg.Restart != nil {

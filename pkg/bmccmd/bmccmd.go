@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/busview"
 	"src.kyanite.computer/cairn/pkg/config"
@@ -34,9 +33,12 @@ type Config struct {
 	Cfg *config.Manager
 	// Persistent says whether a saved configuration survives a restart.
 	Persistent bool
-	// Chassis is what the power command drives. Without one there is no such
-	// command.
-	Chassis bmcdev.Chassis
+	// Host is what the power command shows and switches. Without one there is
+	// no such command.
+	Host Host
+	// Actor is who uses this console and Source the way to it, such as "ssh".
+	// Both are for the log.
+	Actor, Source string
 	// Sections are the topics of the show command, in the order that its
 	// help lists them.
 	Sections []Section
@@ -73,8 +75,8 @@ func NewShell(cfg Config) (*console.Shell, error) {
 		Show(cfg.Sections...),
 		configcmd.Command(cfg.Cfg.NewEditor(), configcmd.Options{Persistent: cfg.Persistent}),
 	}
-	if cfg.Chassis != nil {
-		cmds = append(cmds, Power(cfg.Chassis))
+	if cfg.Host != nil {
+		cmds = append(cmds, Power(cfg.Host, cfg.Actor, cfg.Source))
 	}
 	return console.New(console.Config{
 		Prompt:   "cairn# ",
@@ -130,7 +132,9 @@ func Show(sections ...Section) console.Command {
 // SystemInfo is what the system section tells of the BMC.
 type SystemInfo struct {
 	Hostname string
-	Chassis  bmcdev.Chassis
+	Model    string
+	// Host is the power of the host, empty without one.
+	Host string
 	// Boot says which boot this is and why the BMC started.
 	Boot string
 	// Start is when the BMC started, for the uptime.
@@ -139,7 +143,7 @@ type SystemInfo struct {
 	CPUIdle func() time.Duration
 }
 
-// System returns the section that shows the system: name, chassis, boot,
+// System returns the section that shows the system: name, board, host, boot,
 // uptime and memory. info is called when the section is shown.
 func System(info func() SystemInfo) Section {
 	return Section{
@@ -156,8 +160,9 @@ func SystemText(i SystemInfo) string {
 	runtime.ReadMemStats(&ms)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hostname:    %s\n", i.Hostname)
-	if i.Chassis != nil {
-		fmt.Fprintf(&b, "Chassis:     %s (power %s)\n", i.Chassis.Model(), i.Chassis.Power())
+	fmt.Fprintf(&b, "Board:       %s\n", i.Model)
+	if i.Host != "" {
+		fmt.Fprintf(&b, "Host power:  %s\n", i.Host)
 	}
 	fmt.Fprintf(&b, "Firmware:    cairn %s\n", buildinfo.Version())
 	if i.Boot != "" {
@@ -257,40 +262,4 @@ func StateText(s *v1.BmcState) string {
 		fmt.Fprintf(&out, "\n  %-10s %s: %s", p.GetPart(), judged(p.GetSeverity()), p.GetText())
 	}
 	return out.String()
-}
-
-// Power returns the power command, which drives the chassis.
-func Power(chassis bmcdev.Chassis) console.Command {
-	const usage = "usage: power on|off|status"
-	return console.Command{
-		Name: "power",
-		Help: "power on|off|status — host chassis power control",
-		Complete: func(prev []string, _ string) []string {
-			if len(prev) == 0 {
-				return []string{"on", "off", "status"}
-			}
-			return nil
-		},
-		Run: func(args []string) (string, error) {
-			if len(args) != 1 {
-				return usage, nil
-			}
-			switch args[0] {
-			case "status":
-				return fmt.Sprintf("chassis power: %s", chassis.Power()), nil
-			case "on":
-				if err := chassis.SetPower(true); err != nil {
-					return "", err
-				}
-				return "chassis power on requested", nil
-			case "off":
-				if err := chassis.SetPower(false); err != nil {
-					return "", err
-				}
-				return "chassis power off requested", nil
-			default:
-				return usage, nil
-			}
-		},
-	}
 }

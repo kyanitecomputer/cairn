@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -20,6 +22,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
 	"src.kyanite.computer/core/passhash"
 	"src.kyanite.computer/redfish/auth"
+	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
 )
 
 const password = "correct horse battery"
@@ -169,19 +172,18 @@ func TestEthernetInterfaceClaims(t *testing.T) {
 func TestPower(t *testing.T) {
 	tests := []struct {
 		name  string
-		power bmcdev.PowerState
+		power v1.PowerState
 		want  any
 	}{
-		{"unknown", bmcdev.PowerUnknown, nil},
-		{"on", bmcdev.PowerOn, "On"},
-		{"off", bmcdev.PowerOff, "Off"},
+		{"unknown", v1.PowerState_POWER_STATE_UNSPECIFIED, nil},
+		{"on", v1.PowerState_POWER_STATE_ON, "On"},
+		{"off", v1.PowerState_POWER_STATE_OFF, "Off"},
+		{"on its way", v1.PowerState_POWER_STATE_POWERING_ON, "PoweringOn"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newRig(t, nil)
-			if tt.power != bmcdev.PowerUnknown {
-				_ = r.board.Chassis.SetPower(tt.power == bmcdev.PowerOn)
-			}
+			r.board.States.SetHost(tt.power)
 			for _, p := range []string{"/redfish/v1/Systems/1", "/redfish/v1/Chassis/1"} {
 				if got := r.get(t, "reader", p)["PowerState"]; got != tt.want {
 					t.Errorf("%s PowerState = %v, want %v", p, got, tt.want)
@@ -194,39 +196,75 @@ func TestPower(t *testing.T) {
 	}
 }
 
-func TestSystemReset(t *testing.T) {
-	const reset = "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset"
-	t.Run("not offered without power control", func(t *testing.T) {
-		r := newRig(t, nil)
-		if w := r.do("admin", "POST", reset, `{"ResetType":"On"}`); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
-			t.Errorf("Reset = %d, want it not to exist", w.Code)
-		}
-		if _, ok := r.get(t, "admin", "/redfish/v1/Systems/1")["Actions"]; ok {
-			t.Error("the system advertises an action it does not offer")
-		}
-	})
-	tests := []struct {
-		name, body string
-		code       int
-		sets       []bool
-	}{
-		{"on", `{"ResetType":"On"}`, 204, []bool{true}},
-		{"force on", `{"ResetType":"ForceOn"}`, 204, []bool{true}},
-		{"force off", `{"ResetType":"ForceOff"}`, 204, []bool{false}},
-		{"a shutdown by the host is not offered", `{"ResetType":"GracefulShutdown"}`, 400, nil},
-		{"a restart is not offered", `{"ResetType":"PowerCycle"}`, 400, nil},
-		{"unknown type", `{"ResetType":"Dance"}`, 400, nil},
+const systemReset = "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset"
+
+// TestResetsOffered: the system offers what its host can do, which may be
+// nothing.
+func TestResetsOffered(t *testing.T) {
+	r := newRig(t, nil)
+	r.board.States.SetHost(v1.PowerState_POWER_STATE_ON)
+	if a, ok := r.get(t, "admin", "/redfish/v1/Systems/1")["Actions"]; ok {
+		t.Errorf("a host that can only be watched offers %v", a)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := newRig(t, func(c *redfishbmc.Config) { c.PowerControl = true })
-			if w := r.do("admin", "POST", reset, tt.body); w.Code != tt.code {
-				t.Fatalf("Reset = %d, want %d: %s", w.Code, tt.code, w.Body)
-			}
-			if got := r.board.Chassis.Sets; len(got) != len(tt.sets) || len(got) == 1 && got[0] != tt.sets[0] {
-				t.Errorf("SetPower calls = %v, want %v", got, tt.sets)
-			}
-		})
+	r.board.States.SetHost(v1.PowerState_POWER_STATE_ON, v1.ResetType_RESET_TYPE_NMI, v1.ResetType_RESET_TYPE_ON, v1.ResetType_RESET_TYPE_FORCE_RESTART)
+	reset := object(t, object(t, r.get(t, "admin", "/redfish/v1/Systems/1"), "Actions"), "#ComputerSystem.Reset")
+	if got := reset["ResetType@Redfish.AllowableValues"]; reset["target"] != systemReset || !reflect.DeepEqual(got, []any{"On", "ForceRestart", "Nmi"}) {
+		t.Errorf("Reset = %v", reset)
+	}
+}
+
+func TestSystemReset(t *testing.T) {
+	for body, want := range map[string]struct {
+		code   int
+		action bmcdev.PowerAction // 0 if nothing is asked for
+	}{
+		`{"ResetType":"On"}`:               {204, bmcdev.ActionOn},
+		`{"ResetType":"GracefulShutdown"}`: {204, bmcdev.ActionGracefulOff},
+		`{"ResetType":"ForceOff"}`:         {204, bmcdev.ActionForceOff},
+		`{"ResetType":"ForceRestart"}`:     {204, bmcdev.ActionReset},
+		`{"ResetType":"PowerCycle"}`:       {204, bmcdev.ActionCycle},
+		`{"ResetType":"Nmi"}`:              {204, bmcdev.ActionNMI},
+		`{"ResetType":"PushPowerButton"}`:  {400, 0},
+		`{"ResetType":"Dance"}`:            {400, 0},
+		`{}`:                               {400, 0},
+	} {
+		r := newRig(t, nil)
+		if w := r.do("oper", "POST", systemReset, body); w.Code != want.code {
+			t.Errorf("%s = %d, want %d: %s", body, w.Code, want.code, w.Body)
+		}
+		var asked []bmcdev.PowerRequest
+		if want.action != 0 {
+			asked = []bmcdev.PowerRequest{{Action: want.action, Actor: "oper", Source: "redfish"}}
+		}
+		if got := r.board.States.Asked(); !slices.Equal(got, asked) {
+			t.Errorf("%s asked for %v, want %v", body, got, asked)
+		}
+	}
+	r := newRig(t, nil)
+	if w := r.do("reader", "POST", systemReset, `{"ResetType":"ForceOff"}`); w.Code != http.StatusForbidden || r.board.States.Asked() != nil {
+		t.Errorf("a reader switched the host: %d", w.Code)
+	}
+}
+
+func TestSystemResetRefused(t *testing.T) {
+	for err, want := range map[error]struct {
+		code    int
+		message string
+	}{
+		bmcdev.ErrPowerUnsupported: {400, "ActionParameterValueFormatError"},
+		bmcdev.ErrPowerState:       {409, "ResourceInStandby"},
+		bmcdev.ErrPowerBusy:        {503, "ServiceTemporarilyUnavailable"},
+		errors.New("stuck"):        {500, "InternalError"},
+	} {
+		r := newRig(t, nil)
+		r.board.States.Refuse(err)
+		w := r.do("admin", "POST", systemReset, `{"ResetType":"ForceRestart"}`)
+		if w.Code != want.code || !strings.Contains(w.Body.String(), want.message) {
+			t.Errorf("%v: %d %s", err, w.Code, w.Body)
+		}
+		if again := w.Header().Get("Retry-After"); (again != "") != (want.code == 503) {
+			t.Errorf("%v: Retry-After %q", err, again)
+		}
 	}
 }
 
@@ -422,7 +460,7 @@ func TestManagerResetNotOffered(t *testing.T) {
 }
 
 func TestNoHostNoSystem(t *testing.T) {
-	r := newRig(t, func(c *redfishbmc.Config) { c.Chassis = nil })
+	r := newRig(t, func(c *redfishbmc.Config) { c.Host = false })
 	if m := r.get(t, "admin", "/redfish/v1/Systems")["Members"].([]any); len(m) != 0 {
 		t.Errorf("systems of a BMC without a host: %v", m)
 	}

@@ -2,7 +2,7 @@
 
 `target/sim` runs Cairn on Linux. It is a board like the others, with a config for the
 package `cairn`. Its parts are fake (`pkg/redfishbmc/redfishtest`): an identity, a DHCP lease,
-and a chassis whose power you set with `power on|off`. SSH is off. Use it to develop what
+and a host that does what its power button says, see `power`. SSH is off. Use it to develop what
 sits on top of the BMC, such as a Redfish client or the web UI.
 
 ```sh

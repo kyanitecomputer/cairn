@@ -25,9 +25,9 @@ import (
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmccmd"
-	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/control"
+	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/cfgstore"
@@ -58,7 +58,7 @@ type Config struct {
 	// serial console.
 	Network Network
 	// Host is the computer that the BMC manages.
-	Host bmcdev.Chassis
+	Host Host
 	// Control has the sensors, in groups. The platform has to be a
 	// [Measurer] for them.
 	Control []Control
@@ -96,6 +96,22 @@ type Board struct {
 	Manufacturer, Model string
 	// Chassis is the form of the enclosure. The default is Other.
 	Chassis gen.ChassisType
+}
+
+// Host is the computer that the BMC manages.
+type Host struct {
+	// Lines is the wiring to it. Without it the BMC has no host.
+	Lines HostLines
+	// Timing is filled from [hostpower.DefaultTiming] where it is zero.
+	Timing hostpower.Timing
+}
+
+// HostLines is the wiring to the host. It may also have [Services], [Commands]
+// and [Sections].
+type HostLines interface {
+	// Open sets up the lines without an effect on the host. If only a part of
+	// them works, it returns the driver of that part and the error.
+	Open() (hostpower.Driver, error)
 }
 
 // Control is a group of sensors that are read one after the other. A slow one,

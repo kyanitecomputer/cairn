@@ -44,7 +44,7 @@ func main() {
 		Store:    soc.Flash(ast2500.FlashMap{Chip: 64 << 20, Firmware: 16 << 20, Store: 2 << 20}),
 		Identity: eeprom.New(soc.EEPROM(eepromBus, eepromAddr)),
 		Network:  soc.Network(ast2500.NetworkConfig{NCSI: true}),
-		Host:     soc.Host("Gigabyte MJ11-EC1", powerGood),
+		Host:     cairn.Host{Lines: soc.Host(powerGood)},
 		Control:  sensors.Groups(),
 	})
 }

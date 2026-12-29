@@ -103,6 +103,17 @@ func action(t v1.ResetType) bmcdev.PowerAction {
 	return 0
 }
 
+// Actions returns what can be done to the power of the host.
+func Actions(h *v1.HostState) []bmcdev.PowerAction {
+	var as []bmcdev.PowerAction
+	for _, t := range h.GetResetTypes() {
+		if a := action(t); a != 0 {
+			as = append(as, a)
+		}
+	}
+	return as
+}
+
 // refusals are the errors that a caller can tell apart, by their codes in an
 // answer.
 var refusals = map[string]error{

@@ -36,6 +36,24 @@ A login is never refused for lack of room. The 9th session of an account ends th
 has not used for the longest time, so give a script that never logs out an account of
 its own. When the whole table is full, the account with the most sessions gives one up.
 
+## Power of the host
+
+`ComputerSystem.Reset` lists what the board can do in `ResetType@Redfish.AllowableValues`. On a board
+that only watches its host, the action is not there.
+
+| ResetType | What happens |
+|---|---|
+| `On` | presses the power button |
+| `GracefulShutdown` | asks the operating system to shut down. It is never turned into a `ForceOff` |
+| `ForceOff` | holds the power button until the power is gone |
+| `ForceRestart` | presses the reset button |
+| `PowerCycle` | `ForceOff`, a pause, `On` |
+| `Nmi` | asks the operating system for a crash dump, if it is set up for that |
+
+The answer comes when the request was accepted. How it ends is in `PowerState` and in the log. While
+another action runs, the answer is 503, except for a `ForceOff` during a shutdown. It is 409 if the
+action needs a host that is on.
+
 ## Sensors and health
 
 Every sensor of the board is in the `Sensors` of the chassis, with its limits, and every fan with a

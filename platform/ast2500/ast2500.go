@@ -28,8 +28,9 @@ import (
 	"src.kyanite.computer/aspeed-go/hal/spi"
 	"src.kyanite.computer/aspeed-go/reg"
 	"src.kyanite.computer/cairn"
-	"src.kyanite.computer/cairn/pkg/chassis"
+	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/control"
+	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/platform/ast2500/chipid"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlink"
 	"src.kyanite.computer/cairn/platform/ast2500/measure"
@@ -150,19 +151,29 @@ func (s *SoC) Measure(sensors []control.Sensor) (control.Driver, error) {
 	return measure.New(measure.Config{ADC: adc.DefaultConfig(), Tach: pwmtach.DefaultConfig(), Sensors: sensors, Log: slog.Default()})
 }
 
-// Host returns the host of a board on which powerGood is high while the
-// supplies of the host are up. It can only be watched.
-func (s *SoC) Host(model string, powerGood gpio.Pin) *chassis.Driver {
-	cfg := chassis.DefaultConfig()
-	cfg.Model = model
-	line, err := s.gpios.Line(powerGood)
-	if err != nil {
-		panic(err) // the pin is a constant of the board
-	}
-	cfg.PowerGood = line
-	d, err := chassis.New(cfg)
-	if err != nil {
-		panic(err) // the configuration is made here
-	}
-	return d
+// Host returns the lines to the host of a board on which powerGood is high while
+// the supplies of the host are up. It can only be watched.
+func (s *SoC) Host(powerGood gpio.Pin) cairn.HostLines { return hostLines{s, powerGood} }
+
+type hostLines struct {
+	soc       *SoC
+	powerGood gpio.Pin
 }
+
+func (h hostLines) Open() (hostpower.Driver, error) {
+	line, err := h.soc.gpios.Line(h.powerGood)
+	if err != nil {
+		return nil, err
+	}
+	return watched{line}, nil
+}
+
+// watched is a host without buttons.
+type watched struct {
+	powerGood interface{ IsHigh() (bool, error) }
+}
+
+func (w watched) PowerGood() (bool, error)     { return w.powerGood.IsHigh() }
+func (watched) Buttons() []hostpower.Button    { return nil }
+func (watched) Press(hostpower.Button) error   { return bmcdev.ErrPowerUnsupported }
+func (watched) Release(hostpower.Button) error { return nil }

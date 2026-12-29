@@ -3,15 +3,18 @@
 
 // Package redfishtest provides board data for exercising the resources of
 // package redfishbmc without a board: a fake MJ11-EC1 with an identity, a DHCP
-// lease, a few log records and a chassis whose power state can be set. The
+// lease, a few log records and a host whose power state can be set. The
 // host Redfish server and the tests use it.
 package redfishtest
 
 import (
+	"context"
 	"log/slog"
 	"net/netip"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/busview"
@@ -21,40 +24,18 @@ import (
 	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
 )
 
-// Chassis is a bmcdev.Chassis with a power state the test chooses.
-type Chassis struct {
-	mu    sync.Mutex
-	state bmcdev.PowerState
-	// Sets records the SetPower calls, true for on.
-	Sets []bool
-}
-
-// Model implements bmcdev.Chassis.
-func (*Chassis) Model() string { return "Gigabyte MJ11-EC1" }
-
-// Power implements bmcdev.Chassis.
-func (c *Chassis) Power() bmcdev.PowerState {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.state
-}
-
-// SetPower implements bmcdev.Chassis.
-func (c *Chassis) SetPower(on bool) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.Sets = append(c.Sets, on)
-	c.state = bmcdev.PowerOff
-	if on {
-		c.state = bmcdev.PowerOn
-	}
-	return nil
-}
-
-// States is a redfishbmc.States that the test fills in.
+// States is a redfishbmc.States that the test fills in. A host that is switched
+// changes at once.
 type States struct {
 	State    *v1.BmcState
 	Measured []busview.Sensor
+
+	mu   sync.Mutex
+	host *v1.HostState
+	// asked are the requests that were accepted, refuse is the answer to the
+	// next ones.
+	asked  []bmcdev.PowerRequest
+	refuse error
 }
 
 // BMC implements redfishbmc.States.
@@ -62,6 +43,50 @@ func (s *States) BMC() *v1.BmcState { return s.State }
 
 // Sensors implements redfishbmc.States.
 func (s *States) Sensors() []busview.Sensor { return s.Measured }
+
+// Host implements redfishbmc.States.
+func (s *States) Host() *v1.HostState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.host
+}
+
+// SetHost sets the power of the host and what can be done to it.
+func (s *States) SetHost(power v1.PowerState, resets ...v1.ResetType) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.host = &v1.HostState{PowerState: power, Since: timestamppb.Now(), Cause: "test", ResetTypes: resets}
+}
+
+// Refuse lets all further requests fail with err.
+func (s *States) Refuse(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refuse = err
+}
+
+// Asked returns the accepted requests.
+func (s *States) Asked() []bmcdev.PowerRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.asked
+}
+
+// RequestPower implements redfishbmc.States.
+func (s *States) RequestPower(_ context.Context, r bmcdev.PowerRequest) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refuse != nil {
+		return s.refuse
+	}
+	s.asked = append(s.asked, r)
+	power := v1.PowerState_POWER_STATE_ON
+	if r.Action == bmcdev.ActionForceOff || r.Action == bmcdev.ActionGracefulOff {
+		power = v1.PowerState_POWER_STATE_OFF
+	}
+	s.host = &v1.HostState{PowerState: power, Since: timestamppb.Now(), Cause: r.Action.String()}
+	return nil
+}
 
 // Net is a redfishbmc.Network with fixed ports.
 type Net struct {
@@ -77,10 +102,9 @@ func (n *Net) Interfaces() []redfishbmc.Interface { return n.Ports }
 
 // Board is the fake board.
 type Board struct {
-	Chassis *Chassis
-	Net     *Net
-	Logs    *redfishbmc.Logbook
-	States  *States
+	Net    *Net
+	Logs   *redfishbmc.Logbook
+	States *States
 	// Restarts counts the calls of the restart function.
 	Restarts chan struct{}
 }
@@ -107,7 +131,6 @@ func New() *Board {
 		})
 	}
 	return &Board{
-		Chassis: &Chassis{},
 		Net: &Net{Host: "mj11-ec1-bmc", Ports: []redfishbmc.Interface{{
 			ID:         "eth0",
 			MAC:        [6]byte{0x02, 0x00, 0x00, 0x12, 0x34, 0x56},
@@ -145,7 +168,7 @@ func (b *Board) Config() redfishbmc.Config {
 			{Name: "core", Revision: "fedcba987654"},
 		},
 	}
-	cfg.Chassis = b.Chassis
+	cfg.Host = true
 	cfg.Network = b.Net
 	cfg.Logs = b.Logs
 	cfg.States = b.States

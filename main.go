@@ -19,6 +19,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/busview"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/facetui"
+	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/pwprompt"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishunit"
@@ -49,6 +50,7 @@ const (
 const (
 	clientConsole = "console"
 	clientRedfish = "redfish"
+	clientSensors = "sensors"
 )
 
 // The parts of the BMC that report to its state.
@@ -59,6 +61,7 @@ const (
 	partKeys     = "keys"
 	partNetwork  = "network"
 	partSensors  = "sensors"
+	partHost     = "host"
 )
 
 // Main runs the BMC. It does not return on a board.
@@ -87,6 +90,9 @@ type BMC struct {
 	states *busview.Publisher // nil without a bus
 	// What the console and Redfish know and ask for, nil without a bus.
 	console, web *busview.View
+	measure      *busview.View // what the sensors know of the host
+
+	host *hostpower.Machine // nil without a host
 
 	link    Link // nil without a network
 	sensors []*sensor.Monitor
@@ -139,6 +145,7 @@ func New(cfg Config) (*BMC, error) {
 	b.report(partIdentity, identityErr)
 	b.report(partStore, storeErr)
 	b.report(partBus, busErr)
+	b.report(partHost, b.startHost())
 	b.report(partSensors, b.startSensors())
 
 	keyErr := b.checkKeys()
@@ -233,7 +240,7 @@ func (b *BMC) openStore() error {
 // startBus starts the internal bus. The BMC works without it.
 func (b *BMC) startBus() error {
 	pb := auth.NewPolicy().DenySystem()
-	busview.Allow(pb, clientConsole, clientRedfish)
+	busview.Allow(pb, clientConsole, clientRedfish, clientSensors)
 	policy, err := pb.Build()
 	if err != nil {
 		return err
@@ -251,21 +258,25 @@ func (b *BMC) startBus() error {
 		Conn: conn, Domain: busDomain, Device: b.cfg.Board.ID,
 		// They are called only once the services run, when all of it exists.
 		Sensors: b.readings,
+		Power:   b.power,
 		Restart: func(r bmcstate.Reason) error { return b.restart(r) },
 	})
 	if err != nil {
 		return err
 	}
-	if b.console, err = b.newView(clientConsole); err != nil {
+	if b.measure, err = b.newView(clientSensors); err != nil {
 		return err
 	}
-	b.web, err = b.newView(clientRedfish)
+	if b.console, err = b.newView(clientConsole, busview.CapPower, busview.CapRestart); err != nil {
+		return err
+	}
+	b.web, err = b.newView(clientRedfish, busview.CapPower, busview.CapRestart)
 	return err
 }
 
-// newView connects a client to the bus.
-func (b *BMC) newView(client string) (*busview.View, error) {
-	conn, err := b.plane.ConnectLocal(client, busview.CapRead, busview.CapRestart)
+// newView connects a client to the bus, which may do no more than read and rights.
+func (b *BMC) newView(client string, rights ...auth.Capability) (*busview.View, error) {
+	conn, err := b.plane.ConnectLocal(client, append(rights, busview.CapRead)...)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +286,8 @@ func (b *BMC) newView(client string) (*busview.View, error) {
 // startState starts the state of the BMC.
 func (b *BMC) startState() error {
 	cfg := bmcstate.DefaultConfig()
-	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork, partSensors}
+	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork, partHost, partSensors}
+	cfg.Quiesce = []func(context.Context) error{b.drainHost}
 	cfg.Reset = func(bmcstate.Reason) {
 		b.logger.Flush()
 		if r, ok := b.cfg.Platform.(Restarter); ok {
@@ -364,7 +376,7 @@ func (b *BMC) describe(facts Facts) redfishbmc.Config {
 	}
 	c.ChassisType = b.cfg.Board.Chassis
 	c.Firmware = firmware()
-	c.Chassis = b.cfg.Host
+	c.Host = b.cfg.Host.Lines != nil
 	c.Network = netView{b.settings, b.link}
 	c.Logs = b.logs
 	c.States = b.web
@@ -437,6 +449,12 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 		}
 		svcs = append(svcs, operator.Permanent(b.feeder))
 	}
+	if b.host != nil {
+		add("host", b.host.Run)
+	}
+	if b.measure != nil && b.host != nil && len(b.sensors) > 0 {
+		add("sensors-bus", b.measure.Run)
+	}
 	for i, m := range b.sensors {
 		add(b.cfg.Control[i].Name, m.Run)
 	}
@@ -454,7 +472,7 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 	if b.web != nil {
 		add("redfish-bus", b.web.Run)
 	}
-	local, err := b.newShell(true)
+	local, err := b.newShell("")
 	if err != nil {
 		return nil, err
 	}
@@ -489,13 +507,21 @@ func (b *BMC) parts() []any {
 	if b.link != nil {
 		ps = append(ps, b.link)
 	}
-	if b.cfg.Host != nil {
-		ps = append(ps, b.cfg.Host)
+	if b.cfg.Host.Lines != nil {
+		ps = append(ps, b.cfg.Host.Lines)
 	}
 	if b.cfg.Identity != nil {
 		ps = append(ps, b.cfg.Identity)
 	}
 	return ps
+}
+
+// sessionUser is the account of an SSH session.
+func sessionUser(rw io.ReadWriter) string {
+	if s, ok := rw.(*sshd.Session); ok {
+		return s.User
+	}
+	return "unknown"
 }
 
 // runSSH serves the console over SSH to administrators. The port opens only
@@ -507,7 +533,7 @@ func (b *BMC) runSSH(ctx context.Context) error {
 	}
 	srv, err := sshd.New(b.store, b.redfish.Identity, func(rw io.ReadWriter) {
 		// A shell per session, as it has the line and the history.
-		sh, err := b.newShell(false)
+		sh, err := b.newShell(sessionUser(rw))
 		if err != nil {
 			slog.Error("ssh: no console", "err", err)
 			return
