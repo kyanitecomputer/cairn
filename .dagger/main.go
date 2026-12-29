@@ -120,10 +120,8 @@ const (
 	sourceDateEpoch = "1735689600"
 
 	// femu, the emulator the smoke test boots the images in.
-	// The branch adds the network of the AST2600 and AST2700, the AST2400 and
-	// the Kommando to its main.
-	femuGit = "https://github.com/kyanitecomputer/femu"
-	femuRef = "92187b8f7edbb828154535e0a5d33545db7fc436" // feat/kommando
+	femuGit = "https://github.com/ArthurHeymans/femu"
+	femuRef = "4e5440bc97431d69e022cad897ca22c2d7ac9b76" // main
 	// femuMaxInstructions bounds the smoke run, which boots twice. Unpacking
 	// the payload takes about 1G instructions each time, the certificates of
 	// an administrator's first login another 1G.
