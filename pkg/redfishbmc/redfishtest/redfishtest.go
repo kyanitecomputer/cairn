@@ -32,6 +32,7 @@ type States struct {
 
 	mu   sync.Mutex
 	host *v1.HostState
+	led  *v1.IndicatorState
 	// asked are the requests that were accepted, refuse is the answer to the
 	// next ones.
 	asked  []bmcdev.PowerRequest
@@ -49,6 +50,31 @@ func (s *States) Host() *v1.HostState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.host
+}
+
+// Indicators implements redfishbmc.States.
+func (s *States) Indicators() *v1.IndicatorState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.led
+}
+
+// AddLocation gives the BMC a location LED.
+func (s *States) AddLocation() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.led = new(v1.IndicatorState)
+}
+
+// SetLocation implements redfishbmc.States. Only the next request sees it.
+func (s *States) SetLocation(_ context.Context, on bool, _, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refuse != nil {
+		return s.refuse
+	}
+	s.led = &v1.IndicatorState{LocationActive: on}
+	return nil
 }
 
 // SetHost sets the power of the host and what can be done to it.

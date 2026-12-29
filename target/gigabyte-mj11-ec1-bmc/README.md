@@ -6,7 +6,7 @@ on. The BMC is an ASPEED AST2500 (ARM1176JZ-S) with a 64 MiB boot flash.
 
 Working: the serial console (UART5), the dedicated network port, SSH, Redfish over HTTPS,
 accounts and settings in the flash, a log of the current boot, supply rails and the CPU
-fan, and the power of the host.
+fan, the power of the host, and the LEDs.
 
 Not working yet:
 
@@ -20,6 +20,15 @@ Not working yet:
 Build an image with [`dagger call image`](../../docs/building.md#mj11-ec1), and keep a copy
 of the original flash before you write it.
 
+## LEDs
+
+| LED | What it tells |
+|---|---|
+| Heartbeat | Blinks as long as the BMC works |
+| ID | Lit by the ID button, `identify` or Redfish, to find the machine |
+| Status, green | The host is on |
+| Status, amber | Lit for a warning, blinks if something is critical: a sensor beyond its limits, a part of the BMC that does not work, or a host that does not react |
+
 ## On the console
 
 `help` lists the commands. The first one you need is `user add <name> Administrator`,
@@ -29,6 +38,7 @@ which turns on SSH and [Redfish](../../docs/redfish.md). Some help with testing 
 |---|---|
 | `power` | Switches the host on and off, resets it, or sends it an NMI. The buttons of the front panel keep working |
 | `config set panel_buttons disabled` | Turns the buttons of the front panel off, from the next start of the BMC on. While the BMC starts they still work |
+| `identify` | Lights the ID LED, like the ID button |
 | `show state` | Shows whether the BMC is fine, and what is not |
 | `wdt` | Shows the watchdog and what feeds it |
 | `rng` | Shows the state of the hardware random number generator behind `crypto/rand` |

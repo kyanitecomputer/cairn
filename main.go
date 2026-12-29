@@ -20,6 +20,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/facetui"
 	"src.kyanite.computer/cairn/pkg/hostpower"
+	"src.kyanite.computer/cairn/pkg/indicator"
 	"src.kyanite.computer/cairn/pkg/panel"
 	"src.kyanite.computer/cairn/pkg/pwprompt"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
@@ -53,6 +54,7 @@ const (
 	clientRedfish = "redfish"
 	clientSensors = "sensors"
 	clientPanel   = "panel"
+	clientLEDs    = "leds"
 )
 
 // The parts of the BMC that report to its state.
@@ -64,6 +66,7 @@ const (
 	partNetwork  = "network"
 	partSensors  = "sensors"
 	partHost     = "host"
+	partLEDs     = "LEDs"
 )
 
 // Main runs the BMC. It does not return on a board.
@@ -93,9 +96,12 @@ type BMC struct {
 	// What the console and Redfish know and ask for, nil without a bus.
 	console, web *busview.View
 	measure      *busview.View // what the sensors know of the host
+	leds         *busview.View // what the LEDs show
 
 	host  *hostpower.Machine // nil without a host
 	panel *panel.Service     // nil if the BMC does not handle the front panel
+
+	indicators *indicator.Service // nil without LEDs
 
 	link    Link // nil without a network
 	sensors []*sensor.Monitor
@@ -150,6 +156,7 @@ func New(cfg Config) (*BMC, error) {
 	b.report(partBus, busErr)
 	b.report(partHost, b.startHost())
 	b.report(partSensors, b.startSensors())
+	b.report(partLEDs, b.startIndicators())
 
 	keyErr := b.checkKeys()
 	b.report(partKeys, errors.Join(keyErr, b.cfg.Platform.Entropy()))
@@ -243,7 +250,7 @@ func (b *BMC) openStore() error {
 // startBus starts the internal bus. The BMC works without it.
 func (b *BMC) startBus() error {
 	pb := auth.NewPolicy().DenySystem()
-	busview.Allow(pb, clientConsole, clientRedfish, clientSensors, clientPanel)
+	busview.Allow(pb, clientConsole, clientRedfish, clientSensors, clientPanel, clientLEDs)
 	policy, err := pb.Build()
 	if err != nil {
 		return err
@@ -263,6 +270,8 @@ func (b *BMC) startBus() error {
 		Sensors: b.readings,
 		Power:   b.power,
 		Restart: func(r bmcstate.Reason) error { return b.restart(r) },
+
+		Location: b.setLocation,
 	})
 	if err != nil {
 		return err
@@ -270,10 +279,13 @@ func (b *BMC) startBus() error {
 	if b.measure, err = b.newView(clientSensors); err != nil {
 		return err
 	}
-	if b.console, err = b.newView(clientConsole, busview.CapPower, busview.CapRestart); err != nil {
+	if b.leds, err = b.newView(clientLEDs); err != nil {
 		return err
 	}
-	b.web, err = b.newView(clientRedfish, busview.CapPower, busview.CapRestart)
+	if b.console, err = b.newView(clientConsole, busview.CapPower, busview.CapRestart, busview.CapLocation); err != nil {
+		return err
+	}
+	b.web, err = b.newView(clientRedfish, busview.CapPower, busview.CapRestart, busview.CapLocation)
 	return err
 }
 
@@ -289,7 +301,7 @@ func (b *BMC) newView(client string, rights ...auth.Capability) (*busview.View, 
 // startState starts the state of the BMC.
 func (b *BMC) startState() error {
 	cfg := bmcstate.DefaultConfig()
-	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork, partHost, partSensors}
+	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork, partHost, partSensors, partLEDs}
 	cfg.Quiesce = []func(context.Context) error{b.drainHost, b.stopPanel}
 	cfg.Reset = func(bmcstate.Reason) {
 		b.logger.Flush()
@@ -461,6 +473,12 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 	if b.measure != nil && b.host != nil && len(b.sensors) > 0 {
 		add("sensors-bus", b.measure.Run)
 	}
+	if b.indicators != nil {
+		add("leds", b.indicators.Run)
+		if b.leds != nil {
+			add("leds-bus", b.leds.Run)
+		}
+	}
 	for i, m := range b.sensors {
 		add(b.cfg.Control[i].Name, m.Run)
 	}
@@ -515,6 +533,9 @@ func (b *BMC) parts() []any {
 	}
 	if b.cfg.Host.Lines != nil {
 		ps = append(ps, b.cfg.Host.Lines)
+	}
+	if b.cfg.Indicators != nil {
+		ps = append(ps, b.cfg.Indicators)
 	}
 	if b.cfg.Identity != nil {
 		ps = append(ps, b.cfg.Identity)

@@ -28,6 +28,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/pkg/hostpower"
+	"src.kyanite.computer/cairn/pkg/indicator"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/cfgstore"
@@ -59,6 +60,8 @@ type Config struct {
 	Network Network
 	// Host is the computer that the BMC manages.
 	Host Host
+	// Indicators are the LEDs. A board without them has none.
+	Indicators Indicators
 	// Control has the sensors, in groups. The platform has to be a
 	// [Measurer] for them.
 	Control []Control
@@ -116,6 +119,13 @@ type HostLines interface {
 	// driver is also panel.Lines and a [hostpower.Panel], the BMC handles the
 	// buttons of the front panel.
 	Open() (hostpower.Driver, error)
+}
+
+// Indicators are the LEDs and the location button of the enclosure. They may also
+// have [Services], [Commands] and [Sections].
+type Indicators interface {
+	// Open takes the pins.
+	Open() (indicator.Driver, error)
 }
 
 // Control is a group of sensors that are read one after the other. A slow one,

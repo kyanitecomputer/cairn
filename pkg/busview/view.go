@@ -27,7 +27,8 @@ const (
 
 // ViewConfig configures a [View].
 type ViewConfig struct {
-	// Conn needs [CapRead], and [CapPower] and [CapRestart] for the requests.
+	// Conn needs [CapRead], and [CapPower], [CapRestart] and [CapLocation] for
+	// the requests.
 	Conn *bus.Conn
 	// Domain and Device are the ones of the management plane. The default
 	// domain is "local".
@@ -81,6 +82,7 @@ type View struct {
 	mu      sync.Mutex
 	bmc     timed[v1.BmcState]
 	host    timed[v1.HostState]
+	led     timed[v1.IndicatorState]
 	sensors map[string]timed[v1.SensorReading]
 	infos   map[string]*v1.SensorInfo
 	order   []string // the IDs of the sensors as they came
@@ -103,7 +105,7 @@ func NewView(cfg ViewConfig) (*View, error) {
 // Run follows the states until ctx ends.
 func (v *View) Run(ctx context.Context) error {
 	for subject, take := range map[string]func([]byte) error{
-		subjectBMC: v.takeBMC, subjectHost: v.takeHost, subjectSensor + "*": v.takeSensor,
+		subjectBMC: v.takeBMC, subjectHost: v.takeHost, subjectLED: v.takeLED, subjectSensor + "*": v.takeSensor,
 	} {
 		sub, err := v.cfg.Conn.Subscribe(v.cfg.prefix+subject, func(m *nats.Msg) {
 			if err := take(m.Data); err != nil {
@@ -147,6 +149,9 @@ func (v *View) ask(ctx context.Context) error {
 	}
 	if v.host.msg == nil {
 		v.host = timed[v1.HostState]{s.GetHost(), now}
+	}
+	if v.led.msg == nil {
+		v.led = timed[v1.IndicatorState]{s.GetIndicators(), now}
 	}
 	for _, i := range s.GetSensorInfos() {
 		v.infos[i.GetSensorId()] = i
@@ -197,6 +202,17 @@ func (v *View) takeHost(b []byte) error {
 	return nil
 }
 
+func (v *View) takeLED(b []byte) error {
+	m := new(v1.IndicatorState)
+	if err := m.UnmarshalVT(b); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.led = timed[v1.IndicatorState]{m, time.Now()}
+	return nil
+}
+
 func (v *View) takeSensor(b []byte) error {
 	m := new(v1.SensorReading)
 	if err := m.UnmarshalVT(b); err != nil {
@@ -234,6 +250,20 @@ func (v *View) Host() *v1.HostState {
 		return nil
 	}
 	return v.host.msg
+}
+
+// Indicators returns what the LEDs show that people switch, and nil if there are
+// none, or it is unknown or too old.
+func (v *View) Indicators() *v1.IndicatorState {
+	if v == nil {
+		return nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.led.fresh(v.cfg.MaxAge) {
+		return nil
+	}
+	return v.led.msg
 }
 
 // Sensors returns the sensors with their last readings, in the order of the
@@ -289,6 +319,18 @@ func (v *View) Restart(ctx context.Context, account, source string) error {
 	}
 	_, err := v.request(ctx, subjectRestart, &v1.BmcRestartRequest{
 		Requester: &v1.Requester{Account: account, Source: source},
+	})
+	return err
+}
+
+// SetLocation switches the location LED, for an account that came in over source.
+// It returns once that is done.
+func (v *View) SetLocation(ctx context.Context, on bool, account, source string) error {
+	if v == nil {
+		return ErrNoBus
+	}
+	_, err := v.request(ctx, subjectLocation, &v1.SetLocationIndicatorRequest{
+		Active: on, Requester: &v1.Requester{Account: account, Source: source},
 	})
 	return err
 }

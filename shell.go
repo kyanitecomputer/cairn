@@ -30,6 +30,9 @@ func (b *BMC) newShell(user string) (*console.Shell, error) {
 	if b.cfg.Host.Lines != nil {
 		cfg.Host = b.console
 	}
+	if b.indicators != nil {
+		cfg.Indicators = b.console
+	}
 	cfg.Sections = []bmccmd.Section{
 		bmccmd.System(b.systemInfo),
 		bmccmd.State(b.console.BMC),

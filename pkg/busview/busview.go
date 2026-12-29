@@ -11,9 +11,9 @@
 //
 // The subjects are below kyanite.<domain>.<device>:
 //
-//	bmc.state, host.state, sensor.<id>   the states
-//	state.get                            asks for all of them at once
-//	host.power, bmc.restart              requests, answered once accepted
+//	bmc.state, host.state, led.state, sensor.<id>   the states
+//	state.get                                       asks for all of them at once
+//	host.power, bmc.restart, led.location           requests, answered once accepted
 package busview
 
 import (
@@ -40,21 +40,28 @@ const (
 	CapPower auth.Capability = "host.power"
 	// CapRestart lets a [View] restart the BMC.
 	CapRestart auth.Capability = "bmc.restart"
+	// CapLocation lets a [View] switch the location LED.
+	CapLocation auth.Capability = "led.location"
 )
 
 const (
 	defaultDomain = "local"
 
-	subjectBMC     = "bmc.state"
-	subjectHost    = "host.state"
-	subjectSensor  = "sensor."
-	subjectGet     = "state.get"
-	subjectPower   = "host.power"
-	subjectRestart = "bmc.restart"
+	subjectBMC      = "bmc.state"
+	subjectHost     = "host.state"
+	subjectLED      = "led.state"
+	subjectSensor   = "sensor."
+	subjectGet      = "state.get"
+	subjectPower    = "host.power"
+	subjectRestart  = "bmc.restart"
+	subjectLocation = "led.location"
 )
 
 // ErrConfig reports an unusable configuration.
 var ErrConfig = errors.New("busview: invalid config")
+
+// ErrNoLocation refuses to switch a location LED that the board does not have.
+var ErrNoLocation = errors.New("this board has no location LED")
 
 // Allow defines the capabilities in a policy. readers are the names of the
 // connections that have a [View]: the publisher may answer them, and nobody
@@ -62,16 +69,17 @@ var ErrConfig = errors.New("busview: invalid config")
 func Allow(pb *auth.PolicyBuilder, readers ...string) {
 	const base = "kyanite.{domain}.{device}."
 	pub := pb.Capability(CapPublish).
-		Publish(base+subjectBMC, base+subjectHost, base+subjectSensor+"*").
-		Subscribe(base+subjectGet, base+subjectPower, base+subjectRestart)
+		Publish(base+subjectBMC, base+subjectHost, base+subjectLED, base+subjectSensor+"*").
+		Subscribe(base+subjectGet, base+subjectPower, base+subjectRestart, base+subjectLocation)
 	for _, r := range readers {
 		pub.Publish("_INBOX_" + r + ".>") // the inbox that auth.Plane.ConnectLocal gives
 	}
 	pb.Capability(CapRead).
-		Subscribe(base+subjectBMC, base+subjectHost, base+subjectSensor+"*").
+		Subscribe(base+subjectBMC, base+subjectHost, base+subjectLED, base+subjectSensor+"*").
 		Publish(base + subjectGet)
 	pb.Capability(CapPower).Publish(base + subjectPower)
 	pb.Capability(CapRestart).Publish(base + subjectRestart)
+	pb.Capability(CapLocation).Publish(base + subjectLocation)
 }
 
 // prefix returns the start of all subjects.
@@ -122,6 +130,7 @@ var refusals = map[string]error{
 	"state":       bmcdev.ErrPowerState,
 	"unsupported": bmcdev.ErrPowerUnsupported,
 	"locked":      bmcdev.ErrPanelLocked,
+	"no-location": ErrNoLocation,
 	"updating":    bmcstate.ErrUpdating,
 	"restarting":  bmcstate.ErrRestarting,
 }

@@ -265,6 +265,38 @@ func TestRestart(t *testing.T) {
 	}
 }
 
+func TestLocation(t *testing.T) {
+	p := plane(t)
+	var got string
+	var pub *busview.Publisher
+	pub = publisher(t, p, busview.PublisherConfig{
+		Location: func(on bool, account, source string) error {
+			got = account + " " + source
+			pub.SetLocation(on)
+			return nil
+		},
+	})
+	run(t, pub.Run)
+	v := view(t, p, "redfish", 0, busview.CapLocation)
+	eventually(t, "the LED is on", func() bool { return v.SetLocation(t.Context(), true, "admin", "ssh") == nil })
+	eventually(t, "everybody knows", func() bool { return v.Indicators().GetLocationActive() })
+	if got != "admin ssh" {
+		t.Errorf("asked by %q", got)
+	}
+	other := view(t, p, "reader", 0)
+	eventually(t, "a new view knows too", func() bool { return other.Indicators().GetLocationActive() })
+}
+
+func TestNoLocation(t *testing.T) {
+	p := plane(t)
+	run(t, publisher(t, p, busview.PublisherConfig{}).Run)
+	v := view(t, p, "redfish", 0, busview.CapLocation)
+	eventually(t, "the refusal", func() bool { return errors.Is(v.SetLocation(t.Context(), true, "admin", "ssh"), busview.ErrNoLocation) })
+	if v.Indicators() != nil {
+		t.Error("an LED that is not there has a state")
+	}
+}
+
 // TestOnlyWhatIsGranted has a connection that may only read try the rest.
 func TestOnlyWhatIsGranted(t *testing.T) {
 	p := plane(t)
@@ -308,10 +340,10 @@ func TestOnlyWhatIsGranted(t *testing.T) {
 
 func TestNoBus(t *testing.T) {
 	var v *busview.View
-	if v.BMC() != nil || v.Host() != nil || v.Sensors() != nil {
+	if v.BMC() != nil || v.Host() != nil || v.Sensors() != nil || v.Indicators() != nil {
 		t.Error("a view without a bus knows something")
 	}
-	for _, err := range []error{v.Restart(t.Context(), "admin", ""), v.RequestPower(t.Context(), bmcdev.PowerRequest{Action: bmcdev.ActionOn})} {
+	for _, err := range []error{v.SetLocation(t.Context(), true, "admin", ""), v.Restart(t.Context(), "admin", ""), v.RequestPower(t.Context(), bmcdev.PowerRequest{Action: bmcdev.ActionOn})} {
 		if !errors.Is(err, busview.ErrNoBus) || busview.Refused(err) {
 			t.Errorf("err = %v", err)
 		}
