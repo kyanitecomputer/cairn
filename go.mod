@@ -12,8 +12,8 @@ require (
 	src.kyanite.computer/aspeed-go v0.0.0-20261228205641-94d6ac9741ae
 	src.kyanite.computer/core v0.0.0-20261227141949-122dab830160
 	src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170
-	src.kyanite.computer/redfish v0.0.0-20261225152540-ca0394563bd9
-	src.kyanite.computer/schema/gen/go v0.0.0-20261227105351-4279c764cbd3
+	src.kyanite.computer/redfish v0.0.0-20261229134755-98795e5cbf0c
+	src.kyanite.computer/schema/gen/go v0.0.0-20261229134954-d85a93f90aeb
 	src.kyanite.computer/scree v0.0.0-20261225152653-db10a46eca59
 )
 

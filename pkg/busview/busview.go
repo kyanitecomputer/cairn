@@ -123,6 +123,13 @@ func (r *refusal) Error() string { return r.text }
 
 func (r *refusal) Unwrap() error { return r.is }
 
+// Refused reports whether err is the answer to a request, rather than an error
+// of the bus, which leaves open what became of it.
+func Refused(err error) bool {
+	var r *refusal
+	return errors.As(err, &r)
+}
+
 // refuse returns the answer to a request that failed.
 func refuse(err error) *nats.Msg {
 	code := "failed"

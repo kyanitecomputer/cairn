@@ -5,6 +5,7 @@ package busview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -20,7 +21,7 @@ import (
 
 const (
 	defaultMaxAge = 30 * time.Second
-	askAgain      = time.Second
+	askAgain      = 200 * time.Millisecond
 	askTime       = 2 * time.Second
 )
 
@@ -68,8 +69,12 @@ type timed[M any] struct {
 
 func (t timed[M]) fresh(maxAge time.Duration) bool { return t.msg != nil && time.Since(t.at) <= maxAge }
 
+// ErrNoBus is what a request on a nil [View] returns.
+var ErrNoBus = errors.New("the internal bus does not run")
+
 // View is the last known state of everything. The messages it returns are
-// shared, do not change them.
+// shared, do not change them. A nil View is that of a BMC whose bus did not
+// start: it knows nothing.
 type View struct {
 	cfg ViewConfig
 
@@ -77,7 +82,14 @@ type View struct {
 	bmc     timed[v1.BmcState]
 	host    timed[v1.HostState]
 	sensors map[string]timed[v1.SensorReading]
+	infos   map[string]*v1.SensorInfo
 	order   []string // the IDs of the sensors as they came
+}
+
+// Sensor is a sensor and its last reading. Neither is nil.
+type Sensor struct {
+	Info    *v1.SensorInfo
+	Reading *v1.SensorReading
 }
 
 // NewView returns a view that knows nothing until [View.Run] runs.
@@ -85,7 +97,7 @@ func NewView(cfg ViewConfig) (*View, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}
-	return &View{cfg: cfg, sensors: make(map[string]timed[v1.SensorReading])}, nil
+	return &View{cfg: cfg, sensors: make(map[string]timed[v1.SensorReading]), infos: make(map[string]*v1.SensorInfo)}, nil
 }
 
 // Run follows the states until ctx ends.
@@ -135,6 +147,9 @@ func (v *View) ask(ctx context.Context) error {
 	}
 	if v.host.msg == nil {
 		v.host = timed[v1.HostState]{s.GetHost(), now}
+	}
+	for _, i := range s.GetSensorInfos() {
+		v.infos[i.GetSensorId()] = i
 	}
 	early := v.order
 	v.order = nil
@@ -196,6 +211,9 @@ func (v *View) takeSensor(b []byte) error {
 
 // BMC returns the state of the BMC, and nil if it is unknown or too old.
 func (v *View) BMC() *v1.BmcState {
+	if v == nil {
+		return nil
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.bmc.fresh(v.cfg.MaxAge) {
@@ -207,6 +225,9 @@ func (v *View) BMC() *v1.BmcState {
 // Host returns the state of the host, and nil if there is none, or it is unknown
 // or too old.
 func (v *View) Host() *v1.HostState {
+	if v == nil {
+		return nil
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.host.fresh(v.cfg.MaxAge) {
@@ -215,22 +236,29 @@ func (v *View) Host() *v1.HostState {
 	return v.host.msg
 }
 
-// Sensors returns the last reading of each sensor, in the order of the board. A
-// reading that is too old is unavailable.
-func (v *View) Sensors() []*v1.SensorReading {
+// Sensors returns the sensors with their last readings, in the order of the
+// board. A reading that is too old is unavailable.
+func (v *View) Sensors() []Sensor {
+	if v == nil {
+		return nil
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	rs := make([]*v1.SensorReading, 0, len(v.order))
+	rs := make([]Sensor, 0, len(v.order))
 	for _, id := range v.order {
 		t := v.sensors[id]
 		r := t.msg
 		if !t.fresh(v.cfg.MaxAge) {
 			r = &v1.SensorReading{
 				NodeId: r.GetNodeId(), SensorId: id, Type: r.GetType(), Unit: r.GetUnit(),
-				Timestamp: r.GetTimestamp(), Unavailable: true,
+				Timestamp: r.GetTimestamp(), Unavailable: true, Reason: "no news of it",
 			}
 		}
-		rs = append(rs, r)
+		info := v.infos[id]
+		if info == nil {
+			info = &v1.SensorInfo{SensorId: id, Name: id, Type: r.GetType(), Unit: r.GetUnit()}
+		}
+		rs = append(rs, Sensor{info, r})
 	}
 	return rs
 }
@@ -239,6 +267,9 @@ func (v *View) Sensors() []*v1.SensorReading {
 // or refused, with the errors of bmcdev. After an error of the bus itself the
 // request may have been accepted all the same.
 func (v *View) RequestPower(ctx context.Context, r bmcdev.PowerRequest) error {
+	if v == nil {
+		return ErrNoBus
+	}
 	t, ok := resetTypes[r.Action]
 	if !ok {
 		return bmcdev.ErrPowerUnsupported
@@ -253,6 +284,9 @@ func (v *View) RequestPower(ctx context.Context, r bmcdev.PowerRequest) error {
 // Restart asks the BMC to restart, for an account that came in over source. It
 // returns once that was accepted or refused, with the errors of bmcstate.
 func (v *View) Restart(ctx context.Context, account, source string) error {
+	if v == nil {
+		return ErrNoBus
+	}
 	_, err := v.request(ctx, subjectRestart, &v1.BmcRestartRequest{
 		Requester: &v1.Requester{Account: account, Source: source},
 	})

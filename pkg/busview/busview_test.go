@@ -122,8 +122,10 @@ func eventually(t *testing.T, what string, ok func() bool) {
 func TestStates(t *testing.T) {
 	p := plane(t)
 	rs := &readings{r: []sensor.Reading{
-		{Sensor: &sensor.Sensor{ID: "P_12V", Unit: sensor.Volts}, State: sensor.OK, Value: 12.1},
-		{Sensor: &sensor.Sensor{ID: "CPU_FAN", Unit: sensor.RPM}, State: sensor.Unavailable, Value: 7},
+		{Sensor: &sensor.Sensor{
+			ID: "P_12V", Name: "12 V", Unit: sensor.Volts, HostOnly: true, Limits: sensor.Limits{LowerWarning: 11, UpperCritical: 13},
+		}, State: sensor.OK, Value: 12.1},
+		{Sensor: &sensor.Sensor{ID: "CPU_FAN", Unit: sensor.RPM}, State: sensor.Unavailable, Value: 7, Err: errors.New("no pulses")},
 	}}
 	// Everything later than the first round comes from changes.
 	pub := publisher(t, p, busview.PublisherConfig{Sensors: rs.get, Repeat: time.Hour})
@@ -138,12 +140,17 @@ func TestStates(t *testing.T) {
 	if v.Host() != nil {
 		t.Errorf("a host out of nowhere: %v", v.Host())
 	}
-	volts, fan := v.Sensors()[0], v.Sensors()[1]
+	volts, fan := v.Sensors()[0].Reading, v.Sensors()[1].Reading
 	if volts.GetSensorId() != "P_12V" || volts.GetValue() != 12.1 || volts.GetHealth() != v1.Health_HEALTH_OK {
 		t.Errorf("volts = %v", volts)
 	}
-	if !fan.GetUnavailable() || fan.GetValue() != 0 || fan.GetType() != v1.SensorType_SENSOR_TYPE_FAN_SPEED {
+	if !fan.GetUnavailable() || fan.GetValue() != 0 || fan.GetType() != v1.SensorType_SENSOR_TYPE_FAN_SPEED || fan.GetReason() != "no pulses" {
 		t.Errorf("fan = %v", fan)
+	}
+	i := v.Sensors()[0].Info
+	if l := i.GetLimits(); i.GetName() != "12 V" || !i.GetHostOnly() || l.GetLowerWarning() != 11 || l.GetUpperCritical() != 13 ||
+		l.LowerCritical != nil || l.UpperWarning != nil {
+		t.Errorf("info = %v", i)
 	}
 
 	pub.SetBMC(bmcstate.Status{State: bmcstate.Degraded, Problems: []bmcstate.Problem{{Part: "store", Critical: true}}})
@@ -151,7 +158,7 @@ func TestStates(t *testing.T) {
 	rs.set(0, sensor.Critical, 9)
 	eventually(t, "the changes", func() bool {
 		return v.BMC().GetPhase() == v1.BmcPhase_BMC_PHASE_DEGRADED && v.Host() != nil &&
-			v.Sensors()[0].GetHealth() == v1.Health_HEALTH_CRITICAL
+			v.Sensors()[0].Reading.GetHealth() == v1.Health_HEALTH_CRITICAL
 	})
 	if ps := v.BMC().GetProblems(); len(ps) != 1 || ps[0].GetPart() != "store" || ps[0].GetSeverity() != v1.Health_HEALTH_CRITICAL {
 		t.Errorf("problems = %v", ps)
@@ -186,12 +193,12 @@ func TestOldValues(t *testing.T) {
 
 	// Without a change, only the repeats keep them fresh.
 	time.Sleep(1200 * time.Millisecond)
-	if v.BMC() == nil || v.Host() == nil || v.Sensors()[0].GetUnavailable() {
+	if v.BMC() == nil || v.Host() == nil || v.Sensors()[0].Reading.GetUnavailable() {
 		t.Error("states got old although they are repeated")
 	}
 	stop()
 	eventually(t, "the states get old", func() bool { return v.BMC() == nil && v.Host() == nil })
-	if s := v.Sensors()[0]; !s.GetUnavailable() || s.GetValue() != 0 || s.GetSensorId() != "T1" {
+	if s := v.Sensors()[0].Reading; !s.GetUnavailable() || s.GetValue() != 0 || s.GetSensorId() != "T1" {
 		t.Errorf("an old reading = %v", s)
 	}
 }
@@ -251,7 +258,7 @@ func TestRestart(t *testing.T) {
 		t.Error("accepted without an account")
 	}
 	answer = bmcstate.ErrUpdating
-	if err := v.Restart(t.Context(), "admin", ""); !errors.Is(err, bmcstate.ErrUpdating) {
+	if err := v.Restart(t.Context(), "admin", ""); !errors.Is(err, bmcstate.ErrUpdating) || !busview.Refused(err) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -274,8 +281,8 @@ func TestOnlyWhatIsGranted(t *testing.T) {
 	if err := v.RequestPower(ctx, bmcdev.PowerRequest{Action: bmcdev.ActionOn, Actor: "x"}); err == nil {
 		t.Error("a reader switched the host")
 	}
-	if err := v.Restart(ctx, "x", ""); err == nil {
-		t.Error("a reader restarted the BMC")
+	if err := v.Restart(ctx, "x", ""); err == nil || busview.Refused(err) {
+		t.Errorf("a restart by a reader: %v", err)
 	}
 	// Nor may it claim a state.
 	forger := connect(t, p, "forger", busview.CapRead)
@@ -294,6 +301,18 @@ func TestOnlyWhatIsGranted(t *testing.T) {
 	}
 	if len(asked) != 0 {
 		t.Error("a request without the capability arrived")
+	}
+}
+
+func TestNoBus(t *testing.T) {
+	var v *busview.View
+	if v.BMC() != nil || v.Host() != nil || v.Sensors() != nil {
+		t.Error("a view without a bus knows something")
+	}
+	for _, err := range []error{v.Restart(t.Context(), "admin", ""), v.RequestPower(t.Context(), bmcdev.PowerRequest{Action: bmcdev.ActionOn})} {
+		if !errors.Is(err, busview.ErrNoBus) || busview.Refused(err) {
+			t.Errorf("err = %v", err)
+		}
 	}
 }
 

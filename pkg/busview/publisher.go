@@ -236,6 +236,7 @@ func (p *Publisher) snapshot(context.Context, []byte) *nats.Msg {
 	p.mu.Unlock()
 	for _, r := range p.cfg.Sensors() {
 		s.Sensors = append(s.Sensors, p.reading(r))
+		s.SensorInfos = append(s.SensorInfos, info(r.Sensor))
 	}
 	return reply(s)
 }
@@ -280,6 +281,9 @@ func (p *Publisher) reading(r sensor.Reading) *v1.SensorReading {
 	switch r.State {
 	case sensor.Unavailable:
 		m.Unavailable, m.Value = true, 0
+		if r.Err != nil {
+			m.Reason = r.Err.Error()
+		}
 	case sensor.OK:
 		m.Health = v1.Health_HEALTH_OK
 	case sensor.Warning:
@@ -288,6 +292,24 @@ func (p *Publisher) reading(r sensor.Reading) *v1.SensorReading {
 		m.Health = v1.Health_HEALTH_CRITICAL
 	}
 	return m
+}
+
+// info describes a sensor. A limit of zero is none.
+func info(s *sensor.Sensor) *v1.SensorInfo {
+	limit := func(v float64) *float64 {
+		if v == 0 {
+			return nil
+		}
+		return &v
+	}
+	l := s.Limits
+	return &v1.SensorInfo{
+		SensorId: s.ID, Name: s.Name, Type: sensorType(s.Unit), Unit: string(s.Unit), HostOnly: s.HostOnly,
+		Limits: &v1.SensorLimits{
+			LowerCritical: limit(l.LowerCritical), LowerWarning: limit(l.LowerWarning),
+			UpperWarning: limit(l.UpperWarning), UpperCritical: limit(l.UpperCritical),
+		},
+	}
 }
 
 func sensorType(u sensor.Unit) v1.SensorType {
