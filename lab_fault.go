@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/operator"
 )
@@ -102,7 +103,17 @@ func (b *BMC) keepWriting() {
 // errNoStore is returned by the faults that need the store.
 var errNoStore = errors.New("the flash store is not mounted")
 
-const faultUsage = "usage: fault panic-child|goexit-child|nilderef|storm|stall-root [seconds]|stall-writing|stored|hang|fatal|exit|panic-unguarded"
+// pressed is how long the power button is held before fault pressing crashes the
+// BMC, less than it takes to switch the host on.
+const pressed = 100 * time.Millisecond
+
+// fatal ends the runtime.
+func fatal() {
+	var mu sync.Mutex
+	mu.Unlock()
+}
+
+const faultUsage = "usage: fault panic-child|goexit-child|nilderef|storm|stall-root [seconds]|stall-writing|stored|hang|fatal|exit|panic-unguarded|pressing"
 
 // faultCommand implements fault: the fault injection of the resilience tests. What
 // each fault should do:
@@ -118,13 +129,15 @@ const faultUsage = "usage: fault panic-child|goexit-child|nilderef|storm|stall-r
 //	hang:        the same, for a CPU that never yields
 //	fatal, exit, panic-unguarded: the runtime cannot recover, the crash is
 //	             recorded and the BMC resets
+//	pressing:    the same while the power button is pressed to switch the host
+//	             on, which has to be on afterwards
 func (b *BMC) faultCommand() console.Command {
 	return console.Command{
 		Name: "fault",
-		Help: "fault panic-child|goexit-child|nilderef|storm|stall-root|stall-writing|stored|hang|fatal|exit|panic-unguarded — inject a fault",
+		Help: "fault panic-child|goexit-child|nilderef|storm|stall-root|stall-writing|stored|hang|fatal|exit|panic-unguarded|pressing — inject a fault",
 		Complete: func(prev []string, _ string) []string {
 			if len(prev) == 0 {
-				return []string{"panic-child", "goexit-child", "nilderef", "storm", "stall-root", "stall-writing", "stored", "hang", "fatal", "exit", "panic-unguarded"}
+				return []string{"panic-child", "goexit-child", "nilderef", "storm", "stall-root", "stall-writing", "stored", "hang", "fatal", "exit", "panic-unguarded", "pressing"}
 			}
 			return nil
 		},
@@ -181,11 +194,17 @@ func (b *BMC) faultCommand() console.Command {
 						}
 					})
 			case "fatal":
-				return "unlock of an unlocked mutex in the child faults",
-					lab.inject(func() {
-						var mu sync.Mutex
-						mu.Unlock()
-					})
+				return "unlock of an unlocked mutex in the child faults", lab.inject(fatal)
+			case "pressing":
+				err := b.power(context.Background(), bmcdev.PowerRequest{Action: bmcdev.ActionOn, Actor: "fault"})
+				if err != nil {
+					return "", err
+				}
+				if b.host.Power() != bmcdev.PoweringOn {
+					return "", errors.New("the host is on already, so no button is pressed")
+				}
+				time.AfterFunc(pressed, fatal)
+				return "the runtime crashes while the power button is pressed", nil
 			case "exit":
 				return "os.Exit(3) in the child faults", lab.inject(func() { os.Exit(3) })
 			case "panic-unguarded":

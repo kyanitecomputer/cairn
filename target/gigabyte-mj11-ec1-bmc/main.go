@@ -11,9 +11,12 @@ import (
 
 	board "github.com/usbarmory/tamago/board/gigabyte/mj11ec1bmc"
 
+	"src.kyanite.computer/aspeed-go/hal/gpio"
 	"src.kyanite.computer/cairn"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/platform/ast2500"
+	"src.kyanite.computer/cairn/platform/ast2500/hostlines"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/eeprom"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sensors"
 )
@@ -21,9 +24,18 @@ import (
 const (
 	// The EEPROM is on I2C8, which Linux calls i2c-7.
 	eepromBus, eepromAddr = 8, 0x51
-	// powerGood is GPIOH0. It is high while the supplies of the host are up.
-	powerGood = 56
 )
+
+// hostWiring is found out on the board. The buttons of the front panel are on D0,
+// D2 and D4, and the host is on the pins after them.
+func hostWiring() hostlines.Config {
+	return hostlines.Config{
+		PowerGood: 56, // H0
+		Buttons: map[hostpower.Button]gpio.Pin{
+			hostpower.PowerButton: 24, hostpower.ResetButton: 26, hostpower.NMIButton: 28,
+		},
+	}
+}
 
 func main() {
 	soc := ast2500.New(ast2500.Config{
@@ -44,7 +56,7 @@ func main() {
 		Store:    soc.Flash(ast2500.FlashMap{Chip: 64 << 20, Firmware: 16 << 20, Store: 2 << 20}),
 		Identity: eeprom.New(soc.EEPROM(eepromBus, eepromAddr)),
 		Network:  soc.Network(ast2500.NetworkConfig{NCSI: true}),
-		Host:     cairn.Host{Lines: soc.Host(powerGood)},
+		Host:     cairn.Host{Lines: soc.Host(hostWiring())},
 		Control:  sensors.Groups(),
 	})
 }
