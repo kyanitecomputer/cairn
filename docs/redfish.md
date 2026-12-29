@@ -36,6 +36,16 @@ A login is never refused for lack of room. The 9th session of an account ends th
 has not used for the longest time, so give a script that never logs out an account of
 its own. When the whole table is full, the account with the most sessions gives one up.
 
+## Sensors and health
+
+Every sensor of the board is in the `Sensors` of the chassis, with its limits, and every fan with a
+tachometer in the `Fans` of the thermal subsystem. A sensor that can't be read is
+`UnavailableOffline` and has no `Reading`. One that has a value but no `Health` is not judged: it has
+no limits, or they don't apply while the host is off.
+
+The health of the chassis is that of its worst sensor, and one that can't be read counts as a
+warning. The health of the manager is that of the BMC itself, as in `show state`.
+
 ## The log
 
 The log service has the last 256 records of this boot. They are shared between four

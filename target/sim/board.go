@@ -7,14 +7,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/netip"
 
 	"src.kyanite.computer/cairn"
 	"src.kyanite.computer/cairn/pkg/bmccmd"
+	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
+	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/telemetry/keys"
 	"src.kyanite.computer/core/watchdog"
 )
@@ -25,6 +28,7 @@ type platform Sim
 var _ interface {
 	cairn.Platform
 	cairn.Restarter
+	cairn.Measurer
 } = (*platform)(nil)
 
 func (*platform) Name() string { return "host simulation" }
@@ -56,6 +60,38 @@ func (p *platform) Restart() {
 		p.cancel()
 	}
 }
+
+// simSensors has a sensor of each kind, and one that cannot be read.
+func simSensors() []cairn.Control {
+	return []cairn.Control{{Name: "sensors", Sensors: []cairn.Sensor{
+		{Sensor: control.Sensor{Name: "P_12V", Kind: control.ADC}, Limits: sensor.Limits{LowerWarning: 10.8, UpperWarning: 13.2}},
+		{Sensor: control.Sensor{Name: "CPU_TEMP", Kind: control.SBTSI}, Limits: sensor.Limits{UpperWarning: 88, UpperCritical: 93}},
+		{Sensor: control.Sensor{Name: "BOARD_TEMP", Kind: control.TMP75}, Limits: sensor.Limits{UpperWarning: 85, UpperCritical: 90}},
+		{Sensor: control.Sensor{Name: "CPU_FAN", Kind: control.Tach}, Limits: sensor.Limits{LowerWarning: 300, LowerCritical: 150}},
+	}}}
+}
+
+func (*platform) Measure([]control.Sensor) (control.Driver, error) { return driver{}, nil }
+
+// driver has values that never change.
+type driver struct{}
+
+var errNoAnswer = errors.New("no answer")
+
+func (driver) Read(s control.Sensor) (int32, error) {
+	switch s.Kind {
+	case control.ADC:
+		return 12_080, nil
+	case control.Tach:
+		return 2_150, nil
+	case control.SBTSI:
+		return 48_500, nil
+	}
+	return 0, errNoAnswer
+}
+
+func (driver) SetDuty(uint32, int) error { return errors.ErrUnsupported }
+func (driver) Release(uint32) error      { return nil }
 
 // identity is what an EEPROM would tell.
 type identity struct{}

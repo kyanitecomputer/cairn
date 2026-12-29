@@ -174,6 +174,22 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	t.Fatalf("never: %s", what)
 }
 
+// typeUntil types a command again and again until the console shows want: right
+// after the start the bus has not told the console anything yet.
+func (p *platform) typeUntil(t *testing.T, command, want string) {
+	t.Helper()
+	for range 100 {
+		_, _ = io.WriteString(p.keys, command+"\r")
+		for range 10 {
+			if strings.Contains(p.String(), want) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	t.Fatalf("%s never shows %q:\n%s", command, want, p)
+}
+
 func services(s *BMC) []string {
 	var names []string
 	for _, c := range s.op.Tree().Children {
@@ -193,8 +209,8 @@ func TestLeftOutIsNotThere(t *testing.T) {
 	if st := s.bmc.Status(); st.State != bmcstate.Ready {
 		t.Errorf("a board without parts is %v: %v", st.State, st.Problems)
 	}
-	_, _ = io.WriteString(p.keys, "power status\rreboot\rshow state\r")
-	eventually(t, "the state on the console", func() bool { return strings.Contains(p.String(), "BMC:         ready") })
+	_, _ = io.WriteString(p.keys, "power status\rreboot\r")
+	p.typeUntil(t, "show state", "BMC:         ready")
 	if !strings.Contains(p.String(), `unknown command: "reboot"`) {
 		t.Errorf("a reboot command without a way to restart:\n%s", p)
 	}
@@ -309,8 +325,7 @@ func TestBrokenPartsAreSaid(t *testing.T) {
 	if st.State != bmcstate.Degraded || !slices.Equal(parts, []string{partNetwork, partStore}) {
 		t.Errorf("state %v with problems in %v", st.State, parts)
 	}
-	_, _ = io.WriteString(p.keys, "show state\r")
-	eventually(t, "the reason on the console", func() bool { return strings.Contains(p.String(), "network    warning: broken on purpose") })
+	p.typeUntil(t, "show state", "network    warning: broken on purpose")
 	if slices.Contains(services(s), "ssh") || slices.Contains(services(s), "redfish") {
 		t.Errorf("services of a network that did not start: %v", services(s))
 	}

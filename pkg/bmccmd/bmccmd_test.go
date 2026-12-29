@@ -10,14 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"src.kyanite.computer/cairn/pkg/bmccmd"
 	"src.kyanite.computer/cairn/pkg/bmcdev"
+	"src.kyanite.computer/cairn/pkg/busview"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/redfishbmc/redfishtest"
-	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/cfgstore"
 	"src.kyanite.computer/core/console"
 	"src.kyanite.computer/core/supervise"
+	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
 )
 
 func sections() []bmccmd.Section {
@@ -173,19 +176,34 @@ func newConfig(t *testing.T) bmccmd.Config {
 }
 
 func TestSensorsText(t *testing.T) {
-	volts, fan := &sensor.Sensor{Name: "P_12V", Unit: sensor.Volts}, &sensor.Sensor{Name: "CPU_FAN", Unit: sensor.RPM}
-	got := bmccmd.Sensors(func() []sensor.Reading {
-		return []sensor.Reading{
-			{Sensor: volts, State: sensor.OK, Value: 12.0088},
-			{Sensor: fan, State: sensor.Critical},
-			{Sensor: fan, Value: 7, Err: errors.New("no answer")},
+	const volts, fan = v1.SensorType_SENSOR_TYPE_VOLTAGE, v1.SensorType_SENSOR_TYPE_FAN_SPEED
+	got := bmccmd.Sensors(func() []busview.Sensor {
+		return []busview.Sensor{
+			{Info: &v1.SensorInfo{Name: "P_12V"}, Reading: &v1.SensorReading{Type: volts, Unit: "V", Value: 12.0088, Health: v1.Health_HEALTH_OK}},
+			{Info: &v1.SensorInfo{Name: "P_5V"}, Reading: &v1.SensorReading{Type: volts, Unit: "V", Value: 0.02}},
+			{Info: &v1.SensorInfo{Name: "CPU_FAN"}, Reading: &v1.SensorReading{Type: fan, Unit: "rpm", Health: v1.Health_HEALTH_CRITICAL}},
+			{Info: &v1.SensorInfo{Name: "CPU_FAN"}, Reading: &v1.SensorReading{Type: fan, Unit: "rpm", Unavailable: true, Reason: "no answer"}},
 		}
 	}).Text()
 	want := "P_12V          12.009 V  ok\n" +
+		"P_5V            0.020 V  not judged\n" +
 		"CPU_FAN           0 rpm  critical\n" +
 		"CPU_FAN               -  unavailable (no answer)"
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestStateText(t *testing.T) {
+	got := bmccmd.StateText(&v1.BmcState{
+		Phase: v1.BmcPhase_BMC_PHASE_DEGRADED, Since: timestamppb.Now(),
+		Problems: []*v1.BmcProblem{{Part: "store", Text: "broken", Severity: v1.Health_HEALTH_CRITICAL}},
+	})
+	if want := "BMC:         degraded for 0s\n  store      critical: broken"; got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if got := bmccmd.StateText(nil); !strings.Contains(got, "unknown") {
+		t.Errorf("without a bus: %s", got)
 	}
 }
 

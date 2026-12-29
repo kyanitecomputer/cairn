@@ -130,7 +130,7 @@ func (p *provider) GetChassis(_ context.Context, prm server.Params) (*gen.Chassi
 		SerialNumber:       id.SerialNumber,
 		AssetTag:           id.AssetTag,
 		PowerState:         p.power(),
-		Status:             enabled(),
+		Status:             p.chassisStatus(),
 		ThermalSubsystem:   odata.Link(base + "/ThermalSubsystem"),
 		PowerSubsystem:     odata.Link(base + "/PowerSubsystem"),
 		Sensors:            odata.Link(base + "/Sensors"),
@@ -155,8 +155,7 @@ const (
 	systemLink  = odata.Link("/redfish/v1/Systems/" + systemID)
 )
 
-// The chassis subsystems exist for the Redfish clients that expect them, and
-// say nothing about health: the BMC has no sensor or power drivers yet.
+// The power subsystem exists for the Redfish clients that expect it.
 
 func (p *provider) hasChassis(prm server.Params) bool { return prm.Get("ChassisId") == chassisID }
 
@@ -164,7 +163,9 @@ func (p *provider) GetThermalSubsystem(_ context.Context, prm server.Params) (*g
 	if !p.hasChassis(prm) {
 		return nil, nil
 	}
-	return &gen.ThermalSubsystem{Id: "ThermalSubsystem", Name: "Thermal Subsystem", Status: enabled()}, nil
+	return &gen.ThermalSubsystem{
+		Id: "ThermalSubsystem", Name: "Thermal Subsystem", Status: enabled(), Fans: odata.Link(fansURI),
+	}, nil
 }
 
 func (p *provider) PatchThermalSubsystem(ctx context.Context, prm server.Params, patch *gen.ThermalSubsystemPatch) (*gen.ThermalSubsystem, error) {
@@ -181,18 +182,8 @@ func (p *provider) GetPowerSubsystem(_ context.Context, prm server.Params) (*gen
 	return &gen.PowerSubsystem{Id: "PowerSubsystem", Name: "Power Subsystem", Status: enabled()}, nil
 }
 
-func (p *provider) ListSensor(context.Context, server.Params) ([]string, error) {
-	return []string{}, nil
-}
 func (p *provider) ListControl(context.Context, server.Params) ([]string, error) {
 	return []string{}, nil
-}
-
-func (p *provider) GetEnvironmentMetrics(_ context.Context, prm server.Params) (*gen.EnvironmentMetrics, error) {
-	if !p.hasChassis(prm) {
-		return nil, nil
-	}
-	return &gen.EnvironmentMetrics{Id: "EnvironmentMetrics", Name: "Environment Metrics"}, nil
 }
 
 // --- ComputerSystem -----------------------------------------------------------
@@ -305,7 +296,7 @@ func (p *provider) GetManager(_ context.Context, prm server.Params) (*gen.Manage
 		UUID:               UUID(p.cfg.Identity.UUID, "manager"),
 		Model:              "Cairn",
 		FirmwareVersion:    p.cfg.Firmware.Version,
-		Status:             healthy(),
+		Status:             p.managerStatus(),
 		NetworkProtocol:    odata.Link(base + "/NetworkProtocol"),
 		EthernetInterfaces: odata.Link(base + "/EthernetInterfaces"),
 		LogServices:        odata.Link(base + "/LogServices"),
@@ -317,7 +308,12 @@ func (p *provider) GetManager(_ context.Context, prm server.Params) (*gen.Manage
 		},
 	}
 	if p.cfg.Restart != nil {
-		m.Actions = &gen.ManagerActions{Reset: &odata.ActionTarget{Target: base + "/Actions/Manager.Reset"}}
+		m.Actions = &gen.ManagerActions{Reset: &odata.ActionTarget{
+			Target: base + "/Actions/Manager.Reset",
+			AllowableValues: map[string][]string{"ResetType": {
+				string(gen.ResourceResetTypeForceRestart), string(gen.ResourceResetTypeGracefulRestart),
+			}},
+		}}
 	}
 	return m, nil
 }
@@ -343,8 +339,8 @@ func (p *provider) ResetManager(ctx context.Context, prm server.Params, params *
 		return nil, badResetType("Manager", rt)
 	}
 	p.log(ctx, "BMC restart requested ("+string(rt)+")")
-	if restart, ok := ctx.Value(restartKey{}).(*bool); ok {
-		*restart = true
+	if restart, ok := ctx.Value(restartKey{}).(*restartRequest); ok {
+		*restart = restartRequest{asked: true, account: actor(ctx)}
 	}
 	return nil, nil
 }

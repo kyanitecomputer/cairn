@@ -400,7 +400,7 @@ func (w *slowWriter) FlushError() error {
 func TestManagerResetSlowClient(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var restarted time.Time
-		r := newRig(t, func(c *redfishbmc.Config) { c.Restart = func() { restarted = time.Now() } })
+		r := newRig(t, func(c *redfishbmc.Config) { c.Restart = func(string) { restarted = time.Now() } })
 		req := httptest.NewRequest(http.MethodPost, "/redfish/v1/Managers/bmc/Actions/Manager.Reset", strings.NewReader(`{}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.SetBasicAuth("admin", password)
