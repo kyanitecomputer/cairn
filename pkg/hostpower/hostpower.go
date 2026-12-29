@@ -64,6 +64,13 @@ type Driver interface {
 	Release(b Button) error
 }
 
+// Announcer is a [Driver] with a line that tells the host that the BMC is ready
+// for it. The firmware of the host may wait for that.
+type Announcer interface {
+	// Announce sets the line.
+	Announce(ready bool) error
+}
+
 // Timing is how long the buttons are pressed and what the host gets to react.
 type Timing struct {
 	// On, Soft, Reset and NMI are the lengths of the presses.
@@ -291,6 +298,8 @@ func (m *Machine) Drain(ctx context.Context) error {
 // of the button when it returns, also after a panic, and tries that for a second
 // if the driver fails.
 func (m *Machine) Run(ctx context.Context) error {
+	m.announce(ctx, !m.draining)
+	defer m.announce(ctx, false)
 	defer func() {
 		for range releaseTries {
 			if m.letGo(ctx); m.pressed == 0 {
@@ -309,6 +318,7 @@ func (m *Machine) Run(ctx context.Context) error {
 			c.answer <- m.handle(ctx, c.req, m.look(ctx))
 		case done := <-m.drains:
 			m.draining = true
+			m.announce(ctx, false)
 			m.drained = append(m.drained, done)
 		case <-t.C:
 			m.look(ctx)
@@ -316,6 +326,18 @@ func (m *Machine) Run(ctx context.Context) error {
 		m.fired(ctx, m.sm.Tick(ctx, time.Now()))
 		m.hold(ctx)
 		t.Reset(m.wait())
+	}
+}
+
+// announce tells the host whether the BMC is ready for it. A host that is not told
+// only starts later.
+func (m *Machine) announce(ctx context.Context, ready bool) {
+	a, ok := m.cfg.Driver.(Announcer)
+	if !ok {
+		return
+	}
+	if err := a.Announce(ready); err != nil {
+		m.log(ctx, slog.LevelWarn, "tell the host whether the BMC is ready: "+err.Error())
 	}
 }
 
