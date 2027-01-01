@@ -30,10 +30,12 @@ import (
 	"src.kyanite.computer/aspeed-go/reg"
 	"src.kyanite.computer/cairn"
 	"src.kyanite.computer/cairn/pkg/control"
+	"src.kyanite.computer/cairn/pkg/hostconsole"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/indicator"
 	"src.kyanite.computer/cairn/platform/ast2500/buses"
 	"src.kyanite.computer/cairn/platform/ast2500/chipid"
+	"src.kyanite.computer/cairn/platform/ast2500/hostcom"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlines"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlink"
 	"src.kyanite.computer/cairn/platform/ast2500/indicators"
@@ -161,6 +163,24 @@ func (s *SoC) Measure(sensors []control.Sensor) (control.Driver, error) {
 
 // Host returns the lines to the host.
 func (s *SoC) Host(cfg hostlines.Config) cairn.HostLines { return &hostLines{soc: s, cfg: cfg} }
+
+// HostConsole returns the serial console of the host, which is COM1 to it.
+func (s *SoC) HostConsole() cairn.HostConsole { return hostCOM{s} }
+
+type hostCOM struct{ soc *SoC }
+
+// Open implements [cairn.HostConsole]. From then on every reset gives the input
+// back to the connector first.
+func (h hostCOM) Open(received func(data []byte, lost bool)) (hostconsole.Driver, error) {
+	d, err := hostcom.Open(received, scu.Unit{}, reg.Memory{})
+	if err != nil {
+		return nil, err
+	}
+	h.soc.BeforeReset(func() { _ = d.TakeInput(false) })
+	soc.VIC.Register(hostcom.IRQ, d.Interrupt)
+	soc.VIC.EnableIRQ(hostcom.IRQ)
+	return d, nil
+}
 
 // Indicators returns the LEDs and the location button.
 func (s *SoC) Indicators(cfg indicators.Config) cairn.Indicators { return leds{s, cfg} }
