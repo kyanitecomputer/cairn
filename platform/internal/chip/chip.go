@@ -75,7 +75,7 @@ type Chip struct {
 	crash *crashrec.Store
 	prev  crashrec.Previous
 
-	beforeReset func()
+	beforeReset []func()
 }
 
 // New returns the chip. It touches no hardware.
@@ -87,10 +87,10 @@ func New(hw Hardware, cfg Config) *Chip {
 	return &Chip{hw: hw, cfg: cfg, tty: pollio.New(hw.UART)}
 }
 
-// BeforeReset sets what every reset that Cairn makes does first, such as letting
-// go of the lines to the host. It also runs after a crash, so fn must not
+// BeforeReset adds something that every reset that Cairn makes does first, such as
+// letting go of the lines to the host. It also runs after a crash, so fn must not
 // allocate, lock or wait. Call it before the services start.
-func (c *Chip) BeforeReset(fn func()) { c.beforeReset = fn }
+func (c *Chip) BeforeReset(fn func()) { c.beforeReset = append(c.beforeReset, fn) }
 
 // timer is the watchdog as the wait for the flash uses it.
 type timer struct{ watchdog.Hardware }
@@ -180,8 +180,8 @@ func (c *Chip) Restart() {
 // that hangs by three. Every reset cairn makes comes through here, as a boot
 // from a busy flash may hang for good. It cannot allocate, as a crash ends here.
 func (c *Chip) reset() {
-	if c.beforeReset != nil {
-		c.beforeReset()
+	for _, fn := range c.beforeReset {
+		fn()
 	}
 	c.hw.Flash.Wait()
 	c.hw.Watchdog.Reset(wdt.ResetSoC)
