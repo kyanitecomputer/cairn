@@ -84,7 +84,7 @@ tachometer in the `Fans` of the thermal subsystem. A sensor that can't be read i
 no limits, or they don't apply while the host is off.
 
 The health of the chassis is that of its worst sensor, and one that can't be read counts as a
-warning. The health of the manager is that of the BMC itself, as in `show state`.
+warning, unless it belongs to the host and that is off. The health of the manager is that of the BMC itself, as in `show state`.
 
 ## The log
 

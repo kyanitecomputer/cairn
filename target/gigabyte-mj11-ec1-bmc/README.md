@@ -5,8 +5,8 @@ on. The BMC is an ASPEED AST2500 (ARM1176JZ-S) with a 64 MiB boot flash.
 [fstart](https://github.com/fstart-io/fstart) starts it.
 
 Working: the serial console (UART5), the dedicated network port, SSH, Redfish over HTTPS,
-accounts and settings in the flash, a log of the current boot, supply rails and the CPU
-fan, the power of the host, and the LEDs.
+accounts and settings in the flash, a log of the current boot, supply rails, temperatures
+and the CPU fan, the power of the host, and the LEDs.
 
 Not working yet:
 

@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright (c) The Kyanite Authors
 
-// Package sensors lists the supply rails and the fan of the MJ11-EC1. The scales
-// and limits are those of the vendor's sensor records.
+// Package sensors lists the supply rails, the temperatures and the fan of the
+// MJ11-EC1. The scales and limits are those of the vendor's sensor records.
 package sensors
 
 import (
 	"src.kyanite.computer/cairn"
 	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/pkg/sensor"
+	"src.kyanite.computer/cairn/platform/ast2500/buses"
 )
 
 const (
@@ -19,13 +20,35 @@ const (
 	// four steps of the ADC each.
 	hysteresisSteps = 3 * 4
 	perVolt         = 1000
+
+	temperatureHysteresis = 3
+
+	cpuBus = 3
+	// boardBus is channel 0 of the switch on I2C5. Channel 1 leads to the
+	// voltage regulators of the processor and has no number on purpose.
+	boardBus = 20
 )
+
+// Channels returns the I2C buses behind switches.
+func Channels() []buses.Channel {
+	return []buses.Channel{{Number: boardBus, Bus: 5, Addr: 0x71, Channel: 0}}
+}
 
 // Groups returns the sensors. A fan that stands still takes seconds to read, so
 // it does not share a loop with the rails.
 func Groups() []cairn.Control {
 	return []cairn.Control{
 		{Name: "rails", Sensors: rails()},
+		{Name: "temperatures", Sensors: []cairn.Sensor{
+			{
+				Sensor: control.Sensor{Name: "CPU0_TEMP", Kind: control.SBTSI, Bus: cpuBus, Address: 0x4c, HostOnly: true},
+				Limits: sensor.Limits{UpperWarning: 88, UpperCritical: 93, Hysteresis: temperatureHysteresis},
+			},
+			{
+				Sensor: control.Sensor{Name: "MB_TEMP1", Kind: control.TMP75, Bus: boardBus, Address: 0x4c},
+				Limits: sensor.Limits{UpperWarning: 85, UpperCritical: 90, Hysteresis: temperatureHysteresis},
+			},
+		}},
 		{Name: "fans", Sensors: []cairn.Sensor{{
 			Sensor: control.Sensor{Name: "CPU_FAN", Kind: control.Tach, Channel: 0, HostOnly: true},
 			Limits: sensor.Limits{LowerCritical: fanCritical, LowerWarning: fanWarning, Hysteresis: fanWarning - fanCritical},

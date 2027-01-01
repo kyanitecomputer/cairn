@@ -95,6 +95,7 @@ func TestChassisHealth(t *testing.T) {
 	}{
 		"no sensors":            {nil, nil},
 		"not judged":            {[]*v1.SensorReading{off}, "OK"},
+		"one is asleep":         {[]*v1.SensorReading{ok, {Unavailable: true, Health: v1.Health_HEALTH_OK}}, "OK"},
 		"one cannot be read":    {[]*v1.SensorReading{ok, {Unavailable: true}}, "Warning"},
 		"the worst one decides": {[]*v1.SensorReading{ok, {Health: v1.Health_HEALTH_CRITICAL}, {Unavailable: true}}, "Critical"},
 	} {

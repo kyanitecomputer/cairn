@@ -18,6 +18,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/platform/ast2500/measure"
 	"src.kyanite.computer/cairn/target/gigabyte-mj11-ec1-bmc/sensors"
+	hali2c "src.kyanite.computer/embedded-go-hal/i2c"
 )
 
 const (
@@ -86,9 +87,31 @@ type chip struct {
 func (b *board) Measure(ds []control.Sensor) (control.Driver, error) {
 	unit := scu.Unit{Registers: b}
 	cfg := measure.Config{ADC: adc.DefaultConfig(), Tach: pwmtach.DefaultConfig(), Sensors: ds, Log: slog.New(slog.DiscardHandler)}
+	cfg.Bus = b.bus
 	cfg.ADC.SCU, cfg.ADC.Registers = unit, b
 	cfg.Tach.SCU, cfg.Tach.Registers = unit, b
 	return measure.New(cfg)
+}
+
+// i2c is a bus with a temperature sensor at 0x4c.
+type i2c [0x11]byte
+
+func (p i2c) Transaction(addr uint16, ops []hali2c.Operation) error {
+	if addr != 0x4c {
+		return errors.New("NAK")
+	}
+	copy(ops[1].Read, p[ops[0].Write[0]:])
+	return nil
+}
+
+func (b *board) bus(n uint32) (hali2c.Bus, error) {
+	switch n {
+	case 3:
+		return i2c{0x01: 51, 0x10: 0x80}, nil
+	case sensors.Channels()[0].Number:
+		return i2c{31, 0x80}, nil
+	}
+	return nil, errors.New("no such bus")
 }
 
 // groups returns the table after the check that the BMC does at its start.
@@ -116,6 +139,7 @@ func TestBoardAtWork(t *testing.T) {
 	want := map[string]float64{
 		"P_V12S": 12, "P_V5S": 5, "P_3V3S": 3.3, "P_VSOC_DUAL": 0.875, "P_VCORE": 0.9, "P_VSOC": 0.9,
 		"P_VDDQA": 1.2, "P_VPPA": 2.5, "P_1V8A": 1.8, "P_1V8S": 1.8, "P_3V3A": 3.3, "P_V5A": 5, "CPU_FAN": 6570,
+		"CPU0_TEMP": 51.5, "MB_TEMP1": 31.5,
 	}
 	synctest.Test(t, func(t *testing.T) {
 		b := newBoard(t)
@@ -130,7 +154,7 @@ func TestBoardAtWork(t *testing.T) {
 				if err != nil || math.Abs(v-want[s.Name]) > want[s.Name]/100 {
 					t.Errorf("%s: %v, %v, want %v", s.Name, v, err, want[s.Name])
 				}
-				if l := s.Limits; l.LowerWarning != 0 && (v < l.LowerWarning+l.Hysteresis || l.UpperWarning != 0 && v > l.UpperWarning-l.Hysteresis) {
+				if l := s.Limits; l.LowerWarning != 0 && v < l.LowerWarning+l.Hysteresis || l.UpperWarning != 0 && v > l.UpperWarning-l.Hysteresis {
 					t.Errorf("%s: %v is not well within %+v", s.Name, v, l)
 				}
 				delete(want, s.Name)
@@ -142,6 +166,15 @@ func TestBoardAtWork(t *testing.T) {
 	})
 }
 
+// TestRegulatorsAreOutOfReach: a wrong write to one can destroy the processor.
+func TestRegulatorsAreOutOfReach(t *testing.T) {
+	for _, c := range sensors.Channels() {
+		if c.Bus == 5 && c.Addr == 0x71 && c.Channel != 0 {
+			t.Errorf("channel %d has a number", c.Channel)
+		}
+	}
+}
+
 func TestEnginesFail(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBoard(t)
@@ -151,7 +184,7 @@ func TestEnginesFail(t *testing.T) {
 		if _, err := b.Measure(descriptions(gs[0])); !errors.Is(err, adc.ErrTimeout) {
 			t.Errorf("rails: %v, want ErrTimeout", err)
 		}
-		if _, err := b.Measure(descriptions(gs[1])); !errors.Is(err, pwmtach.ErrPWMPins) {
+		if _, err := b.Measure(descriptions(gs[2])); !errors.Is(err, pwmtach.ErrPWMPins) {
 			t.Errorf("fans: %v, want ErrPWMPins", err)
 		}
 	})

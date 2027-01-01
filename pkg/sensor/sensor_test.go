@@ -154,6 +154,43 @@ func TestHostOnly(t *testing.T) {
 	})
 }
 
+// TestAsleep has a sensor that answers only while the host has power, and falls
+// silent before the monitor knows that the host is off.
+func TestAsleep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &board{err: errors.New("no answer"), host: bmcdev.PowerOff}
+		m, log := b.start(t, sensor.Sensor{Limits: limits, HostOnly: true})
+		expect := func(when string, want sensor.State) {
+			t.Helper()
+			synctest.Wait()
+			if r := m.Readings()[0]; r.State != want || want == sensor.Asleep && !errors.Is(r.Err, sensor.ErrAsleep) {
+				t.Errorf("%s: %s", when, r)
+			}
+		}
+		expect("host off", sensor.Asleep)
+		b.power(bmcdev.PowerOn)
+		time.Sleep(1500 * time.Millisecond)
+		expect("host on, too early", sensor.Asleep)
+		b.set(12, nil)
+		time.Sleep(5*time.Second + 450*time.Millisecond)
+		expect("host on", sensor.OK)
+		b.set(0, errors.New("no answer"))
+		time.Sleep(100 * time.Millisecond) // over one measurement
+		b.power(bmcdev.PowerOff)
+		time.Sleep(3 * time.Second)
+		expect("host off again", sensor.Asleep)
+		if log.Len() != 0 {
+			t.Errorf("nothing is wrong, and the log says %q", log)
+		}
+		b.power(bmcdev.PowerOn)
+		time.Sleep(time.Minute)
+		expect("silent while the host is on", sensor.Unavailable)
+		if got := strings.Count(log.String(), "level=WARN"); got != 1 {
+			t.Errorf("%d warnings: %q", got, log)
+		}
+	})
+}
+
 // TestHostOnlyIsConfirmed gives a sensor of the host a bad value for one
 // reading, and then for good.
 func TestHostOnlyIsConfirmed(t *testing.T) {

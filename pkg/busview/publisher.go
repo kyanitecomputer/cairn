@@ -333,6 +333,8 @@ func (p *Publisher) reading(r sensor.Reading) *v1.SensorReading {
 		if r.Err != nil {
 			m.Reason = r.Err.Error()
 		}
+	case sensor.Asleep:
+		m.Unavailable, m.Value, m.Health, m.Reason = true, 0, v1.Health_HEALTH_OK, sensor.ErrAsleep.Error()
 	case sensor.OK:
 		m.Health = v1.Health_HEALTH_OK
 	case sensor.Warning:

@@ -9,9 +9,10 @@ require (
 	github.com/usbarmory/tamago v0.0.0-00010101000000-000000000000
 	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
-	src.kyanite.computer/aspeed-go v0.0.0-20261229142327-deabd5f60900
+	src.kyanite.computer/aspeed-go v0.0.0-20270101150650-411861f6de3b
 	src.kyanite.computer/core v0.0.0-20261229140405-92a0b27b746d
 	src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170
+	src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1
 	src.kyanite.computer/redfish v0.0.0-20261229134755-98795e5cbf0c
 	src.kyanite.computer/schema/gen/go v0.0.0-20261229134954-d85a93f90aeb
 	src.kyanite.computer/scree v0.0.0-20261225152653-db10a46eca59
@@ -34,7 +35,6 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
-	src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1 // indirect
 	src.kyanite.computer/scree/jetstream v0.0.0-20261224221030-096490ba59d0 // indirect
 )
 
