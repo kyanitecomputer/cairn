@@ -152,6 +152,13 @@ const (
 	smokePower = "host power: off"
 	// smokePowerOn is what power on prints once the host has started.
 	smokePowerOn = "(power on by console)"
+	// smokePowerCycle is what the log says once the host is back.
+	smokePowerCycle = "power cycle: power cycle by console"
+	// smokeIdentify is what identify on prints once the LED is lit.
+	smokeIdentify = "location LED: on"
+	// smokePanel is what the log says when Cairn took the buttons of the front
+	// panel over, ten seconds after it is up.
+	smokePanel = "the BMC handles the buttons of the front panel"
 	// smokeSharedMAC is the address of MAC1 in the synthetic SKU image
 	// (skutest.SharedMAC), which the shared image's stack uses.
 	smokeSharedMAC = "02:4b:59:00:00:02 (MAC1, RMII, NC-SI)"
@@ -1166,7 +1173,8 @@ func (m *Cairn) Smoke(
 	// an address, net ping to its gateway when show net lists it, ncsi when
 	// all three requests were answered, show net once the NC-SI sideband of
 	// the emulated host NIC is active and lists its link, power status, power
-	// on, show sensors, and user list, which must say that Redfish waits for an
+	// on, identify, show sensors, power cycle, which holds the power button for
+	// six seconds, and user list, which must say that Redfish waits for an
 	// administrator. An administrator is made and the HTTPS listener has to
 	// come up, then Redfish is opted out, a hostname set and everything saved,
 	// and the reboot comes. The second boot has to read the hostname back and report
@@ -1186,8 +1194,12 @@ func (m *Cairn) Smoke(
 		smokeNCSI + `=show net\r`,
 		smokeNCSILink + `=power status\r`,
 	}
-	steps = append(steps, smokePower+`=power on\r`, smokePowerOn+`=show sensors\r`)
-	last := smokeSensor
+	steps = append(steps,
+		smokePower+`=power on\r`,
+		smokePowerOn+`=identify on\r`,
+		smokeIdentify+`=show sensors\r`,
+		smokeSensor+`=power cycle\r`)
+	last := smokePowerCycle
 	if lab {
 		steps = append(steps, last+`=fault panic-child\r`)
 		last = smokeFault
@@ -1223,6 +1235,12 @@ func (m *Cairn) Smoke(
 
 	if !smokeRail.MatchString(dedicated) {
 		return "", fmt.Errorf("smoke: show sensors has no plausible P_3V3A\n%s", dedicated)
+	}
+	if got := smokeTemperature.FindAllString(dedicated, -1); len(got) != 2 {
+		return "", fmt.Errorf("smoke: show sensors has the temperatures %q, want two\n%s", got, dedicated)
+	}
+	if !strings.Contains(dedicated, smokePanel) {
+		return "", fmt.Errorf("smoke: the buttons of the front panel were not taken over\n%s", dedicated)
 	}
 
 	// The shared port selected in the store of the same image: the setting
