@@ -16,6 +16,7 @@ import (
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/bmcstate"
+	"src.kyanite.computer/cairn/pkg/busmsg"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/bus"
@@ -213,8 +214,6 @@ func (p *Publisher) Run(ctx context.Context) error {
 	}
 }
 
-type message interface{ MarshalVT() ([]byte, error) }
-
 // publish sends what changed, or everything.
 func (p *Publisher) publish(ctx context.Context, all bool) {
 	p.mu.Lock()
@@ -248,7 +247,7 @@ func (p *Publisher) publish(ctx context.Context, all bool) {
 	p.failed = err != nil
 }
 
-func (p *Publisher) send(subject string, m message) error {
+func (p *Publisher) send(subject string, m busmsg.Message) error {
 	b, err := m.MarshalVT()
 	if err != nil {
 		return err
@@ -260,14 +259,6 @@ func (p *Publisher) log(ctx context.Context, msg string) {
 	p.cfg.Log.LogAttrs(ctx, slog.LevelWarn, msg, slog.String(keys.Component, component))
 }
 
-func reply(m message) *nats.Msg {
-	b, err := m.MarshalVT()
-	if err != nil {
-		return refuse(err)
-	}
-	return &nats.Msg{Data: b}
-}
-
 func (p *Publisher) snapshot(context.Context, []byte) *nats.Msg {
 	p.mu.Lock()
 	s := &v1.BmcSnapshot{Bmc: p.bmc, Host: p.host, Indicators: p.led}
@@ -276,50 +267,50 @@ func (p *Publisher) snapshot(context.Context, []byte) *nats.Msg {
 		s.Sensors = append(s.Sensors, p.reading(r))
 		s.SensorInfos = append(s.SensorInfos, info(r.Sensor))
 	}
-	return reply(s)
+	return refusals.Reply(s)
 }
 
 func (p *Publisher) power(ctx context.Context, data []byte) *nats.Msg {
 	var r v1.HostPowerRequest
 	if err := r.UnmarshalVT(data); err != nil {
-		return refuse(err)
+		return refusals.Refuse(err)
 	}
 	if err := p.cfg.Power(ctx, bmcdev.PowerRequest{
 		Action: action(r.GetReset_().GetResetType()),
 		Actor:  r.GetRequester().GetAccount(),
 		Source: r.GetRequester().GetSource(),
 	}); err != nil {
-		return refuse(err)
+		return refusals.Refuse(err)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return reply(&v1.ResetResponse{PowerState: p.host.GetPowerState(), AcceptedAt: timestamppb.Now()})
+	return refusals.Reply(&v1.ResetResponse{PowerState: p.host.GetPowerState(), AcceptedAt: timestamppb.Now()})
 }
 
 func (p *Publisher) restart(_ context.Context, data []byte) *nats.Msg {
 	var r v1.BmcRestartRequest
 	if err := r.UnmarshalVT(data); err != nil {
-		return refuse(err)
+		return refusals.Refuse(err)
 	}
 	who := r.GetRequester()
 	if who.GetAccount() == "" {
-		return refuse(errors.New("busview: a request without an account"))
+		return refusals.Refuse(errors.New("busview: a request without an account"))
 	}
 	if err := p.cfg.Restart(bmcstate.Reason{Text: "asked for by " + who.GetSource(), Actor: who.GetAccount()}); err != nil {
-		return refuse(err)
+		return refusals.Refuse(err)
 	}
-	return reply(&v1.BmcRestartResponse{})
+	return refusals.Reply(&v1.BmcRestartResponse{})
 }
 
 func (p *Publisher) location(_ context.Context, data []byte) *nats.Msg {
 	var r v1.SetLocationIndicatorRequest
 	if err := r.UnmarshalVT(data); err != nil {
-		return refuse(err)
+		return refusals.Refuse(err)
 	}
 	if err := p.cfg.Location(r.GetActive(), r.GetRequester().GetAccount(), r.GetRequester().GetSource()); err != nil {
-		return refuse(err)
+		return refusals.Refuse(err)
 	}
-	return reply(&v1.IndicatorState{LocationActive: r.GetActive()})
+	return refusals.Reply(&v1.IndicatorState{LocationActive: r.GetActive()})
 }
 
 func (p *Publisher) reading(r sensor.Reading) *v1.SensorReading {
