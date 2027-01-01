@@ -58,7 +58,7 @@ func main() {
 		Store:    soc.Flash(ast2500.FlashMap{Chip: 64 << 20, Firmware: 16 << 20, Store: 2 << 20}),
 		Identity: eeprom.New(soc.EEPROM(eepromBus, eepromAddr)),
 		Network:  soc.Network(ast2500.NetworkConfig{NCSI: true}),
-		Host:     cairn.Host{Lines: soc.Host(hostWiring())},
+		Host:     cairn.Host{Lines: soc.Host(hostWiring()), Console: soc.HostConsole()},
 		Control:  sensors.Groups(),
 		Indicators: soc.Indicators(indicators.Config{
 			Heartbeat: 48, Location: 49, Power: 50, Fault: 51, // G0 to G3

@@ -9,7 +9,7 @@ require (
 	github.com/usbarmory/tamago v0.0.0-00010101000000-000000000000
 	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
-	src.kyanite.computer/aspeed-go v0.0.0-20270101150650-411861f6de3b
+	src.kyanite.computer/aspeed-go v0.0.0-20270101151139-749cb2d5e9a4
 	src.kyanite.computer/core v0.0.0-20261229140405-92a0b27b746d
 	src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170
 	src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1
