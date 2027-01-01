@@ -161,6 +161,11 @@ func TestStates(t *testing.T) {
 		return v.BMC().GetPhase() == v1.BmcPhase_BMC_PHASE_DEGRADED && v.Host() != nil &&
 			v.Sensors()[0].Reading.GetHealth() == v1.Health_HEALTH_CRITICAL
 	})
+	rs.set(0, sensor.Asleep, 0)
+	eventually(t, "the sensor asleep", func() bool { return v.Sensors()[0].Reading.GetUnavailable() })
+	if r := v.Sensors()[0].Reading; r.GetReason() != sensor.ErrAsleep.Error() || busview.SensorHealth(v.Sensors()[:1]) != v1.Health_HEALTH_OK {
+		t.Errorf("asleep = %v", r)
+	}
 	if ps := v.BMC().GetProblems(); len(ps) != 1 || ps[0].GetPart() != "store" || ps[0].GetSeverity() != v1.Health_HEALTH_CRITICAL {
 		t.Errorf("problems = %v", ps)
 	}

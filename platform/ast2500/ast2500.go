@@ -32,6 +32,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/indicator"
+	"src.kyanite.computer/cairn/platform/ast2500/buses"
 	"src.kyanite.computer/cairn/platform/ast2500/chipid"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlines"
 	"src.kyanite.computer/cairn/platform/ast2500/hostlink"
@@ -61,6 +62,8 @@ type Config struct {
 	// OpenBridges leaves the host its ways into the BMC, for development. Any
 	// host then owns the BMC.
 	OpenBridges bool
+	// Channels are the I2C buses behind switches.
+	Channels []buses.Channel
 }
 
 // SoC is the chip.
@@ -69,7 +72,8 @@ type SoC struct {
 
 	cfg   Config
 	gpios *gpio.Controller // the only one, as its lock covers all pins of a register
-	links hostlink.Result  // set by Start
+	i2c   *buses.Buses
+	links hostlink.Result // set by Start
 
 	measured []control.Kind // the engines that Measure started
 
@@ -111,7 +115,7 @@ func New(cfg Config) *SoC {
 			Retained: cfg.Retained, ConsoleTee: cfg.ConsoleTee,
 			WatchdogTimeout: cfg.WatchdogTimeout, MemoryLimit: cfg.MemoryLimit,
 		}),
-		cfg: cfg, gpios: gpio.New(gpio.DefaultConfig()),
+		cfg: cfg, gpios: gpio.New(gpio.DefaultConfig()), i2c: buses.New(cfg.Channels...),
 	}
 }
 
@@ -141,7 +145,7 @@ func (*SoC) CPUIdle() time.Duration { return time.Duration(soc.IdleTime()) }
 
 // Measure implements [cairn.Measurer]. A group may have channels of the ADC or
 // tachometers, but only one group may have each, as starting an engine again
-// takes the channels from the first group.
+// takes the channels from the first group. Temperatures can be in any.
 func (s *SoC) Measure(sensors []control.Sensor) (control.Driver, error) {
 	for _, k := range []control.Kind{control.ADC, control.Tach} {
 		if !slices.ContainsFunc(sensors, func(d control.Sensor) bool { return d.Kind == k }) {
@@ -152,7 +156,7 @@ func (s *SoC) Measure(sensors []control.Sensor) (control.Driver, error) {
 		}
 		s.measured = append(s.measured, k)
 	}
-	return measure.New(measure.Config{ADC: adc.DefaultConfig(), Tach: pwmtach.DefaultConfig(), Sensors: sensors, Log: slog.Default()})
+	return measure.New(measure.Config{ADC: adc.DefaultConfig(), Tach: pwmtach.DefaultConfig(), Bus: s.i2c.Bus, Sensors: sensors, Log: slog.Default()})
 }
 
 // Host returns the lines to the host.

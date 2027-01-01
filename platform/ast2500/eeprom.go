@@ -9,7 +9,6 @@ import (
 	"io"
 	"sync"
 
-	"src.kyanite.computer/aspeed-go/hal/i2c"
 	"src.kyanite.computer/aspeed-go/hal/i2c/at24"
 )
 
@@ -18,17 +17,9 @@ import (
 // address past it wraps.
 //
 // It can only be read. The bus is opened at the first read.
-func (*SoC) EEPROM(bus int, addr uint16) io.ReaderAt {
+func (s *SoC) EEPROM(bus uint32, addr uint16) io.ReaderAt {
 	return &eeprom{open: sync.OnceValues(func() (io.ReaderAt, error) {
-		var scu i2c.SCU
-		scu.ReleaseReset()
-		if err := scu.EnablePins(bus); err != nil {
-			return nil, err
-		}
-		cfg := i2c.DefaultConfig()
-		cfg.Bus = bus
-		cfg.APBClockHz = scu.APBClockHz()
-		b, err := i2c.New(cfg)
+		b, err := s.i2c.Bus(bus)
 		if err != nil {
 			return nil, err
 		}

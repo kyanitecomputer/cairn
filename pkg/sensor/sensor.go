@@ -30,8 +30,12 @@ const (
 	logEvery = 15 * time.Minute
 )
 
-// ErrConfig reports an unusable [Config].
-var ErrConfig = errors.New("sensor: invalid config")
+var (
+	// ErrConfig reports an unusable [Config].
+	ErrConfig = errors.New("sensor: invalid config")
+	// ErrAsleep is why a sensor is [Asleep].
+	ErrAsleep = errors.New("the host is off or starting")
+)
 
 // Unit is what a sensor measures in.
 type Unit string
@@ -50,6 +54,9 @@ const (
 	// Unavailable is a sensor that was not read yet or cannot be read. Its
 	// value means nothing.
 	Unavailable State = iota
+	// Asleep is a sensor of the host that cannot be read while the host is off
+	// or has just started. Nothing is wrong with it.
+	Asleep
 	// NotJudged is a value without a verdict: the sensor has no limits, or
 	// they hold only while the host has power.
 	NotJudged
@@ -64,6 +71,8 @@ const (
 // String returns the state in lower case.
 func (s State) String() string {
 	switch s {
+	case Asleep:
+		return "asleep"
 	case NotJudged:
 		return "not judged"
 	case OK:
@@ -128,10 +137,10 @@ type Reading struct {
 	Sensor *Sensor
 	State  State
 	// Value is what was measured at Time. It is meaningless while the
-	// sensor is [Unavailable].
+	// sensor is [Unavailable] or [Asleep].
 	Value float64
 	Time  time.Time
-	// Err is why the sensor is unavailable.
+	// Err is why it is.
 	Err error
 }
 
@@ -145,8 +154,9 @@ type Config struct {
 	// Settle is how long after the host got power nothing is judged that
 	// depends on it.
 	Settle time.Duration
-	// Confirm is how long after a reading that is worse than the last one a
-	// sensor of the host is read again, and only the second reading counts.
+	// Confirm is how long after a reading that is worse than the last one, or
+	// that failed, a sensor of the host is read again, and only the second
+	// reading counts.
 	// The rails fall before Host tells that the host is off, so it has to be
 	// longer than Host lags behind.
 	Confirm time.Duration
@@ -243,7 +253,8 @@ func (m *Monitor) Run(ctx context.Context) error {
 func (m *Monitor) measure(ctx context.Context, i int, on *time.Time) {
 	was := m.reading(i)
 	now := m.read(i, was.State, on)
-	if now.Sensor.HostOnly && now.State > was.State && now.State >= Warning {
+	worse := now.State > was.State && now.State >= Warning || now.State == Unavailable && was.State != Unavailable
+	if now.Sensor.HostOnly && worse {
 		select {
 		case <-ctx.Done():
 			return
@@ -276,6 +287,8 @@ func (m *Monitor) read(i int, was State, on *time.Time) Reading {
 
 	r := Reading{Sensor: s, Value: v, Time: time.Now(), Err: err}
 	switch {
+	case err != nil && s.HostOnly && !settled:
+		r.State, r.Err = Asleep, ErrAsleep
 	case err != nil:
 		r.State = Unavailable
 	case s.HostOnly && !settled:
@@ -310,7 +323,7 @@ func (l *changeLog) update(ctx context.Context, log *slog.Logger, was, now Readi
 		l.bad = OK
 	}
 	to := now.State
-	if to == NotJudged {
+	if to == NotJudged || to == Asleep {
 		to = OK
 	}
 	changed := to != l.bad
@@ -351,11 +364,11 @@ func (l *changeLog) pay() bool {
 
 // String returns the name, the value and the state.
 func (r Reading) String() string {
-	if r.State == Unavailable {
+	if r.State == Unavailable || r.State == Asleep {
 		if r.Err == nil {
-			return r.Sensor.Name + " unavailable"
+			return r.Sensor.Name + " " + r.State.String()
 		}
-		return fmt.Sprintf("%s unavailable: %v", r.Sensor.Name, r.Err)
+		return fmt.Sprintf("%s %s: %v", r.Sensor.Name, r.State, r.Err)
 	}
 	return fmt.Sprintf("%s %s: %s", r.Sensor.Name, r.Text(), r.State)
 }
