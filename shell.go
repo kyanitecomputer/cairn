@@ -41,6 +41,9 @@ func (b *BMC) newShell(user string) (*console.Shell, error) {
 	if len(b.sensors) > 0 {
 		cfg.Sections = append(cfg.Sections, bmccmd.Sensors(b.console.Sensors))
 	}
+	if b.hostTTY != nil {
+		cfg.Sections = append(cfg.Sections, b.hostTTY.log(!local))
+	}
 	if b.feeder != nil {
 		cfg.Commands = append(cfg.Commands, b.watchdogCommand())
 	}

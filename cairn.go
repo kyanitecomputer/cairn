@@ -27,6 +27,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmccmd"
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/control"
+	"src.kyanite.computer/cairn/pkg/hostconsole"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/indicator"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
@@ -80,7 +81,7 @@ type Ports struct {
 	HTTPS int
 	// Listen opens it. The default listens on all addresses.
 	Listen func(port int) (net.Listener, error)
-	// NoRedirect leaves port 80 closed, and NoSSH port 22.
+	// NoRedirect leaves port 80 closed, and NoSSH the ports 22 and 2200.
 	NoRedirect, NoSSH bool
 	// Certs keeps the certificates instead of the store.
 	Certs pqtls.Store
@@ -105,6 +106,8 @@ type Board struct {
 type Host struct {
 	// Lines is the wiring to it. Without it the BMC has no host.
 	Lines HostLines
+	// Console is its serial console, if the BMC has a line to it.
+	Console HostConsole
 	// Timing is filled from [hostpower.DefaultTiming] where it is zero.
 	Timing hostpower.Timing
 
@@ -119,6 +122,15 @@ type HostLines interface {
 	// driver is also panel.Lines and a [hostpower.Panel], the BMC handles the
 	// buttons of the front panel.
 	Open() (hostpower.Driver, error)
+}
+
+// HostConsole is the serial console of the host. It may also have [Services],
+// [Commands] and [Sections].
+type HostConsole interface {
+	// Open starts to listen. What the host prints goes to received, and lost
+	// says that characters are missing right after it. The connector on the
+	// board has the input.
+	Open(received func(data []byte, lost bool)) (hostconsole.Driver, error)
 }
 
 // Indicators are the LEDs and the location button of the enclosure. They may also
