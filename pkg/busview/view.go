@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
+	"src.kyanite.computer/cairn/pkg/busmsg"
 	"src.kyanite.computer/core/bus"
 	"src.kyanite.computer/core/telemetry/keys"
 	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
@@ -335,7 +336,7 @@ func (v *View) SetLocation(ctx context.Context, on bool, account, source string)
 	return err
 }
 
-func (v *View) request(ctx context.Context, subject string, m message) (*nats.Msg, error) {
+func (v *View) request(ctx context.Context, subject string, m busmsg.Message) (*nats.Msg, error) {
 	b, err := m.MarshalVT()
 	if err != nil {
 		return nil, err
@@ -346,7 +347,7 @@ func (v *View) request(ctx context.Context, subject string, m message) (*nats.Ms
 	if err != nil {
 		return nil, fmt.Errorf("busview: %s: %w", subject, err)
 	}
-	return answer, refused(answer)
+	return answer, refusals.Check(answer)
 }
 
 func (v *View) log(ctx context.Context, msg string) {
