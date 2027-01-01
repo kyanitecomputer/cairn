@@ -206,6 +206,9 @@ type Config struct {
 	States States
 	// Restore is nil if the BMC cannot switch the host on.
 	Restore Restore
+	// HostSSHPort is the port for the serial console of the host, zero if there
+	// is none.
+	HostSSHPort int
 	// Restart restarts the BMC for Manager.Reset, after the response was
 	// sent, for the account that asked. It does not return unless the
 	// restart is refused. Nil does not offer the action.

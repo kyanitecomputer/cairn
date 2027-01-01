@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/banner"
@@ -18,6 +19,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/buildinfo"
 	"src.kyanite.computer/cairn/pkg/busview"
 	"src.kyanite.computer/cairn/pkg/config"
+	"src.kyanite.computer/cairn/pkg/consolebus"
 	"src.kyanite.computer/cairn/pkg/facetui"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/indicator"
@@ -40,8 +42,9 @@ import (
 )
 
 const (
-	busDomain = "local"
-	sshPort   = 22
+	busDomain   = "local"
+	sshPort     = 22
+	hostSSHPort = 2200 // as on other BMCs
 	// ramStoreSize is the size of the store of a board without one that works.
 	ramStoreSize = 2 << 20
 	// heartbeat is how often an idle supervisor loop proves that it lives. It
@@ -57,6 +60,7 @@ const (
 	clientPanel   = "panel"
 	clientLEDs    = "leds"
 	clientRestore = "restore"
+	clientHostSSH = "hostssh"
 )
 
 // The parts of the BMC that report to its state.
@@ -68,6 +72,7 @@ const (
 	partNetwork  = "network"
 	partSensors  = "sensors"
 	partHost     = "host"
+	partHostTTY  = "host console"
 	partLEDs     = "LEDs"
 )
 
@@ -100,8 +105,10 @@ type BMC struct {
 	measure      *busview.View // what the sensors know of the host
 	leds         *busview.View // what the LEDs show
 
-	host  *hostpower.Machine // nil without a host
-	panel *panel.Service     // nil if the BMC does not handle the front panel
+	host    *hostpower.Machine // nil without a host
+	hostTTY *hostTTY           // nil if the BMC does not have its serial console
+	sshKeys sync.Mutex         // held while an SSH server looks for its host keys
+	panel   *panel.Service     // nil if the BMC does not handle the front panel
 
 	indicators *indicator.Service // nil without LEDs
 
@@ -161,6 +168,7 @@ func New(cfg Config) (*BMC, error) {
 	b.report(partStore, storeErr)
 	b.report(partBus, busErr)
 	b.report(partHost, b.startHost())
+	b.report(partHostTTY, b.startHostConsole())
 	b.report(partSensors, b.startSensors())
 	b.report(partLEDs, b.startIndicators())
 
@@ -257,6 +265,7 @@ func (b *BMC) openStore() error {
 func (b *BMC) startBus() error {
 	pb := auth.NewPolicy().DenySystem()
 	busview.Allow(pb, clientConsole, clientRedfish, clientSensors, clientPanel, clientLEDs, clientRestore)
+	consolebus.Allow(pb, clientHostSSH)
 	policy, err := pb.Build()
 	if err != nil {
 		return err
@@ -307,8 +316,8 @@ func (b *BMC) newView(client string, rights ...auth.Capability) (*busview.View, 
 // startState starts the state of the BMC.
 func (b *BMC) startState() error {
 	cfg := bmcstate.DefaultConfig()
-	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork, partHost, partSensors, partLEDs}
-	cfg.Quiesce = []func(context.Context) error{b.drainHost, b.stopPanel}
+	cfg.Parts = []string{partIdentity, partStore, partBus, partKeys, partNetwork, partHost, partHostTTY, partSensors, partLEDs}
+	cfg.Quiesce = []func(context.Context) error{b.drainHost, b.stopPanel, b.closeHostConsole}
 	cfg.Reset = func(bmcstate.Reason) {
 		b.logger.Flush()
 		if r, ok := b.cfg.Platform.(Restarter); ok {
@@ -404,6 +413,9 @@ func (b *BMC) describe(facts Facts) redfishbmc.Config {
 	if b.restorer != nil {
 		c.Restore = restoreSettings{b.settings}
 	}
+	if b.hostTTY != nil && !b.cfg.Ports.NoSSH {
+		c.HostSSHPort = hostSSHPort
+	}
 	c.HTTPSPort = b.cfg.Ports.HTTPS
 	c.Log = func(msg string, args ...any) {
 		slog.Info(msg, append(args, slog.String(keys.Component, "redfish"))...)
@@ -479,6 +491,9 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 	if b.panel != nil {
 		add("panel", b.panel.Run)
 	}
+	if b.hostTTY != nil {
+		svcs = append(svcs, b.hostTTY.services()...)
+	}
 	if b.restorer != nil {
 		add("restore", b.restorer.Run)
 		add("restore-bus", b.restoreView.Run)
@@ -525,6 +540,9 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 	}
 	if b.link != nil && !b.cfg.Ports.NoSSH && b.cfg.Platform.Entropy() == nil {
 		add("ssh", b.runSSH)
+		if b.hostTTY != nil {
+			add("ssh-host", b.runHostSSH)
+		}
 	}
 
 	cfg := operator.DefaultConfig()
@@ -547,6 +565,9 @@ func (b *BMC) parts() []any {
 	if b.cfg.Host.Lines != nil {
 		ps = append(ps, b.cfg.Host.Lines)
 	}
+	if b.cfg.Host.Console != nil {
+		ps = append(ps, b.cfg.Host.Console)
+	}
 	if b.cfg.Indicators != nil {
 		ps = append(ps, b.cfg.Indicators)
 	}
@@ -564,14 +585,9 @@ func sessionUser(rw io.ReadWriter) string {
 	return "unknown"
 }
 
-// runSSH serves the console over SSH to administrators. The port opens only
-// once there is one. The host keys wait for the network, as making them takes a
-// while.
+// runSSH serves the console over SSH.
 func (b *BMC) runSSH(ctx context.Context) error {
-	if !b.link.WaitReady(ctx).IsValid() {
-		return ctx.Err()
-	}
-	srv, err := sshd.New(b.store, b.redfish.Identity, func(rw io.ReadWriter) {
+	return b.serveSSH(ctx, sshPort, func(rw io.ReadWriter) {
 		// A shell per session, as it has the line and the history.
 		sh, err := b.newShell(sessionUser(rw))
 		if err != nil {
@@ -580,8 +596,4 @@ func (b *BMC) runSSH(ctx context.Context) error {
 		}
 		sh.Run(rw)
 	})
-	if err != nil {
-		return err
-	}
-	return srv.ListenAndServe(ctx, sshPort)
 }

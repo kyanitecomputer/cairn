@@ -75,6 +75,18 @@ func TestPowerRestorePolicy(t *testing.T) {
 	}
 }
 
+func TestHostSerialConsole(t *testing.T) {
+	const system = "/redfish/v1/Systems/1"
+	r := newRig(t, func(c *redfishbmc.Config) { c.HostSSHPort = 2200 })
+	console, _ := r.get(t, "reader", system)["SerialConsole"].(map[string]any)
+	if ssh, _ := console["SSH"].(map[string]any); ssh["Port"] != 2200.0 || ssh["ServiceEnabled"] != true {
+		t.Errorf("SerialConsole = %v", console)
+	}
+	if got, ok := newRig(t, nil).get(t, "reader", system)["SerialConsole"]; ok {
+		t.Errorf("a host without a console has SerialConsole %v", got)
+	}
+}
+
 func TestNoRestorePolicy(t *testing.T) {
 	r := newRig(t, nil)
 	if got, ok := r.get(t, "reader", "/redfish/v1/Systems/1")["PowerRestorePolicy"]; ok {

@@ -271,6 +271,11 @@ func (p *provider) GetComputerSystem(_ context.Context, prm server.Params) (*gen
 		s.PowerRestorePolicy = restorePolicies[r.PowerRestore()]
 		s.PowerOnDelaySeconds = new(r.PowerOnDelay().Seconds())
 	}
+	if port := p.cfg.HostSSHPort; port != 0 {
+		s.SerialConsole = &gen.ComputerSystemHostSerialConsole{SSH: &gen.ComputerSystemSerialConsoleProtocol{
+			ServiceEnabled: new(true), Port: new(int64(port)), SharedWithManagerCLI: new(false),
+		}}
+	}
 	if types := p.systemResets(); len(types) > 0 {
 		s.Actions = &gen.ComputerSystemActions{
 			Reset: &odata.ActionTarget{

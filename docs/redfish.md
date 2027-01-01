@@ -70,6 +70,18 @@ Set the BIOS to stay off, or the host starts without asking Cairn. Cairn waits u
 again, so that the machines of a rack do not all start at once. A restart of the BMC alone never touches the
 host.
 
+## The console of the host
+
+`SerialConsole` of the system says that the serial console of the host is on port 2200 over SSH, for
+administrators:
+
+```sh
+ssh -p 2200 admin@<address of the BMC>
+```
+
+It starts with the last output. The first session types, and the others watch. `~.` at the start of a line
+ends a session. What the host prints is never in the log of the BMC.
+
 ## Finding the machine
 
 `LocationIndicatorActive` of the chassis and of the system is the location LED. It can be changed, and
