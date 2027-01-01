@@ -105,8 +105,10 @@ var (
 	stressStored = regexp.MustCompile(`stored (\d+)\r?\n`)
 	stressFailed = regexp.MustCompile(`write \d+ failed: .*`)
 	// smokeRail is a standby rail in show sensors, there without the host.
-	smokeRail  = regexp.MustCompile(`P_3V3A +3\.[1-5]\d\d V  ok`)
-	stressLast = regexp.MustCompile(`last record (\d+)`)
+	smokeRail = regexp.MustCompile(`P_3V3A +3\.[1-5]\d\d V  ok`)
+	// smokeTemperature is the processor or the board, while the host is on.
+	smokeTemperature = regexp.MustCompile(`(?:CPU0_TEMP|MB_TEMP1) +[2-9]\d C`)
+	stressLast       = regexp.MustCompile(`last record (\d+)`)
 )
 
 // checkStress compares the last record that was acknowledged before the
