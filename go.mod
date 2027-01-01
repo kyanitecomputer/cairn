@@ -4,7 +4,7 @@ go 1.27.2
 
 require (
 	connectrpc.com/connect/v2 v2.2.0
-	github.com/nats-io/nats.go v1.55.0
+	github.com/nats-io/nats.go v1.56.0
 	github.com/soypat/lneto v0.4.1-0.20261222195253-4a1a0a057bc1
 	github.com/usbarmory/tamago v0.0.0-00010101000000-000000000000
 	golang.org/x/sys v0.51.0
