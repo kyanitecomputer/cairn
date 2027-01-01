@@ -25,6 +25,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/pwprompt"
 	"src.kyanite.computer/cairn/pkg/redfishbmc"
 	"src.kyanite.computer/cairn/pkg/redfishunit"
+	"src.kyanite.computer/cairn/pkg/restore"
 	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/cairn/pkg/weakkeys"
 	"src.kyanite.computer/core/auth"
@@ -55,6 +56,7 @@ const (
 	clientSensors = "sensors"
 	clientPanel   = "panel"
 	clientLEDs    = "leds"
+	clientRestore = "restore"
 )
 
 // The parts of the BMC that report to its state.
@@ -103,6 +105,9 @@ type BMC struct {
 
 	indicators *indicator.Service // nil without LEDs
 
+	restorer    *restore.Service // nil if the BMC cannot switch the host on
+	restoreView *busview.View
+
 	link    Link // nil without a network
 	sensors []*sensor.Monitor
 	feeder  *watchdog.Feeder // nil without a watchdog
@@ -144,6 +149,7 @@ func New(cfg Config) (*BMC, error) {
 	if facts.MAC != ([6]byte{}) {
 		defaults.MgmtMAC = facts.MAC
 	}
+	defaults.Host = cfg.Host.Lines != nil
 	b.settings = config.New(b.store, defaults)
 	slog.LogAttrs(context.Background(), slog.LevelInfo, "system config",
 		append([]slog.Attr{slog.String(keys.Component, "cfg")}, b.settings.LogAttrs()...)...)
@@ -250,7 +256,7 @@ func (b *BMC) openStore() error {
 // startBus starts the internal bus. The BMC works without it.
 func (b *BMC) startBus() error {
 	pb := auth.NewPolicy().DenySystem()
-	busview.Allow(pb, clientConsole, clientRedfish, clientSensors, clientPanel, clientLEDs)
+	busview.Allow(pb, clientConsole, clientRedfish, clientSensors, clientPanel, clientLEDs, clientRestore)
 	policy, err := pb.Build()
 	if err != nil {
 		return err
@@ -395,6 +401,9 @@ func (b *BMC) describe(facts Facts) redfishbmc.Config {
 	c.Network = netView{b.settings, b.link}
 	c.Logs = b.logs
 	c.States = b.web
+	if b.restorer != nil {
+		c.Restore = restoreSettings{b.settings}
+	}
 	c.HTTPSPort = b.cfg.Ports.HTTPS
 	c.Log = func(msg string, args ...any) {
 		slog.Info(msg, append(args, slog.String(keys.Component, "redfish"))...)
@@ -469,6 +478,10 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 	}
 	if b.panel != nil {
 		add("panel", b.panel.Run)
+	}
+	if b.restorer != nil {
+		add("restore", b.restorer.Run)
+		add("restore-bus", b.restoreView.Run)
 	}
 	if b.measure != nil && b.host != nil && len(b.sensors) > 0 {
 		add("sensors-bus", b.measure.Run)

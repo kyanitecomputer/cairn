@@ -30,7 +30,7 @@ type Options struct {
 func Command(ed *config.Editor, opt Options) console.Command {
 	return console.Command{
 		Name: "config",
-		Help: "config [get|set|unset|save|discard] — system configuration (hostname, mgmt_ip, mgmt_mac, mgmt_iface); set stages, save writes",
+		Help: "config [get|set|unset|save|discard] — system configuration (" + strings.Join(config.Settings(), ", ") + "); set stages, save writes",
 		Complete: func(prev []string, _ string) []string {
 			switch {
 			case len(prev) == 0:
@@ -103,7 +103,7 @@ func line(v config.Value) string {
 	if v.Removal {
 		note = "pending removal, default"
 	}
-	return fmt.Sprintf("%-9s %-20s (%s)", v.Name, v.Value, note)
+	return fmt.Sprintf("%-14s %-20s (%s)", v.Name, v.Value, note)
 }
 
 func save(ed *config.Editor, opt Options) (string, error) {

@@ -85,6 +85,7 @@ var _ interface {
 	cairn.Measurer
 	cairn.Unique
 	cairn.Vitals
+	cairn.PowerMemory
 	cairn.Idler
 	cairn.Services
 	cairn.Commands

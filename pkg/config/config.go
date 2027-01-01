@@ -18,6 +18,11 @@
 //	sys.webui             "on" or "off": the web UI, off by default
 //	host.panel_buttons    "enabled" or "disabled": whether the buttons of the
 //	                      front panel do something, enabled by default
+//	host.power_restore    "always-off", "always-on" or "last-state": what happens
+//	                      to the host after a power loss, always-off by default,
+//	                      which leaves it to the firmware of the host
+//	host.power_on_delay   seconds to wait before that, none by default
+//	host.was_on           "yes" or "no": the host before a power loss
 //
 // # Defaults
 //
@@ -38,6 +43,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"src.kyanite.computer/core/cfgstore"
 )
@@ -65,6 +71,8 @@ type Defaults struct {
 	RedfishOff bool
 	// WebUIOn offers the web UI from the factory, under the same conditions.
 	WebUIOn bool
+	// Host says that the BMC has a host, whose settings are refused otherwise.
+	Host bool
 	// PanelButtons says that the BMC can disable the buttons of the front
 	// panel. Without it the setting is refused.
 	PanelButtons bool
@@ -210,6 +218,37 @@ func (m *Manager) PanelButtons() string {
 		return PanelDisabled
 	}
 	return PanelEnabled
+}
+
+// PowerRestore returns [RestoreOff], [RestoreOn] or [RestoreLast].
+func (m *Manager) PowerRestore() string {
+	if v := m.getString("host.power_restore", RestoreOff); m.def.Host && (v == RestoreOn || v == RestoreLast) {
+		return v
+	}
+	return RestoreOff
+}
+
+// PowerOnDelay returns how long to wait before the host is switched on after a
+// power loss.
+func (m *Manager) PowerOnDelay() time.Duration {
+	n, err := strconv.Atoi(m.getString("host.power_on_delay", "0"))
+	if err != nil || n < 0 || n > maxPowerOnDelay {
+		return 0
+	}
+	return time.Duration(n) * time.Second
+}
+
+const wasOnKey = "host.was_on"
+
+// WasOn reports whether the host was on when [Manager.KeepOn] was called last.
+func (m *Manager) WasOn() bool { return m.getString(wasOnKey, "no") == "yes" }
+
+// KeepOn keeps whether the host is on, for after a power loss.
+func (m *Manager) KeepOn(on bool) error {
+	if on {
+		return m.setString(wasOnKey, "yes")
+	}
+	return m.setString(wasOnKey, "no")
 }
 
 // WebUIEnabled tells whether the web UI may be offered, by the rules of

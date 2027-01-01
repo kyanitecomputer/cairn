@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"src.kyanite.computer/core/cfgstore"
 )
@@ -26,7 +28,21 @@ const (
 	// something, for boards with [Defaults.PanelButtons]. It is read once at
 	// boot.
 	SettingPanelButtons = "panel_buttons"
+	// SettingPowerRestore is what happens to the host after a power loss.
+	SettingPowerRestore = "power_restore"
+	// SettingPowerOnDelay is how many seconds to wait before that.
+	SettingPowerOnDelay = "power_on_delay"
 )
+
+// The values of [SettingPowerRestore].
+const (
+	RestoreOff  = "always-off"
+	RestoreOn   = "always-on"
+	RestoreLast = "last-state"
+)
+
+// maxPowerOnDelay is the largest [SettingPowerOnDelay], in seconds.
+const maxPowerOnDelay = 600
 
 // The values of [SettingPanelButtons].
 const (
@@ -57,6 +73,10 @@ var settings = []setting{
 	{SettingMgmtMAC, "sys.mgmt_mac", plain(canonMAC), func(m *Manager) string { return macString(m.MgmtMAC()) }},
 	{SettingMgmtIface, "sys.mgmt_iface", canonIface, (*Manager).MgmtInterface},
 	{SettingPanelButtons, "host.panel_buttons", canonPanel, (*Manager).PanelButtons},
+	{SettingPowerRestore, "host.power_restore", canonRestore, (*Manager).PowerRestore},
+	{SettingPowerOnDelay, "host.power_on_delay", canonDelay, func(m *Manager) string {
+		return strconv.Itoa(int(m.PowerOnDelay() / time.Second))
+	}},
 }
 
 // Settings returns the names of the settings, in the order they are saved.
@@ -111,6 +131,29 @@ func canonPanel(m *Manager, v string) (string, error) {
 		return "", fmt.Errorf("%w: %s or %s", ErrInvalidValue, PanelEnabled, PanelDisabled)
 	}
 	return v, nil
+}
+
+var errNoHost = fmt.Errorf("%w: this BMC has no host", ErrInvalidValue)
+
+func canonRestore(m *Manager, v string) (string, error) {
+	switch {
+	case !m.def.Host:
+		return "", errNoHost
+	case v != RestoreOff && v != RestoreOn && v != RestoreLast:
+		return "", fmt.Errorf("%w: %s, %s or %s", ErrInvalidValue, RestoreOff, RestoreOn, RestoreLast)
+	}
+	return v, nil
+}
+
+func canonDelay(m *Manager, v string) (string, error) {
+	n, err := strconv.Atoi(v)
+	switch {
+	case !m.def.Host:
+		return "", errNoHost
+	case err != nil || n < 0 || n > maxPowerOnDelay:
+		return "", fmt.Errorf("%w: seconds, 0 to %d", ErrInvalidValue, maxPowerOnDelay)
+	}
+	return strconv.Itoa(n), nil
 }
 
 func canonHostname(v string) (string, error) {
@@ -237,6 +280,10 @@ func (e *Editor) defaultValue(s setting) string {
 		return e.m.def.MgmtInterface
 	case SettingPanelButtons:
 		return PanelEnabled
+	case SettingPowerRestore:
+		return RestoreOff
+	case SettingPowerOnDelay:
+		return "0"
 	default:
 		return macString(e.m.def.MgmtMAC)
 	}
