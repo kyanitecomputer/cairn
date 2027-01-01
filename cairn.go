@@ -196,6 +196,14 @@ type Vitals interface {
 	Boot() string
 }
 
+// PowerMemory is a [Platform] that can tell a power loss from other restarts.
+// Without it the host is never switched on by itself.
+type PowerMemory interface {
+	// PowerLost reports whether the power was lost before this start. If the
+	// chip cannot tell, it was not.
+	PowerLost() bool
+}
+
 // Idler is a [Platform] that counts for how long its CPU was idle.
 type Idler interface {
 	// CPUIdle is that time since the start.

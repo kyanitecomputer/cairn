@@ -178,6 +178,15 @@ func (noStates) RequestPower(context.Context, bmcdev.PowerRequest) error {
 	return bmcdev.ErrPowerUnsupported
 }
 
+// Restore is the setting of what happens to the host after a power loss. The
+// values are the ones of package config.
+type Restore interface {
+	PowerRestore() string
+	PowerOnDelay() time.Duration
+	// SetRestore refuses a wrong value with [config.ErrInvalidValue].
+	SetRestore(policy string, delay time.Duration) error
+}
+
 // Config describes the platform to the Redfish resources.
 type Config struct {
 	Identity Identity
@@ -195,6 +204,8 @@ type Config struct {
 	// States is what the services of the BMC tell about themselves, and the
 	// way to ask for something. Nil knows nothing: no sensors and no health.
 	States States
+	// Restore is nil if the BMC cannot switch the host on.
+	Restore Restore
 	// Restart restarts the BMC for Manager.Reset, after the response was
 	// sent, for the account that asked. It does not return unless the
 	// restart is refused. Nil does not offer the action.

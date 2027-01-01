@@ -125,6 +125,9 @@ func (c *Chip) Boot() string {
 	return fmt.Sprintf("#%d, reset by %s", c.crash.Boot(), crash.ResetWords(c.crash.Reset()))
 }
 
+// PowerLost implements [cairn.PowerMemory].
+func (c *Chip) PowerLost() bool { return c.crash.Reset().Reason == crashrec.ReasonPowerOn }
+
 // record opens the crash record, and from then on records what the runtime
 // prints into it. It resets the chip when the runtime exits, which a fatal
 // error, an unrecovered panic or an exit of a dependency ends in, so that the

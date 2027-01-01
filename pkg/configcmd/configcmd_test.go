@@ -47,7 +47,7 @@ func TestConfigSetSaveGet(t *testing.T) {
 	if m.Hostname() != "x" || len(saved) != 1 || saved[0] != "hostname" {
 		t.Errorf("hostname %q, Saved called with %v", m.Hostname(), saved)
 	}
-	if out, _ := run("get"); !strings.Contains(out, "hostname  x") || !strings.Contains(out, "(saved)") || !strings.Contains(out, "(default)") {
+	if out, _ := run("get"); !strings.Contains(out, "hostname       x") || !strings.Contains(out, "(saved)") || !strings.Contains(out, "(default)") {
 		t.Errorf("get = %q", out)
 	}
 	if out, _ := run("save"); out != "nothing staged" {

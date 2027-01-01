@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"reflect"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/busview"
+	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/redfish/auth"
 	"src.kyanite.computer/redfish/gen"
 	"src.kyanite.computer/redfish/odata"
@@ -265,6 +267,10 @@ func (p *provider) GetComputerSystem(_ context.Context, prm server.Params) (*gen
 	if s.PowerState != "" {
 		s.Status = enabled()
 	}
+	if r := p.cfg.Restore; r != nil {
+		s.PowerRestorePolicy = restorePolicies[r.PowerRestore()]
+		s.PowerOnDelaySeconds = new(r.PowerOnDelay().Seconds())
+	}
 	if types := p.systemResets(); len(types) > 0 {
 		s.Actions = &gen.ComputerSystemActions{
 			Reset: &odata.ActionTarget{
@@ -281,6 +287,20 @@ func (p *provider) PatchComputerSystem(ctx context.Context, prm server.Params, p
 	if s == nil || err != nil {
 		return nil, err
 	}
+	policy, delay := patch.PowerRestorePolicy, patch.PowerOnDelaySeconds
+	if p.cfg.Restore != nil {
+		patch.PowerRestorePolicy, patch.PowerOnDelaySeconds = nil, nil
+	}
+	rest := *patch
+	rest.LocationIndicatorActive = nil
+	if err := readOnly(&rest); err != nil {
+		return nil, err
+	}
+	if p.cfg.Restore != nil && (policy != nil || delay != nil) {
+		if err := p.setRestore(ctx, s, policy, delay); err != nil {
+			return nil, err
+		}
+	}
 	on, err := p.setLocation(ctx, patch, &patch.LocationIndicatorActive)
 	if err != nil {
 		return nil, err
@@ -289,6 +309,42 @@ func (p *provider) PatchComputerSystem(ctx context.Context, prm server.Params, p
 		s.LocationIndicatorActive = on
 	}
 	return s, nil
+}
+
+var restorePolicies = map[string]gen.ComputerSystemPowerRestorePolicyTypes{
+	config.RestoreOff:  gen.ComputerSystemPowerRestorePolicyTypesAlwaysOff,
+	config.RestoreOn:   gen.ComputerSystemPowerRestorePolicyTypesAlwaysOn,
+	config.RestoreLast: gen.ComputerSystemPowerRestorePolicyTypesLastState,
+}
+
+// setRestore changes the settings for after a power loss, and s to match. What is
+// nil stays as it is.
+func (p *provider) setRestore(ctx context.Context, s *gen.ComputerSystem, policy *gen.ComputerSystemPowerRestorePolicyTypes, delay *float64) error {
+	if policy != nil {
+		s.PowerRestorePolicy = *policy
+	}
+	if delay != nil {
+		s.PowerOnDelaySeconds = delay
+	}
+	name := string(s.PowerRestorePolicy) // No value of the setting, so it is refused.
+	for n, rp := range restorePolicies {
+		if rp == s.PowerRestorePolicy {
+			name = n
+		}
+	}
+	seconds := *s.PowerOnDelaySeconds
+	if seconds != math.Trunc(seconds) || math.Abs(seconds) > math.MaxInt32 {
+		seconds = -1
+	}
+	err := p.cfg.Restore.SetRestore(name, time.Duration(seconds)*time.Second)
+	switch {
+	case errors.Is(err, config.ErrInvalidValue):
+		return &server.Error{Status: http.StatusBadRequest, MessageID: odata.MsgPropertyValueFormatError, Message: "The setting was refused: " + err.Error() + "."}
+	case err != nil:
+		return &server.Error{Status: http.StatusInternalServerError, MessageID: odata.MsgInternalError, Message: "The setting was not saved: " + err.Error()}
+	}
+	p.log(ctx, fmt.Sprintf("after a power loss: %s, delay %g s", s.PowerRestorePolicy, *s.PowerOnDelaySeconds))
+	return nil
 }
 
 // resets are the reset types of a system, in the order that they are offered.

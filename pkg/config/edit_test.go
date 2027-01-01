@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"src.kyanite.computer/core/cfgstore"
 )
@@ -25,6 +26,7 @@ func newManager(t *testing.T) *Manager {
 
 		MgmtInterfaces: []string{"dedicated", "shared", "failover"},
 		PanelButtons:   true,
+		Host:           true,
 	})
 }
 
@@ -35,6 +37,10 @@ func TestEditorSetRejects(t *testing.T) {
 	}{
 		{"nope", "x", ErrUnknownSetting},
 		{SettingPanelButtons, "off", ErrInvalidValue},
+		{SettingPowerRestore, "on", ErrInvalidValue},
+		{SettingPowerOnDelay, "-1", ErrInvalidValue},
+		{SettingPowerOnDelay, "601", ErrInvalidValue},
+		{SettingPowerOnDelay, "5s", ErrInvalidValue},
 		{SettingHostname, "", ErrInvalidValue},
 		{SettingHostname, "-bad", ErrInvalidValue},
 		{SettingHostname, "bad-", ErrInvalidValue},
@@ -77,6 +83,8 @@ func TestEditorStagesUntilSave(t *testing.T) {
 		{SettingMgmtMAC, "02:AA:BB:CC:DD:EE"},
 		{SettingMgmtIface, "Failover"},
 		{SettingPanelButtons, "disabled"},
+		{SettingPowerRestore, RestoreLast},
+		{SettingPowerOnDelay, "030"},
 	} {
 		if err := ed.Set(kv[0], kv[1]); err != nil {
 			t.Fatal(err)
@@ -189,4 +197,30 @@ func FuzzSettings(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestPowerRestore(t *testing.T) {
+	m := newManager(t)
+	if m.PowerRestore() != RestoreOff || m.PowerOnDelay() != 0 || m.WasOn() {
+		t.Errorf("factory settings: %s, %v, was on: %v", m.PowerRestore(), m.PowerOnDelay(), m.WasOn())
+	}
+	ed := m.NewEditor()
+	if err := errors.Join(ed.Set(SettingPowerRestore, RestoreOn), ed.Set(SettingPowerOnDelay, "30")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ed.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if m.PowerRestore() != RestoreOn || m.PowerOnDelay() != 30*time.Second {
+		t.Errorf("after save: %s, %v", m.PowerRestore(), m.PowerOnDelay())
+	}
+	for _, on := range []bool{true, false} {
+		if err := m.KeepOn(on); err != nil || m.WasOn() != on {
+			t.Errorf("KeepOn(%v) = %v, was on: %v", on, err, m.WasOn())
+		}
+	}
+	without := New(m.Store(), Defaults{})
+	if without.PowerRestore() != RestoreOff || !errors.Is(without.NewEditor().Set(SettingPowerRestore, RestoreOn), ErrInvalidValue) {
+		t.Error("a BMC without a host takes the setting")
+	}
 }

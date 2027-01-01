@@ -55,6 +55,7 @@ var _ interface {
 	cairn.Starter
 	cairn.Restarter
 	cairn.Vitals
+	cairn.PowerMemory
 	cairn.Commands
 } = (*SoC)(nil)
 

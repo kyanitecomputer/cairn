@@ -54,6 +54,22 @@ The answer comes when the request was accepted. How it ends is in `PowerState` a
 another action runs, the answer is 503, except for a `ForceOff` during a shutdown. It is 409 if the
 action needs a host that is on.
 
+### After a power loss
+
+`PowerRestorePolicy` of the system says what happens to the host when the power comes back. On the console it
+is `config set power_restore`.
+
+| PowerRestorePolicy | Console | What happens |
+|---|---|---|
+| `AlwaysOff` | `always-off` | nothing, as from the factory: the setting in the host's BIOS decides |
+| `AlwaysOn` | `always-on` | Cairn switches the host on |
+| `LastState` | `last-state` | Cairn switches the host on if it was on before |
+
+Set the BIOS to stay off, or the host starts without asking Cairn. Cairn waits until the host has been off for
+10 s, and then for `PowerOnDelaySeconds` (`power_on_delay`, up to 600) and a random time of up to as much
+again, so that the machines of a rack do not all start at once. A restart of the BMC alone never touches the
+host.
+
 ## Finding the machine
 
 `LocationIndicatorActive` of the chassis and of the system is the location LED. It can be changed, and

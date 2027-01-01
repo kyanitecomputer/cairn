@@ -6,6 +6,8 @@ package cairn
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"time"
 
 	"src.kyanite.computer/cairn/pkg/bmcdev"
@@ -13,6 +15,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/config"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/panel"
+	"src.kyanite.computer/cairn/pkg/restore"
 	v1 "src.kyanite.computer/schema/gen/go/schema/v1"
 )
 
@@ -51,7 +54,7 @@ func (b *BMC) startHost() error {
 	}
 	b.host = m
 	cfg.Changed(m.Status()) // New has not told it, as there was no machine yet.
-	return errors.Join(broken, b.startPanel(lines, cfg.PanelLocked))
+	return errors.Join(broken, b.startPanel(lines, cfg.PanelLocked), b.startRestore())
 }
 
 // startPanel makes the service for the buttons of the front panel. Without a bus
@@ -85,6 +88,46 @@ func (b *BMC) startPanel(driver hostpower.Driver, locked bool) error {
 
 // hostAlive is how long the machine of the host may take for one round.
 const hostAlive = 2 * time.Second
+
+// startRestore makes the service that switches the host on after a power loss.
+func (b *BMC) startRestore() error {
+	if b.host == nil || b.states == nil || !slices.Contains(b.host.PowerActions(), bmcdev.ActionOn) {
+		return nil
+	}
+	view, err := b.newView(clientRestore, busview.CapPower)
+	if err != nil {
+		return err
+	}
+	p, ok := b.cfg.Platform.(PowerMemory)
+	b.restorer, err = restore.New(restore.Config{
+		Host: view, Memory: b.settings, Lost: ok && p.PowerLost(),
+		Policy: func() restore.Policy { return policies[b.settings.PowerRestore()] },
+		Delay:  b.settings.PowerOnDelay,
+		Settle: b.cfg.Host.settle,
+	})
+	b.restoreView = view
+	return err
+}
+
+var policies = map[string]restore.Policy{
+	config.RestoreOff: restore.StayOff, config.RestoreOn: restore.SwitchOn, config.RestoreLast: restore.AsBefore,
+}
+
+// restoreSettings are the settings of the restore policy as Redfish has them.
+type restoreSettings struct{ *config.Manager }
+
+// SetRestore implements [redfishbmc.Restore].
+func (s restoreSettings) SetRestore(policy string, delay time.Duration) error {
+	ed := s.NewEditor()
+	if err := errors.Join(
+		ed.Set(config.SettingPowerRestore, policy),
+		ed.Set(config.SettingPowerOnDelay, strconv.Itoa(int(delay/time.Second))),
+	); err != nil {
+		return err
+	}
+	_, err := ed.Save()
+	return err
+}
 
 // pressable returns why a press of a button would not get to the host.
 func (b *BMC) pressable() error {

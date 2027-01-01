@@ -23,6 +23,7 @@ one above it. Vein has the same split.
 | `pkg/bmccmd` | The console: prompt, `show`, `config` and `power`. A board adds its own commands |
 | `pkg/panel` | The buttons of the front panel, between a finger and the host: it takes them over from the hardware once the BMC is healthy, and gives them back when something fails |
 | `pkg/indicator` | The LEDs of the enclosure and the location button |
+| `pkg/restore` | Switches the host on after a power loss, if the setting says so |
 | `pkg/busview` | The internal bus: what the services publish, and the view of it that Redfish and the console have |
 | `pkg/config` | Typed configuration on top of core's store |
 | `pkg/redfishbmc` | The Redfish resources of a BMC, from data the board provides |
