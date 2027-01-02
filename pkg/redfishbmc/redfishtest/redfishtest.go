@@ -29,6 +29,7 @@ import (
 type States struct {
 	State    *v1.BmcState
 	Measured []busview.Sensor
+	Driven   []*v1.FanReading
 
 	mu   sync.Mutex
 	host *v1.HostState
@@ -44,6 +45,9 @@ func (s *States) BMC() *v1.BmcState { return s.State }
 
 // Sensors implements redfishbmc.States.
 func (s *States) Sensors() []busview.Sensor { return s.Measured }
+
+// Fans implements [redfishbmc.States].
+func (s *States) Fans() []*v1.FanReading { return s.Driven }
 
 // Host implements redfishbmc.States.
 func (s *States) Host() *v1.HostState {

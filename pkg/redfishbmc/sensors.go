@@ -47,7 +47,7 @@ func (p *provider) managerStatus() *gen.ResourceStatus {
 // chassisStatus has the health of the worst sensor.
 func (p *provider) chassisStatus() *gen.ResourceStatus {
 	s := enabled()
-	s.Health = health(busview.SensorHealth(p.cfg.States.Sensors()))
+	s.Health = health(max(busview.SensorHealth(p.cfg.States.Sensors()), busview.FanHealth(p.cfg.States.Fans())))
 	return s
 }
 
@@ -133,6 +133,20 @@ func thresholds(l *v1.SensorLimits) *gen.SensorThresholds {
 	}
 }
 
+// fanDuty returns the percentage that a fan is driven at, nil if it is not.
+func (p *provider) fanDuty(id string) (duty *float64, h v1.Health) {
+	for _, f := range p.cfg.States.Fans() {
+		if f.GetFanId() != id {
+			continue
+		}
+		if f.DutyPercent != nil {
+			duty = new(float64(f.GetDutyPercent()))
+		}
+		return duty, f.GetHealth()
+	}
+	return nil, v1.Health_HEALTH_UNSPECIFIED
+}
+
 func isFan(s busview.Sensor) bool { return s.Info.GetType() == v1.SensorType_SENSOR_TYPE_FAN_SPEED }
 
 // ListFan lists the fans that have a tachometer.
@@ -154,9 +168,14 @@ func (p *provider) GetFan(_ context.Context, prm server.Params) (*gen.Fan, error
 	if !ok || !isFan(s) {
 		return nil, nil
 	}
+	duty, control := p.fanDuty(s.Info.GetSensorId())
+	status := sensorStatus(s.Reading)
+	if !s.Reading.GetUnavailable() {
+		status.Health = health(max(s.Reading.GetHealth(), control))
+	}
 	return &gen.Fan{
-		Id: s.Info.GetSensorId(), Name: s.Info.GetName(), Status: sensorStatus(s.Reading),
-		SpeedPercent: &gen.SensorFanExcerpt{DataSourceUri: sensorsURI + "/" + s.Info.GetSensorId(), SpeedRPM: value(s.Reading)},
+		Id: s.Info.GetSensorId(), Name: s.Info.GetName(), Status: status,
+		SpeedPercent: &gen.SensorFanExcerpt{DataSourceUri: sensorsURI + "/" + s.Info.GetSensorId(), Reading: duty, SpeedRPM: value(s.Reading)},
 	}, nil
 }
 
@@ -174,8 +193,9 @@ func (p *provider) GetEnvironmentMetrics(_ context.Context, prm server.Params) (
 	m := &gen.EnvironmentMetrics{Id: "EnvironmentMetrics", Name: "Environment Metrics"}
 	for _, s := range p.cfg.States.Sensors() {
 		if isFan(s) {
+			duty, _ := p.fanDuty(s.Info.GetSensorId())
 			m.FanSpeedsPercent = append(m.FanSpeedsPercent, gen.SensorFanArrayExcerpt{
-				DataSourceUri: sensorsURI + "/" + s.Info.GetSensorId(), DeviceName: s.Info.GetName(), SpeedRPM: value(s.Reading),
+				DataSourceUri: sensorsURI + "/" + s.Info.GetSensorId(), DeviceName: s.Info.GetName(), Reading: duty, SpeedRPM: value(s.Reading),
 			})
 		}
 	}

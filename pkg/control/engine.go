@@ -36,6 +36,10 @@ type Driver interface {
 	Release(pwm uint32) error
 }
 
+// Holder is a [Driver] that may not drive its fans, for a board on which that was
+// not tried yet. The loop then only says what the curves ask for.
+type Holder interface{ Held() bool }
+
 // engine decides what the fans do. It has no clock of its own.
 type engine struct {
 	cfg *Config
@@ -150,16 +154,22 @@ func (e *engine) drive(i int, clock func() time.Time, tripped bool) {
 		next.RPM = int(tach.Value / 1000)
 	}
 	next.Reason = e.judge(f, desc, last.Reason, now)
+	if e.hostOn && usable(input, now) && input.Value >= minPlausible && input.Value <= maxPlausible {
+		next.Curve = max(desc.Duty(input.Value), desc.MinDuty)
+	}
 	if tripped || e.tripped.Load() {
 		next.Reason = Hardware
 	}
-	if next.Reason.fault() {
+	if next.Reason.Fault() {
 		f.fine, f.lastFault = now.Add(recovery), next.Reason
 	} else if next.Reason == 0 && now.Before(f.fine) {
 		next.Reason = f.lastFault
 	}
+	if h, ok := e.hw.(Holder); ok && next.Reason == 0 && h.Held() {
+		next.Reason = Held
+	}
 	if next.Reason == 0 {
-		next.Duty = f.towards(max(desc.duty(input.Value), desc.MinDuty), last.Duty, now)
+		next.Duty = f.towards(next.Curve, last.Duty, now)
 		if next.Duty != last.Duty || f.letGo {
 			f.letGo = false
 			err := e.hw.SetDuty(desc.PWM, next.Duty)
@@ -205,13 +215,12 @@ func (e *engine) judge(f *fanState, desc Fan, last Reason, now time.Time) Reason
 	if tach.Err == nil && tach.Value > 0 {
 		f.turned = now
 	}
-	usable := func(r Reading) bool { return r.Err == nil && now.Sub(r.Time) <= maxAge }
 	switch {
-	case usable(input) && input.Value >= desc.Critical && input.Value <= maxPlausible:
+	case usable(input, now) && input.Value >= desc.Critical && input.Value <= maxPlausible:
 		return TooHot
 	case now.Sub(e.hostTime) < hostSettle:
 		return Starting
-	case !usable(tach), !usable(input), input.Value < minPlausible, input.Value > maxPlausible:
+	case !usable(tach, now), !usable(input, now), input.Value < minPlausible, input.Value > maxPlausible:
 		return NoInput
 	case now.Sub(f.turned) >= stallTime:
 		return Stalled
@@ -220,6 +229,9 @@ func (e *engine) judge(f *fanState, desc Fan, last Reason, now time.Time) Reason
 	}
 	return 0
 }
+
+// usable reports whether a fan can go by r.
+func usable(r Reading, now time.Time) bool { return r.Err == nil && now.Sub(r.Time) <= maxAge }
 
 // towards returns the next duty on the way from last to target.
 func (f *fanState) towards(target, last int, now time.Time) int {
@@ -233,8 +245,8 @@ func (f *fanState) towards(target, last int, now time.Time) int {
 	return max(target, last-slowDown)
 }
 
-// duty returns what the curve says about a temperature, rounded up.
-func (f Fan) duty(t int32) int {
+// Duty returns what the curve says about a temperature, rounded up.
+func (f Fan) Duty(t int32) int {
 	i := slices.IndexFunc(f.Curve, func(p Point) bool { return t <= p.Temperature })
 	switch i {
 	case -1:

@@ -20,6 +20,15 @@ func SensorHealth(sensors []Sensor) v1.Health {
 	return worst
 }
 
+// FanHealth returns the health of the worst fan control, unspecified without any.
+func FanHealth(fans []*v1.FanReading) v1.Health {
+	worst := v1.Health_HEALTH_UNSPECIFIED
+	for _, f := range fans {
+		worst = max(worst, f.GetHealth())
+	}
+	return worst
+}
+
 // BMCHealth returns how bad the worst problem of the BMC is, unspecified if its
 // state is not known.
 func BMCHealth(bmc *v1.BmcState) v1.Health {

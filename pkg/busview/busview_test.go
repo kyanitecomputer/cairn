@@ -17,6 +17,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/bmcstate"
 	"src.kyanite.computer/cairn/pkg/busview"
+	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/auth"
@@ -367,5 +368,38 @@ func TestConfig(t *testing.T) {
 	}
 	if _, err := busview.NewView(busview.ViewConfig{Device: device}); !errors.Is(err, busview.ErrConfig) {
 		t.Errorf("no connection: %v", err)
+	}
+}
+
+func TestFans(t *testing.T) {
+	p := plane(t)
+	var mu sync.Mutex
+	fans := []control.FanStatus{{Name: "CPU_FAN", Duty: 100, RPM: 9000, Curve: 44, Reason: control.Held}}
+	pub := publisher(t, p, busview.PublisherConfig{Repeat: time.Hour, Fans: func() []control.FanStatus {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(fans)
+	}})
+	run(t, pub.Run)
+	v := view(t, p, "reader", 0)
+	eventually(t, "the fan", func() bool { return len(v.Fans()) == 1 })
+	f := v.Fans()[0]
+	if !f.GetReleased() || f.DutyPercent != nil || f.GetCurvePercent() != 44 || f.GetRpm() != 9000 || f.GetReason() == "" || f.GetHealth() != v1.Health_HEALTH_OK {
+		t.Errorf("held = %v", f)
+	}
+	set := func(s control.FanStatus) {
+		mu.Lock()
+		defer mu.Unlock()
+		fans[0] = s
+	}
+	set(control.FanStatus{Name: "CPU_FAN", Duty: 50, RPM: 4500, Curve: 50})
+	eventually(t, "the duty", func() bool { return v.Fans()[0].GetDutyPercent() == 50 && !v.Fans()[0].GetReleased() })
+	for reason, want := range map[control.Reason]v1.Health{
+		control.HostOff: v1.Health_HEALTH_OK, control.NoInput: v1.Health_HEALTH_WARNING, control.Stalled: v1.Health_HEALTH_CRITICAL,
+	} {
+		set(control.FanStatus{Name: "CPU_FAN", Duty: 100, Reason: reason})
+		eventually(t, reason.String(), func() bool {
+			return v.Fans()[0].GetReason() == reason.String() && busview.FanHealth(v.Fans()) == want
+		})
 	}
 }

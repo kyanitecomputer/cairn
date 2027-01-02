@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -87,6 +89,7 @@ type View struct {
 	sensors map[string]timed[v1.SensorReading]
 	infos   map[string]*v1.SensorInfo
 	order   []string // the IDs of the sensors as they came
+	fans    map[string]timed[v1.FanReading]
 }
 
 // Sensor is a sensor and its last reading. Neither is nil.
@@ -100,13 +103,14 @@ func NewView(cfg ViewConfig) (*View, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}
-	return &View{cfg: cfg, sensors: make(map[string]timed[v1.SensorReading]), infos: make(map[string]*v1.SensorInfo)}, nil
+	return &View{cfg: cfg, sensors: make(map[string]timed[v1.SensorReading]), infos: make(map[string]*v1.SensorInfo), fans: make(map[string]timed[v1.FanReading])}, nil
 }
 
 // Run follows the states until ctx ends.
 func (v *View) Run(ctx context.Context) error {
 	for subject, take := range map[string]func([]byte) error{
 		subjectBMC: v.takeBMC, subjectHost: v.takeHost, subjectLED: v.takeLED, subjectSensor + "*": v.takeSensor,
+		subjectFan + "*": v.takeFan,
 	} {
 		sub, err := v.cfg.Conn.Subscribe(v.cfg.prefix+subject, func(m *nats.Msg) {
 			if err := take(m.Data); err != nil {
@@ -163,6 +167,11 @@ func (v *View) ask(ctx context.Context) error {
 		v.order = append(v.order, r.GetSensorId())
 		if _, ok := v.sensors[r.GetSensorId()]; !ok {
 			v.sensors[r.GetSensorId()] = timed[v1.SensorReading]{r, now}
+		}
+	}
+	for _, f := range s.GetFans() {
+		if _, ok := v.fans[f.GetFanId()]; !ok {
+			v.fans[f.GetFanId()] = timed[v1.FanReading]{f, now}
 		}
 	}
 	for _, id := range early {
@@ -223,6 +232,17 @@ func (v *View) takeSensor(b []byte) error {
 	defer v.mu.Unlock()
 	v.know(m.GetSensorId())
 	v.sensors[m.GetSensorId()] = timed[v1.SensorReading]{m, time.Now()}
+	return nil
+}
+
+func (v *View) takeFan(b []byte) error {
+	m := new(v1.FanReading)
+	if err := m.UnmarshalVT(b); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.fans[m.GetFanId()] = timed[v1.FanReading]{m, time.Now()}
 	return nil
 }
 
@@ -292,6 +312,23 @@ func (v *View) Sensors() []Sensor {
 		rs = append(rs, Sensor{info, r})
 	}
 	return rs
+}
+
+// Fans returns what the fans do, by their names. One that there is no news of is
+// left out: what it does is not known.
+func (v *View) Fans() []*v1.FanReading {
+	if v == nil {
+		return nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	var fs []*v1.FanReading
+	for _, id := range slices.Sorted(maps.Keys(v.fans)) {
+		if f := v.fans[id]; f.fresh(v.cfg.MaxAge) {
+			fs = append(fs, f.msg)
+		}
+	}
+	return fs
 }
 
 // RequestPower asks for a power action. It returns once the request was accepted

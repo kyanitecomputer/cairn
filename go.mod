@@ -9,12 +9,12 @@ require (
 	github.com/usbarmory/tamago v0.0.0-00010101000000-000000000000
 	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
-	src.kyanite.computer/aspeed-go v0.0.0-20270101151139-749cb2d5e9a4
+	src.kyanite.computer/aspeed-go v0.0.0-20270102111939-66376697eba3
 	src.kyanite.computer/core v0.0.0-20261229140405-92a0b27b746d
 	src.kyanite.computer/dmtf v0.0.0-20261226104045-ec2b051b1170
 	src.kyanite.computer/embedded-go-hal v0.0.0-20261217200635-1a06b9d8f0f1
 	src.kyanite.computer/redfish v0.0.0-20261229134755-98795e5cbf0c
-	src.kyanite.computer/schema/gen/go v0.0.0-20261229134954-d85a93f90aeb
+	src.kyanite.computer/schema/gen/go v0.0.0-20270102110614-06507c8a4014
 	src.kyanite.computer/scree v0.0.0-20261225152653-db10a46eca59
 )
 
@@ -39,7 +39,7 @@ require (
 )
 
 // The ASPEED support is not upstream yet.
-replace github.com/usbarmory/tamago => github.com/kyanitecomputer/tamago v0.0.0-20261228205031-ec0691e52e4a
+replace github.com/usbarmory/tamago => github.com/kyanitecomputer/tamago v0.0.0-20270102110609-b61949ab1eab
 
 // The storage interface is not upstream yet, the same fork as in core.
 replace github.com/nats-io/nats-server/v2 => github.com/kyanitecomputer/nats-server/v2 v2.0.0-20261217133753-9d4ff6715d84
