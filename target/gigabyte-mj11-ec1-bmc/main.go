@@ -43,7 +43,7 @@ func hostWiring() hostlines.Config {
 func main() {
 	soc := ast2500.New(ast2500.Config{
 		DMA: board.DMA(), Retained: board.Retained(), ConsoleTee: board.SetConsoleTee,
-		OpenBridges: openBridges, Channels: sensors.Channels(),
+		OpenBridges: openBridges, Channels: sensors.Channels(), DriveFans: driveFans,
 	})
 	cairn.Main(cairn.Config{
 		Board: cairn.Board{ID: "gigabyte-mj11-ec1-bmc", Manufacturer: "Gigabyte", Model: "MJ11-EC1", Chassis: gen.ChassisTypeRackMount},

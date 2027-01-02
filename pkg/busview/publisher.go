@@ -17,6 +17,7 @@ import (
 	"src.kyanite.computer/cairn/pkg/bmcdev"
 	"src.kyanite.computer/cairn/pkg/bmcstate"
 	"src.kyanite.computer/cairn/pkg/busmsg"
+	"src.kyanite.computer/cairn/pkg/control"
 	"src.kyanite.computer/cairn/pkg/hostpower"
 	"src.kyanite.computer/cairn/pkg/sensor"
 	"src.kyanite.computer/core/bus"
@@ -42,6 +43,8 @@ type PublisherConfig struct {
 	Domain, Device string
 	// Sensors returns the last readings. It is nil on a BMC without sensors.
 	Sensors func() []sensor.Reading
+	// Fans returns what the fans do. It is nil on a BMC that controls none.
+	Fans func() []control.FanStatus
 	// Power and Restart carry out the requests. They return once the request
 	// was accepted or refused. Nil refuses all.
 	Power   func(context.Context, bmcdev.PowerRequest) error
@@ -75,6 +78,9 @@ func (c *PublisherConfig) Normalize() error {
 	if c.Sensors == nil {
 		c.Sensors = func() []sensor.Reading { return nil }
 	}
+	if c.Fans == nil {
+		c.Fans = func() []control.FanStatus { return nil }
+	}
 	if c.Power == nil {
 		c.Power = func(context.Context, bmcdev.PowerRequest) error { return bmcdev.ErrPowerUnsupported }
 	}
@@ -105,6 +111,7 @@ type Publisher struct {
 	bmcNew, hostNew bool               // not published yet
 	ledNew          bool
 	judged          map[string]sensor.State
+	driven          map[string]control.FanStatus
 	failed          bool // whether the last publish failed, to log it once
 }
 
@@ -114,7 +121,7 @@ func NewPublisher(cfg PublisherConfig) (*Publisher, error) {
 	if err := cfg.Normalize(); err != nil {
 		return nil, err
 	}
-	return &Publisher{cfg: cfg, wake: make(chan struct{}, 1), judged: make(map[string]sensor.State)}, nil
+	return &Publisher{cfg: cfg, wake: make(chan struct{}, 1), judged: make(map[string]sensor.State), driven: make(map[string]control.FanStatus)}, nil
 }
 
 // SetBMC takes a new state of the BMC. It never waits for the bus, and so can be
@@ -239,6 +246,16 @@ func (p *Publisher) publish(ctx context.Context, all bool) {
 		p.judged[r.Sensor.ID] = r.State
 		errs = append(errs, p.send(subjectSensor+r.Sensor.ID, p.reading(r)))
 	}
+	for _, f := range p.cfg.Fans() {
+		// The speed is never the same twice and is that of the sensor anyway.
+		now := f
+		now.RPM = 0
+		if was, ok := p.driven[f.Name]; ok && was == now && !all {
+			continue
+		}
+		p.driven[f.Name] = now
+		errs = append(errs, p.send(subjectFan+f.Name, fan(f)))
+	}
 	// What was lost comes again with the next repeat.
 	err := errors.Join(errs...)
 	if err != nil && !p.failed {
@@ -266,6 +283,9 @@ func (p *Publisher) snapshot(context.Context, []byte) *nats.Msg {
 	for _, r := range p.cfg.Sensors() {
 		s.Sensors = append(s.Sensors, p.reading(r))
 		s.SensorInfos = append(s.SensorInfos, info(r.Sensor))
+	}
+	for _, f := range p.cfg.Fans() {
+		s.Fans = append(s.Fans, fan(f))
 	}
 	return refusals.Reply(s)
 }
@@ -331,6 +351,28 @@ func (p *Publisher) reading(r sensor.Reading) *v1.SensorReading {
 	case sensor.Warning:
 		m.Health = v1.Health_HEALTH_WARNING
 	case sensor.Critical:
+		m.Health = v1.Health_HEALTH_CRITICAL
+	}
+	return m
+}
+
+// fan describes what a fan does. It has no duty while it is released.
+func fan(f control.FanStatus) *v1.FanReading {
+	m := &v1.FanReading{
+		FanId: f.Name, Rpm: new(uint32(max(f.RPM, 0))), Released: f.Reason != 0, Health: v1.Health_HEALTH_OK, Timestamp: timestamppb.Now(),
+	}
+	if f.Curve > 0 {
+		m.CurvePercent = new(uint32(f.Curve))
+	}
+	if !m.Released {
+		m.DutyPercent = new(uint32(max(f.Duty, 0)))
+		return m
+	}
+	m.Reason = f.Reason.String()
+	switch {
+	case f.Reason == control.NoInput:
+		m.Health = v1.Health_HEALTH_WARNING
+	case f.Reason.Fault():
 		m.Health = v1.Health_HEALTH_CRITICAL
 	}
 	return m

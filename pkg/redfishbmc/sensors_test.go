@@ -127,3 +127,25 @@ func TestManagerHealth(t *testing.T) {
 		}
 	}
 }
+
+func TestFanControl(t *testing.T) {
+	r := newRig(t, nil)
+	r.board.States.Measured = []busview.Sensor{fan("CPU_FAN", &v1.SensorReading{Value: 2100, Health: v1.Health_HEALTH_OK})}
+	path := fansPath + "/CPU_FAN"
+
+	r.board.States.Driven = []*v1.FanReading{{FanId: "CPU_FAN", DutyPercent: new(uint32(44)), Health: v1.Health_HEALTH_OK}}
+	if got := object(t, r.get(t, "reader", path), "SpeedPercent")["Reading"]; got != 44.0 {
+		t.Errorf("duty %v, want 44", got)
+	}
+	r.board.States.Driven = []*v1.FanReading{{FanId: "CPU_FAN", Released: true, CurvePercent: new(uint32(44)), Health: v1.Health_HEALTH_CRITICAL}}
+	got := r.get(t, "reader", path)
+	if d, ok := object(t, got, "SpeedPercent")["Reading"]; ok {
+		t.Errorf("a released fan has the duty %v", d)
+	}
+	if h := object(t, got, "Status")["Health"]; h != "Critical" {
+		t.Errorf("health of the fan %v", h)
+	}
+	if h := object(t, r.get(t, "reader", "/redfish/v1/Chassis/1"), "Status")["Health"]; h != "Critical" {
+		t.Errorf("health of the chassis %v", h)
+	}
+}

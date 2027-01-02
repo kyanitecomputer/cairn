@@ -6,6 +6,7 @@ package cairn
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -72,7 +73,9 @@ type measuring struct {
 	err error
 }
 
-func (m measuring) Measure([]control.Sensor) (control.Driver, error) { return m.hw, m.err }
+func (m measuring) Measure([]control.Sensor, []control.Fan) (control.Driver, error) {
+	return m.hw, m.err
+}
 
 // TestPowerEdges switches the host off and on at many points between two
 // measurements. The rails follow at once and the state of the host later, and
@@ -92,7 +95,7 @@ func TestPowerEdges(t *testing.T) {
 		if err := c.normalize(measuring{}); err != nil {
 			t.Fatal(err)
 		}
-		m, err := c.monitor(hw, nil, host.Power, logger)
+		m, err := c.monitor(measured(hw), nil, host.Power, logger)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +145,7 @@ func TestInterval(t *testing.T) {
 			t.Fatal(err)
 		}
 		hw := &counting{rails: rails{standby: 12_000, main: 12_000}}
-		m, err := c.monitor(hw, nil, func() bmcdev.PowerState { return bmcdev.PowerOn }, slog.New(slog.DiscardHandler))
+		m, err := c.monitor(measured(hw), nil, func() bmcdev.PowerState { return bmcdev.PowerOn }, slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,5 +199,45 @@ func TestSensorsNeedAPlatform(t *testing.T) {
 	cfg.Control = []Control{group()}
 	if err := cfg.Normalize(); err == nil {
 		t.Error("sensors on a platform without any")
+	}
+}
+
+// warm is a board whose fan turns and whose processor has 50 C.
+type warm struct{ rails }
+
+func (*warm) Read(s control.Sensor) (int32, error) {
+	if s.Kind == control.Tach {
+		return 9_000, nil
+	}
+	return 50_000, nil
+}
+
+// TestFansOnTheConsole goes from the loop over the bus to the console.
+func TestFansOnTheConsole(t *testing.T) {
+	p := newPlatform()
+	cfg := board(measuring{platform: p, hw: &warm{}})
+	cfg.Host = Host{Lines: host{}}
+	cfg.Control = []Control{{
+		Name: "fans",
+		Sensors: []Sensor{
+			{Sensor: control.Sensor{Name: "CPU", Kind: control.SBTSI, HostOnly: true}},
+			{Sensor: control.Sensor{Name: "FAN", Kind: control.Tach, HostOnly: true}},
+		},
+		Fans: []control.Fan{{
+			Name: "FAN", Tach: "FAN", Input: "CPU", MinDuty: 30, Critical: 93_000,
+			Curve: []control.Point{{Temperature: 40_000, Duty: 30}, {Temperature: 60_000, Duty: 70}},
+		}},
+	}}
+	start(t, cfg)
+	p.typeUntil(t, "show fans", "full speed (starting), the curve asks for 50 %")
+	p.typeUntil(t, "show sensors", "9000 rpm")
+}
+
+func TestAFanHasTheNameOfItsTachometer(t *testing.T) {
+	c := Control{Name: "fans", Sensors: []Sensor{
+		{Sensor: control.Sensor{Name: "CPU", Kind: control.SBTSI}}, {Sensor: control.Sensor{Name: "TACH", Kind: control.Tach}},
+	}, Fans: []control.Fan{{Name: "FAN", Tach: "TACH", Input: "CPU", MinDuty: 30, Critical: 93_000, Curve: []control.Point{{Duty: 30}}}}}
+	if err := c.normalize(measuring{}); !errors.Is(err, ErrConfig) {
+		t.Errorf("normalize = %v", err)
 	}
 }

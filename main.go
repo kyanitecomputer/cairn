@@ -117,6 +117,7 @@ type BMC struct {
 
 	link    Link // nil without a network
 	sensors []*sensor.Monitor
+	loops   []fanLoop
 	feeder  *watchdog.Feeder // nil without a watchdog
 	redfish *redfishunit.Unit
 	op      *operator.Operator
@@ -283,6 +284,7 @@ func (b *BMC) startBus() error {
 		Conn: conn, Domain: busDomain, Device: b.cfg.Board.ID,
 		// They are called only once the services run, when all of it exists.
 		Sensors: b.readings,
+		Fans:    b.fans,
 		Power:   b.power,
 		Restart: func(r bmcstate.Reason) error { return b.restart(r) },
 
@@ -506,6 +508,9 @@ func (b *BMC) newOperator() (*operator.Operator, error) {
 		if b.leds != nil {
 			add("leds-bus", b.leds.Run)
 		}
+	}
+	for _, l := range b.loops {
+		add(l.name, l.Run)
 	}
 	for i, m := range b.sensors {
 		add(b.cfg.Control[i].Name, m.Run)

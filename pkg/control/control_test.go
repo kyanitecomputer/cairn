@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -299,7 +300,7 @@ func TestDuty(t *testing.T) {
 		t    int32
 		duty int
 	}{{-5_000, 30}, {40_000, 30}, {40_001, 31}, {50_000, 50}, {60_000, 70}, {74_999, 100}, {75_000, 100}, {120_000, 100}} {
-		if got := f.duty(c.t); got != c.duty {
+		if got := f.Duty(c.t); got != c.duty {
 			t.Errorf("duty(%d) = %d, want %d", c.t, got, c.duty)
 		}
 	}
@@ -333,9 +334,52 @@ func TestNormalize(t *testing.T) {
 }
 
 func TestReasonStrings(t *testing.T) {
-	for r := Reason(0); r <= Hardware; r++ {
+	for r := Reason(0); r <= Held; r++ {
 		if s := fmt.Sprint(r); s == "" || strings.Contains(s, "unknown") {
 			t.Errorf("reason %d is %q", r, s)
 		}
 	}
+}
+
+// heldBoard is a board whose fans may not be driven while held is set.
+type heldBoard struct {
+	*board
+	held atomic.Bool
+}
+
+func (b *heldBoard) Held() bool { return b.held.Load() }
+
+// TestHeld: the loop says what the curve asks for and never touches the PWM. A
+// fault is still one.
+func TestHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &heldBoard{board: newBoard()}
+		b.held.Store(true)
+		l, err := NewLocal(b.config(t), b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- l.Run(ctx) }()
+		defer func() { cancel(); <-done }()
+
+		status(t, b.board, l, 15*time.Second, Held, 100)
+		b.set(func(b *board) { b.temperature = 60_000 })
+		status(t, b.board, l, 2*time.Second, Held, 100)
+		if c := l.Fans()[0].Curve; c != 70 {
+			t.Errorf("the curve asks for %d %%, want 70", c)
+		}
+		b.set(func(b *board) { b.readErr = errBroken })
+		status(t, b.board, l, 10*time.Second, NoInput, 100)
+		if c := l.Fans()[0].Curve; c != 0 {
+			t.Errorf("the curve asks for %d %% without a temperature", c)
+		}
+		b.set(func(b *board) { b.readErr = nil })
+		status(t, b.board, l, 40*time.Second, Held, 100)
+		b.held.Store(false)
+		status(t, b.board, l, 30*time.Second, 0, 70)
+		b.held.Store(true)
+		status(t, b.board, l, time.Second, Held, 100)
+	})
 }

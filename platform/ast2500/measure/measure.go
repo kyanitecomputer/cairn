@@ -2,7 +2,8 @@
 // Copyright (c) The Kyanite Authors
 
 // Package measure reads the supply rails and fans of a board with the ADC and the
-// tachometers of the AST2500, and temperatures over I2C. It drives no fan.
+// tachometers of the AST2500, and temperatures over I2C. It drives the fans if the
+// board says so.
 package measure
 
 import (
@@ -32,15 +33,31 @@ type Config struct {
 	Bus func(n uint32) (hali2c.Bus, error)
 	// Sensors are what there is to measure.
 	Sensors []control.Sensor
-	Log     *slog.Logger
+	// Fans are the fans of the board, and Drive is [PWM] on a board on which
+	// driving them was tried. Without it nothing in the image takes a PWM pin.
+	Fans  []control.Fan
+	Drive func(*pwmtach.Controller) Outputs
+	Log   *slog.Logger
 }
 
-// Driver reads the sensors. Its fans cannot be driven yet.
+// Outputs are the PWM outputs. Abandon lets go of all of them before a reset,
+// without a lock and without allocating.
+type Outputs interface {
+	SetDuty(n, duty int) error
+	Release(n int) error
+	Abandon()
+}
+
+// PWM drives fans with the outputs of c.
+func PWM(c *pwmtach.Controller) Outputs { return pwmtach.Drive(c) }
+
+// Driver reads the sensors and drives the fans.
 type Driver struct {
 	temperatures map[place]func() (int32, error)
 
 	adc  *adc.Engine
 	tach *pwmtach.Controller
+	out  Outputs // nil if the fans may not be driven
 }
 
 // place is where a temperature is measured.
@@ -49,7 +66,10 @@ type place struct {
 	bus, addr uint32
 }
 
-var _ control.Driver = (*Driver)(nil)
+var (
+	_ control.Driver = (*Driver)(nil)
+	_ control.Holder = (*Driver)(nil)
+)
 
 // New starts the engines that the sensors need.
 func New(cfg Config) (*Driver, error) {
@@ -77,9 +97,23 @@ func New(cfg Config) (*Driver, error) {
 		}
 		cfg.Log.Info("ADC calibrated", slog.String(keys.Component, "sensor"), slog.Int("offset", d.adc.Offset()))
 	}
+	if cfg.Drive != nil {
+		for i, f := range cfg.Fans {
+			if f.PWM >= pwmtach.NumOutputs {
+				return nil, fmt.Errorf("%s: %w", f.Name, pwmtach.ErrOutput)
+			}
+			cfg.Tach.Outputs |= 1 << f.PWM
+			if i == 0 || f.MinDuty < cfg.Tach.MinDuty {
+				cfg.Tach.MinDuty = f.MinDuty
+			}
+		}
+	}
 	if cfg.Tach.Tachs != 0 {
 		if d.tach, err = pwmtach.New(cfg.Tach); err != nil {
 			return nil, err
+		}
+		if cfg.Tach.Outputs != 0 {
+			d.out = cfg.Drive(d.tach)
 		}
 	}
 	return &d, nil
@@ -125,8 +159,29 @@ func (d *Driver) Read(s control.Sensor) (int32, error) {
 	return 0, ErrKind
 }
 
-// SetDuty implements [control.Driver].
-func (*Driver) SetDuty(uint32, int) error { return errors.ErrUnsupported }
+// Held implements [control.Holder].
+func (d *Driver) Held() bool { return d.out == nil }
 
-// Release implements [control.Driver].
-func (*Driver) Release(uint32) error { return errors.ErrUnsupported }
+// SetDuty implements [control.Driver].
+func (d *Driver) SetDuty(pwm uint32, percent int) error {
+	if d.out == nil {
+		return errors.ErrUnsupported
+	}
+	return d.out.SetDuty(int(pwm), percent)
+}
+
+// Release implements [control.Driver]. Without outputs no pin was ever taken.
+func (d *Driver) Release(pwm uint32) error {
+	if d.out == nil {
+		return nil
+	}
+	return d.out.Release(int(pwm))
+}
+
+// Abandon lets go of all fans before a reset of the BMC, whatever state the
+// program is in.
+func (d *Driver) Abandon() {
+	if d.out != nil {
+		d.out.Abandon()
+	}
+}

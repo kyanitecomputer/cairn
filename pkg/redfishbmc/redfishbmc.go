@@ -155,6 +155,8 @@ type States interface {
 	// Host returns nil if the state is not known.
 	Host() *v1.HostState
 	Sensors() []busview.Sensor
+	// Fans returns what the fan control does. A fan may be missing.
+	Fans() []*v1.FanReading
 	// Indicators returns nil if the BMC has no location LED.
 	Indicators() *v1.IndicatorState
 	// RequestPower returns once the request was accepted or refused.
@@ -167,6 +169,7 @@ type noStates struct{}
 
 func (noStates) BMC() *v1.BmcState              { return nil }
 func (noStates) Host() *v1.HostState            { return nil }
+func (noStates) Fans() []*v1.FanReading         { return nil }
 func (noStates) Sensors() []busview.Sensor      { return nil }
 func (noStates) Indicators() *v1.IndicatorState { return nil }
 

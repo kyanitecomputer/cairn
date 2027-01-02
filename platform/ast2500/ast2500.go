@@ -13,6 +13,7 @@ package ast2500
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	soc "github.com/usbarmory/tamago/soc/aspeed/ast2500"
+	"github.com/usbarmory/tamago/soc/aspeed/wdt"
 
 	"src.kyanite.computer/aspeed-go/hal/adc"
 	"src.kyanite.computer/aspeed-go/hal/gpio"
@@ -47,6 +49,9 @@ import (
 // errMeasured reports a second group for the ADC or the tachometers.
 var errMeasured = errors.New("ast2500: another group of sensors has this engine")
 
+// errMask reports a watchdog that would stop the fans when it resets the BMC.
+var errMask = errors.New("ast2500: the reset mask of a watchdog cannot be set")
+
 // Config configures the chip.
 type Config struct {
 	// DMA is memory that the CPU does not cache, for the MACs.
@@ -64,6 +69,9 @@ type Config struct {
 	// OpenBridges leaves the host its ways into the BMC, for development. Any
 	// host then owns the BMC.
 	OpenBridges bool
+	// DriveFans is [measure.PWM] once the fan control was tried on the board.
+	// Without it the fans run at full speed.
+	DriveFans func(*pwmtach.Controller) measure.Outputs
 	// Channels are the I2C buses behind switches.
 	Channels []buses.Channel
 }
@@ -78,6 +86,7 @@ type SoC struct {
 	links hostlink.Result // set by Start
 
 	measured []control.Kind // the engines that Measure started
+	fans     fanLab
 
 	// irqUp is set once interrupts are served. The CPU cannot wake from a
 	// sleep before.
@@ -148,7 +157,7 @@ func (*SoC) CPUIdle() time.Duration { return time.Duration(soc.IdleTime()) }
 // Measure implements [cairn.Measurer]. A group may have channels of the ADC or
 // tachometers, but only one group may have each, as starting an engine again
 // takes the channels from the first group. Temperatures can be in any.
-func (s *SoC) Measure(sensors []control.Sensor) (control.Driver, error) {
+func (s *SoC) Measure(sensors []control.Sensor, fans []control.Fan) (control.Driver, error) {
 	for _, k := range []control.Kind{control.ADC, control.Tach} {
 		if !slices.ContainsFunc(sensors, func(d control.Sensor) bool { return d.Kind == k }) {
 			continue
@@ -158,7 +167,39 @@ func (s *SoC) Measure(sensors []control.Sensor) (control.Driver, error) {
 		}
 		s.measured = append(s.measured, k)
 	}
-	return measure.New(measure.Config{ADC: adc.DefaultConfig(), Tach: pwmtach.DefaultConfig(), Bus: s.i2c.Bus, Sensors: sensors, Log: slog.Default()})
+	cfg := measure.Config{
+		ADC: adc.DefaultConfig(), Tach: pwmtach.DefaultConfig(), Bus: s.i2c.Bus,
+		Sensors: sensors, Fans: fans, Log: slog.Default(),
+	}
+	if len(fans) > 0 && s.cfg.DriveFans != nil {
+		if err := sparePWM(); err != nil {
+			return nil, err
+		}
+		cfg.Drive = s.cfg.DriveFans
+	}
+	d, err := measure.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if d.Held() {
+		return d, nil
+	}
+	s.BeforeReset(d.Abandon)
+	return s.fans.wrap(d, fans), nil
+}
+
+// sparePWM makes the watchdogs leave the PWM controller alone. Their resets do not
+// touch the pin functions, so a fan whose controller is reset stops until the
+// boot loader lets go of its pin. With this it keeps its speed.
+func sparePWM() error {
+	for _, w := range []*wdt.WDT{soc.WDT1, soc.WDT2, soc.WDT3} {
+		mask := w.ResetMask() &^ (1 << wdt.RESET_MASK_PWM)
+		w.SetResetMask(mask)
+		if got := w.ResetMask(); got != mask {
+			return fmt.Errorf("%w: %#x instead of %#x", errMask, got, mask)
+		}
+	}
+	return nil
 }
 
 // Host returns the lines to the host.

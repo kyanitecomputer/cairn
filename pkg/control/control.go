@@ -115,6 +115,8 @@ const (
 	Stalled = Reason(schemav1.ControlReleaseReason_CONTROL_RELEASE_REASON_STALLED)
 	// Hardware is a PWM that could not be set, or a loop that hung.
 	Hardware = Reason(schemav1.ControlReleaseReason_CONTROL_RELEASE_REASON_HARDWARE)
+	// Held is a fan that the loop may not drive, see [Holder].
+	Held = Reason(schemav1.ControlReleaseReason_CONTROL_RELEASE_REASON_HELD)
 )
 
 // String returns the reason for people.
@@ -134,13 +136,15 @@ func (r Reason) String() string {
 		return "fan stands still"
 	case Hardware:
 		return "hardware fault"
+	case Held:
+		return "not driven by this firmware"
 	}
 	return "unknown"
 }
 
-// fault is whether the fan has to be fine for a while before it is taken over
-// again.
-func (r Reason) fault() bool { return r != 0 && r != Starting && r != HostOff }
+// Fault is whether something is wrong. The fan then has to be fine for a while
+// before it is taken over again.
+func (r Reason) Fault() bool { return r != 0 && r != Starting && r != HostOff && r != Held }
 
 // FanStatus is what a fan does.
 type FanStatus struct {
@@ -148,6 +152,9 @@ type FanStatus struct {
 	// Duty is what the PWM is set to in percent, 100 for a released fan.
 	Duty int
 	RPM  int
+	// Curve is the duty that the temperature asks for, 0 if that is not known.
+	// The duty comes down to it slowly.
+	Curve int
 	// Reason is why the fan is released, 0 if it follows its curve.
 	Reason Reason
 }

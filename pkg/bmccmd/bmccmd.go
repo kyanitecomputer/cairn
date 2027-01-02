@@ -238,6 +238,38 @@ func SensorsText(sensors []busview.Sensor) string {
 	return strings.Join(lines, "\n")
 }
 
+// Fans returns the section that shows what drives the fans.
+func Fans(fans func() []*v1.FanReading) Section {
+	return Section{
+		Name: "fans",
+		Help: "what the fan control does and why",
+		Text: func() string { return FansText(fans()) },
+	}
+}
+
+// FansText lists the fans with their duty, or why they run at full speed.
+func FansText(fans []*v1.FanReading) string {
+	if len(fans) == 0 {
+		return "nothing is known about the fans"
+	}
+	lines := make([]string, len(fans))
+	for i, f := range fans {
+		speed := "-"
+		if f.Rpm != nil {
+			speed = fmt.Sprintf("%d rpm", f.GetRpm())
+		}
+		does := fmt.Sprintf("driven at %d %%", f.GetDutyPercent())
+		if f.GetReleased() {
+			does = "full speed (" + f.GetReason() + ")"
+		}
+		lines[i] = fmt.Sprintf("%-12s %10s  %s", f.GetFanId(), speed, does)
+		if f.CurvePercent != nil {
+			lines[i] += fmt.Sprintf(", the curve asks for %d %%", f.GetCurvePercent())
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func judged(h v1.Health) string {
 	switch h {
 	case v1.Health_HEALTH_OK:

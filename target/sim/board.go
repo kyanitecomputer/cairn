@@ -71,7 +71,9 @@ func simSensors() []cairn.Control {
 	}}}
 }
 
-func (*platform) Measure([]control.Sensor) (control.Driver, error) { return driver{}, nil }
+func (*platform) Measure([]control.Sensor, []control.Fan) (control.Driver, error) {
+	return driver{}, nil
+}
 
 // driver has values that never change.
 type driver struct{}

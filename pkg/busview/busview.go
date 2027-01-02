@@ -11,9 +11,9 @@
 //
 // The subjects are below kyanite.<domain>.<device>:
 //
-//	bmc.state, host.state, led.state, sensor.<id>   the states
-//	state.get                                       asks for all of them at once
-//	host.power, bmc.restart, led.location           requests, answered once accepted
+//	bmc.state, host.state, led.state, sensor.<id>, fan.<id>   the states
+//	state.get                                                 asks for all of them at once
+//	host.power, bmc.restart, led.location                     requests, answered once accepted
 package busview
 
 import (
@@ -48,6 +48,7 @@ const (
 	subjectHost     = "host.state"
 	subjectLED      = "led.state"
 	subjectSensor   = "sensor."
+	subjectFan      = "fan."
 	subjectGet      = "state.get"
 	subjectPower    = "host.power"
 	subjectRestart  = "bmc.restart"
@@ -66,13 +67,13 @@ var ErrNoLocation = errors.New("this board has no location LED")
 func Allow(pb *auth.PolicyBuilder, readers ...string) {
 	const base = "kyanite.{domain}.{device}."
 	pub := pb.Capability(CapPublish).
-		Publish(base+subjectBMC, base+subjectHost, base+subjectLED, base+subjectSensor+"*").
+		Publish(base+subjectBMC, base+subjectHost, base+subjectLED, base+subjectSensor+"*", base+subjectFan+"*").
 		Subscribe(base+subjectGet, base+subjectPower, base+subjectRestart, base+subjectLocation)
 	for _, r := range readers {
 		pub.Publish("_INBOX_" + r + ".>") // the inbox that auth.Plane.ConnectLocal gives
 	}
 	pb.Capability(CapRead).
-		Subscribe(base+subjectBMC, base+subjectHost, base+subjectLED, base+subjectSensor+"*").
+		Subscribe(base+subjectBMC, base+subjectHost, base+subjectLED, base+subjectSensor+"*", base+subjectFan+"*").
 		Publish(base + subjectGet)
 	pb.Capability(CapPower).Publish(base + subjectPower)
 	pb.Capability(CapRestart).Publish(base + subjectRestart)

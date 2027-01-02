@@ -96,7 +96,7 @@ func logFan(log *slog.Logger, f FanStatus, input Reading) {
 	switch {
 	case f.Reason == 0:
 		log.Info("fan follows its curve", "fan", f.Name, "rpm", f.RPM)
-	case f.Reason.fault():
+	case f.Reason.Fault():
 		log.Warn("fan released", attrs...)
 	default:
 		log.Info("fan released", attrs...)
