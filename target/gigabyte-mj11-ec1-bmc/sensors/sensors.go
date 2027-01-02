@@ -23,6 +23,10 @@ const (
 
 	temperatureHysteresis = 3
 
+	cpuTemp     = "CPU0_TEMP"
+	cpuFanTach  = "CPU_FAN"
+	cpuCritical = 93
+
 	cpuBus = 3
 	// boardBus is channel 0 of the switch on I2C5. Channel 1 leads to the
 	// voltage regulators of the processor and has no number on purpose.
@@ -39,20 +43,29 @@ func Channels() []buses.Channel {
 func Groups() []cairn.Control {
 	return []cairn.Control{
 		{Name: "rails", Sensors: rails()},
-		{Name: "temperatures", Sensors: []cairn.Sensor{
+		{Name: "temperatures", Sensors: []cairn.Sensor{{
+			Sensor: control.Sensor{Name: "MB_TEMP1", Kind: control.TMP75, Bus: boardBus, Address: 0x4c},
+			Limits: sensor.Limits{UpperWarning: 85, UpperCritical: 90, Hysteresis: temperatureHysteresis},
+		}}},
+		{Name: "fans", Fans: []control.Fan{cpuFan()}, Sensors: []cairn.Sensor{
 			{
-				Sensor: control.Sensor{Name: "CPU0_TEMP", Kind: control.SBTSI, Bus: cpuBus, Address: 0x4c, HostOnly: true},
-				Limits: sensor.Limits{UpperWarning: 88, UpperCritical: 93, Hysteresis: temperatureHysteresis},
+				Sensor: control.Sensor{Name: cpuTemp, Kind: control.SBTSI, Bus: cpuBus, Address: 0x4c, HostOnly: true},
+				Limits: sensor.Limits{UpperWarning: 88, UpperCritical: cpuCritical, Hysteresis: temperatureHysteresis},
 			},
 			{
-				Sensor: control.Sensor{Name: "MB_TEMP1", Kind: control.TMP75, Bus: boardBus, Address: 0x4c},
-				Limits: sensor.Limits{UpperWarning: 85, UpperCritical: 90, Hysteresis: temperatureHysteresis},
+				Sensor: control.Sensor{Name: cpuFanTach, Kind: control.Tach, Channel: 0, HostOnly: true},
+				Limits: sensor.Limits{LowerCritical: fanCritical, LowerWarning: fanWarning, Hysteresis: fanWarning - fanCritical},
 			},
 		}},
-		{Name: "fans", Sensors: []cairn.Sensor{{
-			Sensor: control.Sensor{Name: "CPU_FAN", Kind: control.Tach, Channel: 0, HostOnly: true},
-			Limits: sensor.Limits{LowerCritical: fanCritical, LowerWarning: fanWarning, Hysteresis: fanWarning - fanCritical},
-		}}},
+	}
+}
+
+// cpuFan has the curve of the vendor's profile for the bare board. From 60 C on it
+// has to give at least 70 %: if the BMC dies, the fan keeps its last duty.
+func cpuFan() control.Fan {
+	return control.Fan{
+		Name: cpuFanTach, PWM: 0, Tach: cpuFanTach, Input: cpuTemp, MinDuty: 30, Critical: cpuCritical * 1000,
+		Curve: []control.Point{{Temperature: 40_000, Duty: 30}, {Temperature: 75_000, Duty: 100}},
 	}
 }
 

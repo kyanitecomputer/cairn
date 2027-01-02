@@ -144,6 +144,14 @@ const (
 	smokePing  = "3 sent, 3 received"
 	// smokeSensor is the last line of show sensors.
 	smokeSensor = "CPU_FAN  "
+	// smokeFanHeld is what the log says once the host has run for a while, and
+	// smokeFan what show fans prints then.
+	smokeFanHeld = "not driven by this firmware rpm"
+	smokeFan     = "full speed (not driven by this firmware), the curve asks for"
+	// smokeFanDuty is the control register of the PWM after fan duty, and
+	// smokeFanAuto what the log says once the loop has the fan.
+	smokeFanDuty = "PTCR00 0x00010101"
+	smokeFanAuto = "fan follows its curve"
 	// smokeNCSI is what ncsi prints once its manager enabled the channel, and
 	// smokeNCSILink what show net prints for the shared port then.
 	smokeNCSI     = "State:     active, package 0 channel 0"
@@ -222,6 +230,9 @@ type buildTarget struct {
 	// hostBridges says that the target closes the host's ways into it, unless
 	// openBridgesTag is set.
 	hostBridges bool
+	// fansHeld says that driving the fans was not tried on the board yet, so that
+	// only the lab image may have the code for it.
+	fansHeld bool
 	// text is the link address of the text segment (-T).
 	text string
 	// fstartBoard names the fstart board that boots this target, if any.
@@ -259,6 +270,7 @@ var targets = map[string]buildTarget{
 		platform:    "./platform/ast2500",
 		lab:         true,
 		hostBridges: true,
+		fansHeld:    true,
 		goarch:      "arm",
 		goarm:       "6,softfloat",
 		// nethttpomithttp2 leaves HTTP/2 out of net/http: Redfish clients
@@ -480,6 +492,9 @@ func (m *Cairn) base(s *sources) *dagger.Container {
 // labTag is the build tag of the fault injection, which does not belong in a
 // production image.
 const labTag = "lab"
+
+// fanDriver is the function without which no image takes a PWM pin.
+const fanDriver = "pwmtach.Drive"
 
 // openBridgesTag is the build tag that leaves the host its ways into the BMC.
 const openBridgesTag = "openbridges"
@@ -1173,7 +1188,7 @@ func (m *Cairn) Smoke(
 	// an address, net ping to its gateway when show net lists it, ncsi when
 	// all three requests were answered, show net once the NC-SI sideband of
 	// the emulated host NIC is active and lists its link, power status, power
-	// on, identify, show sensors, power cycle, which holds the power button for
+	// on, identify, show sensors, show fans, power cycle, which holds the power button for
 	// six seconds, and user list, which must say that Redfish waits for an
 	// administrator. An administrator is made and the HTTPS listener has to
 	// come up, then Redfish is opted out, a hostname set and everything saved,
@@ -1198,8 +1213,18 @@ func (m *Cairn) Smoke(
 		smokePower+`=power on\r`,
 		smokePowerOn+`=identify on\r`,
 		smokeIdentify+`=show sensors\r`,
-		smokeSensor+`=power cycle\r`)
-	last := smokePowerCycle
+		smokeSensor+`=\r`,
+		smokeFanHeld+`=show fans\r`)
+	last := smokeFan
+	if lab {
+		// From here on the fan is driven, also through the power cycle.
+		steps = append(steps,
+			last+`=fan duty 50\r`,
+			smokeFanDuty+`=fan auto\r`)
+		last = smokeFanAuto
+	}
+	steps = append(steps, last+`=power cycle\r`)
+	last = smokePowerCycle
 	if lab {
 		steps = append(steps, last+`=fault panic-child\r`)
 		last = smokeFault
@@ -1397,14 +1422,23 @@ func (m *Cairn) Ci(
 	}
 	var out string
 	for _, name := range targetNames {
-		if _, err := m.elf(targets[name], s, false).Sync(ctx); err != nil {
+		ctr := m.elf(targets[name], s, false)
+		if targets[name].fansHeld {
+			ctr = ctr.WithExec([]string{"sh", "-c", "! grep -q " + fanDriver + " /out/cairn.elf || { echo 'the image can drive the fans'; exit 1; }"})
+		}
+		if _, err := ctr.Sync(ctx); err != nil {
 			return "", fmt.Errorf("build %s: %w", name, err)
 		}
 		out += "build " + name + ": ok\n"
 		if !targets[name].lab {
 			continue
 		}
-		if _, err := m.elf(targets[name], s, true).Sync(ctx); err != nil {
+		ctr = m.elf(targets[name], s, true)
+		if targets[name].fansHeld {
+			// Or the check above looks for the wrong name.
+			ctr = ctr.WithExec([]string{"grep", "-q", fanDriver, "/out/cairn.elf"})
+		}
+		if _, err := ctr.Sync(ctx); err != nil {
 			return "", fmt.Errorf("build %s (lab): %w", name, err)
 		}
 		out += "build " + name + " (lab): ok\n"

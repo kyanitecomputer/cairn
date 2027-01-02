@@ -49,7 +49,7 @@ func (b *BMC) setLocation(on bool, account, source string) error {
 func shown(v *busview.View) indicator.State {
 	s := indicator.State{HostOn: hostSupplied(v) == bmcdev.PowerOn}
 	bmc := busview.BMCHealth(v.BMC())
-	switch worst := max(bmc, busview.SensorHealth(v.Sensors())); {
+	switch worst := max(bmc, busview.SensorHealth(v.Sensors()), busview.FanHealth(v.Fans())); {
 	case worst == v1.Health_HEALTH_CRITICAL || v.Host().GetFault():
 		s.Worst = indicator.Critical
 	case worst == v1.Health_HEALTH_WARNING || bmc == v1.Health_HEALTH_UNSPECIFIED:

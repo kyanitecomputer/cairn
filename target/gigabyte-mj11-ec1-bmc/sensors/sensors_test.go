@@ -37,7 +37,8 @@ type board struct {
 	regs   map[uint32]uint32
 	steps  [16]uint32
 	count  uint32 // tachometer clocks between two pulses, 0 for a fan at rest
-	deaf   bool   // the ADC does not start
+	drive  func(*pwmtach.Controller) measure.Outputs
+	deaf   bool // the ADC does not start
 	strays []uint32
 }
 
@@ -84,9 +85,9 @@ type chip struct {
 	*board
 }
 
-func (b *board) Measure(ds []control.Sensor) (control.Driver, error) {
+func (b *board) Measure(ds []control.Sensor, fans []control.Fan) (control.Driver, error) {
 	unit := scu.Unit{Registers: b}
-	cfg := measure.Config{ADC: adc.DefaultConfig(), Tach: pwmtach.DefaultConfig(), Sensors: ds, Log: slog.New(slog.DiscardHandler)}
+	cfg := measure.Config{ADC: adc.DefaultConfig(), Tach: pwmtach.DefaultConfig(), Sensors: ds, Fans: fans, Drive: b.drive, Log: slog.New(slog.DiscardHandler)}
 	cfg.Bus = b.bus
 	cfg.ADC.SCU, cfg.ADC.Registers = unit, b
 	cfg.Tach.SCU, cfg.Tach.Registers = unit, b
@@ -144,7 +145,7 @@ func TestBoardAtWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBoard(t)
 		for _, g := range groups(t, b) {
-			hw, err := b.Measure(descriptions(g))
+			hw, err := b.Measure(descriptions(g), g.Fans)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -181,11 +182,53 @@ func TestEnginesFail(t *testing.T) {
 		b.regs[scu88] |= 1
 		b.deaf = true
 		gs := groups(t, b)
-		if _, err := b.Measure(descriptions(gs[0])); !errors.Is(err, adc.ErrTimeout) {
+		if _, err := b.Measure(descriptions(gs[0]), nil); !errors.Is(err, adc.ErrTimeout) {
 			t.Errorf("rails: %v, want ErrTimeout", err)
 		}
-		if _, err := b.Measure(descriptions(gs[2])); !errors.Is(err, pwmtach.ErrPWMPins) {
+		if _, err := b.Measure(descriptions(gs[2]), gs[2].Fans); !errors.Is(err, pwmtach.ErrPWMPins) {
 			t.Errorf("fans: %v, want ErrPWMPins", err)
+		}
+	})
+}
+
+// TestCurveWhileWarm: if the BMC dies the fan keeps its last duty, which has to do
+// for the load at that moment.
+func TestCurveWhileWarm(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := groups(t, newBoard(t))[2]
+		f := g.Fans[0]
+		for c := int32(60_000); c <= f.Critical; c += 500 {
+			if d := f.Duty(c); d < 70 {
+				t.Errorf("%d %% at %d", d, c)
+			}
+		}
+		if d := f.Duty(20_000); d != 30 || f.MinDuty != 30 {
+			t.Errorf("%d %% when cold, lowest %d %%", d, f.MinDuty)
+		}
+	})
+}
+
+// TestTheFanIsOnlyDrivenIfTheBoardSaysSo has both images.
+func TestTheFanIsOnlyDrivenIfTheBoardSaysSo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newBoard(t)
+		g := groups(t, b)[2]
+		hw, err := b.Measure(descriptions(g), g.Fans)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hw.SetDuty(0, 50); err == nil || !hw.(control.Holder).Held() || b.regs[scu88]&1 != 0 {
+			t.Errorf("SetDuty = %v, SCU88 %#x", err, b.regs[scu88])
+		}
+		b.drive = measure.PWM
+		if hw, err = b.Measure(descriptions(g), g.Fans); err != nil {
+			t.Fatal(err)
+		}
+		if err := hw.SetDuty(0, 50); err != nil || hw.(control.Holder).Held() || b.regs[scu88]&0xff != 1 {
+			t.Errorf("SetDuty = %v, SCU88 %#x", err, b.regs[scu88])
+		}
+		if err := hw.Release(0); err != nil || b.regs[scu88]&0xff != 0 {
+			t.Errorf("Release = %v, SCU88 %#x", err, b.regs[scu88])
 		}
 	})
 }

@@ -146,6 +146,9 @@ type Control struct {
 	// Name is the name of the service that reads them.
 	Name    string
 	Sensors []Sensor
+	// Fans follow a temperature of this group. Their tachometers belong to it
+	// as well, and a fan has the name of its tachometer.
+	Fans []control.Fan
 }
 
 // Sensor is a sensor and what its value means.
@@ -191,8 +194,9 @@ type Starter interface {
 
 // Measurer is a [Platform] that can read sensors.
 type Measurer interface {
-	// Measure starts what the sensors need. The driver is used for them only.
-	Measure(sensors []control.Sensor) (control.Driver, error)
+	// Measure starts what the sensors and fans need. The driver is used for them
+	// only. No fan is driven yet.
+	Measure(sensors []control.Sensor, fans []control.Fan) (control.Driver, error)
 }
 
 // Unique is a [Platform] whose chips can be told apart.
